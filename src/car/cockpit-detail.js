@@ -9,23 +9,26 @@ export const DETAIL_TILE = [0.062, 0.050, 0.056, 0.060];
 function rng(seed) { let s = seed; return () => { s = Math.imul(s ^ (s >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; return ((s ^ (s >>> 13)) >>> 0) / 4294967296; }; }
 
 function valueNoise(f, seed) { // tiling, smooth, f cells across
-  const r = rng(seed), g = new Float32Array(f * f).map(() => r()); const out = new Float32Array(N * N);
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    const X = x / N * f, Y = y / N * f, xi = X | 0, yi = Y | 0; let u = X - xi, v = Y - yi; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
-    const x1 = (xi + 1) % f, y1 = (yi + 1) % f; const a = g[yi * f + xi], b = g[yi * f + x1], c = g[y1 * f + xi], d = g[y1 * f + x1]; out[y * N + x] = a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  const r = rng(seed), g = new Float32Array(f * f).map(() => r()), out = new Float32Array(N * N), cell = new Uint16Array(N), next = new Uint16Array(N), ease = new Float64Array(N);
+  for (let x = 0; x < N; x++) { const X = x / N * f, t = X - (X | 0); cell[x] = X | 0; next[x] = (cell[x] + 1) % f; ease[x] = t * t * (3 - 2 * t); }
+  for (let y = 0, k = 0; y < N; y++) {
+    const v = ease[y], r0 = cell[y] * f, r1 = next[y] * f;
+    for (let x = 0; x < N; x++) { const u = ease[x], x0 = cell[x], x1 = next[x], a = g[r0 + x0], b = g[r0 + x1], c = g[r1 + x0], d = g[r1 + x1]; out[k++] = a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; }
   }
   return out;
 }
 function worley(cells, seed, warp) { // returns F2 − F1 in cell units
   const r = rng(seed), px = new Float32Array(cells * cells), py = new Float32Array(cells * cells); for (let i = 0; i < px.length; i++) { px[i] = 0.12 + 0.76 * r(); py[i] = 0.12 + 0.76 * r(); }
-  const wx = valueNoise(24, seed + 1), wy = valueNoise(24, seed + 2), out = new Float32Array(N * N);
+  const wx = valueNoise(24, seed + 1), wy = valueNoise(24, seed + 2), out = new Float32Array(N * N), wrap = Array.from({ length: cells + 6 }, (_, i) => (i - 3 + cells) % cells);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const k = y * N + x, X = x / N * cells + (wx[k] - 0.5) * warp, Y = y / N * cells + (wy[k] - 0.5) * warp, xi = Math.floor(X), yi = Math.floor(Y); let a = 9, b = 9;
-    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const cx = ((xi + i) % cells + cells) % cells, cy = ((yi + j) % cells + cells) % cells, c = cy * cells + cx; const dx = xi + i + px[c] - X, dy = yi + j + py[c] - Y, d = dx * dx + dy * dy; if (d < a) { b = a; a = d; } else if (d < b) b = d; }
+    for (let j = -1; j <= 1; j++) { const row = wrap[yi + j + 3] * cells; for (let i = -1; i <= 1; i++) { const c = row + wrap[xi + i + 3], dx = xi + i + px[c] - X, dy = yi + j + py[c] - Y, d = dx * dx + dy * dy; if (d < a) { b = a; a = d; } else if (d < b) b = d; } }
     out[k] = Math.sqrt(b) - Math.sqrt(a);
   }
   return out;
 }
+
+const byte = v => (v <= 0 ? 0 : v >= 1 ? 255 : v * 255 + 0.5 | 0);
 
 export function createDetailTexture(renderer) {
   const H = [];
@@ -49,11 +52,12 @@ export function createDetailTexture(renderer) {
   }
   const data = new Uint8Array(N * N * 4 * 4);
   H.forEach((h, L) => {
-    const px = DETAIL_TILE[L] / N; let lo = 1, hi = 0; for (const v of h) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-      const i = y * N + x, sx = (h[y * N + (x + 1) % N] - h[y * N + (x + N - 1) % N]) / (2 * px), sy = (h[((y + 1) % N) * N + x] - h[((y + N - 1) % N) * N + x]) / (2 * px);
-      const o = (L * N * N + i) * 4; const q = v => Math.max(0, Math.min(255, Math.round(v * 255)));
-      data[o] = q(0.5 + 0.5 * sx); data[o + 1] = q(0.5 + 0.5 * sy); data[o + 2] = q((sx * sx + sy * sy) * 2); data[o + 3] = q((h[i] - lo) / (hi - lo));
+    const px2 = 2 * DETAIL_TILE[L] / N; let lo = 1, hi = 0, o = L * N * N * 4; for (const v of h) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (let y = 0; y < N; y++) { const row = y * N, below = (y + 1) % N * N, above = (y + N - 1) % N * N;
+      for (let x = 0; x < N; x++) {
+        const sx = (h[row + (x + 1 & N - 1)] - h[row + (x - 1 & N - 1)]) / px2, sy = (h[below + x] - h[above + x]) / px2;
+        data[o++] = byte(0.5 + 0.5 * sx); data[o++] = byte(0.5 + 0.5 * sy); data[o++] = byte((sx * sx + sy * sy) * 2); data[o++] = byte((h[row + x] - lo) / (hi - lo));
+      }
     }
   });
   const t = new THREE.DataArrayTexture(data, N, N, 4); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.wrapS = t.wrapT = THREE.RepeatWrapping;

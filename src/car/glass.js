@@ -55,13 +55,15 @@ export async function create(ctx) {
   const swept = (x, y) => { if (!wipers.moving) return false; for (let i = 0; i < 2; i++) { const b = BLADES[i], dx = x - b.pivot[0], dy = y - b.pivot[1], r = Math.hypot(dx, dy); if (r < b.r0 || r > b.r1) continue; const a = Math.atan2(dy, dx); if (a >= span[i][0] - 0.004 && a <= span[i][1] + 0.012) return true; } return false; };
 
   // ---- panes
+  const dual = renderer.extensions.has('WEBGL_blend_func_extended'); // two passes (tint, then the rest) where it is missing
   const dirt = bakeDirt(renderer, WINDSHIELD.size, ctx.quality.name === 'low' ? 1.5 : 0.75);
   const shared = { uProj: { value: new THREE.Vector2(1, 1) }, uFog: { value: 0 }, uDirt: { value: 1 }, uWet: { value: 0 } }, wet = [{ value: 0 }, { value: 0 }], tGlare = { value: null };
   const group = new THREE.Group(); group.name = 'glass'; truck.add(group); const mats = [];
   const addPane = (name, geo, water, o) => {
-    const m = createGlassMaterials(water, { taps: Q.taps, dirt, shared, tGlare, uWater: wet[water === front ? 0 : 1], ...o }); mats.push({ m: m.main, water });
-    const tint = new THREE.Mesh(geo, m.tint), main = new THREE.Mesh(geo, m.main); tint.name = name + '-tint'; main.name = name; tint.renderOrder = 20; main.renderOrder = 21;
-    tint.frustumCulled = main.frustumCulled = name !== 'windshield'; group.add(tint, main); return { geo, m };
+    const m = createGlassMaterials(water, { taps: Q.taps, dirt, shared, tGlare, dual, uWater: wet[water === front ? 0 : 1], ...o }); mats.push({ m: m.main, water });
+    const main = new THREE.Mesh(geo, m.main); main.name = name; main.renderOrder = 21; main.frustumCulled = name !== 'windshield'; group.add(main);
+    if (m.tint) { const tint = new THREE.Mesh(geo, m.tint); tint.name = name + '-tint'; tint.renderOrder = 20; tint.frustumCulled = main.frustumCulled; group.add(tint); }
+    return { geo, m };
   };
   const ws = addPane('windshield', paneGeometry(WINDSHIELD.point, 40, 24), front, { windshield: true, rect: [0, 0, GW, GH] });
   for (const p of PANES) addPane('glass-' + p.name, paneGeometry(p.point, 16, 12, p.span), sides, { windshield: false, taps: Math.min(Q.taps, 4), rect: p.rect });

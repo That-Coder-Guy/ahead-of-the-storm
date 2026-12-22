@@ -162,7 +162,7 @@ async function boot() {
   // Direct3D compiles a shader with several targets once more at its first draw, and the graphics process does nothing else
   // meanwhile. Those draws go out as soon as their programs are ready, while there is still something to build; the clouds take
   // by far the longest, so near the end they wait until every program has been asked for.
-  const ready = name => Pass.all.every(({ mesh: { material: m } }) => !m.name.startsWith(name) || renderer.properties.get(m).currentProgram?.isReady()), first = test ? [] : [
+  const ready = name => { const l = Pass.all.map(p => p.mesh.material).filter(m => m.name.startsWith(name)); return l.length > 0 && l.every(m => renderer.properties.get(m).currentProgram?.isReady()); }, first = test ? [] : [
     { of: 'ground', name: 'sow-', draw: g => { ctx.view.update(1 / 60); g.prewarm(); g.grass.sow(ctx.camera); } },
     { of: 'fx', name: 'volume-', draw: f => f.parts.volume.prewarm() },
     { of: 'sky', name: 'sky-', draw: () => { ctx.atmosphere.update(); ctx.pipeline.sky.render(); }, long: true },

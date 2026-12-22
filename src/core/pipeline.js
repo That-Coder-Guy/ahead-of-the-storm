@@ -92,13 +92,14 @@ export function createPipeline(ctx) {
       for (int j = 0; j < 24; j++) for (int i = 0; i < 160; i++) { vec2 g = vec2(float(i) - 79.5, float(j) - 11.5)*texel*0.9; if (m > 0.0 || abs(g.x) > along + texel || abs(g.y) > across + texel) continue;
         vec2 q = r.xy - k*(uCarPos.y/y) + az*g.x + vec2(-az.y, az.x)*g.y; m = max(m, textureLod(tCloudShadow, (q - uCloudShadowRect.xy)/uCloudShadowRect.z + 0.5, 0.0).r); }
       gl_FragColor = vec4(m > 0.0 ? 1.0 : 0.0); }`, { ...U, uReach: { value: cascades.map(() => new THREE.Vector4()) } }, { name: 'shadow-reach' });
-  const reachRT = makeRT(3, 1, { type: THREE.UnsignedByteType, min: THREE.NearestFilter, mag: THREE.NearestFilter }), answer = new Uint8Array(12);
-  let searched = null, jump = -1, asking = 0; ctx.bus.on('reset', () => { jump = -1; }); ctx.bus.on('newstorm', () => { jump = -1; });
+  const reachRT = makeRT(3, 1, { type: THREE.UnsignedByteType, min: THREE.NearestFilter, mag: THREE.NearestFilter }), answer = new Uint8Array(12), gl = renderer.getContext(), box = gl.createBuffer();
+  let searched = null, jump = -1, fence = null, outdated = false; ctx.bus.on('reset', () => { jump = -1; }); ctx.bus.on('newstorm', () => { jump = -1; });
   function search() {
-    if (jump !== ctx.state.skyJump) { jump = ctx.state.skyJump; asking++; searched = null; for (const c of cascades) c.dark = false; } // assume the sun is out until the map says otherwise
-    if (searched === U.tCloudShadow.value) return; searched = U.tCloudShadow.value;
-    cascades.forEach((c, i) => { aim(c); reach.uniforms.uReach.value[i].set(tmp.x, tmp.z, c.half, c.depth); }); reach.render(renderer, reachRT); const mine = asking;
-    renderer.readRenderTargetPixelsAsync(reachRT, 0, 0, 3, 1, answer).then(a => { if (mine === asking) cascades.forEach((c, i) => { c.dark = a[i * 4] === 0; }); }, () => {});
+    if (jump !== ctx.state.skyJump) { jump = ctx.state.skyJump; outdated = true; searched = null; for (const c of cascades) c.dark = false; } // assume the sun is out until the map says otherwise
+    if (fence && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) { gl.deleteSync(fence); fence = null; gl.bindBuffer(gl.PIXEL_PACK_BUFFER, box); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, answer); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); if (!outdated) cascades.forEach((c, i) => { c.dark = answer[i * 4] === 0; }); }
+    if (searched === U.tCloudShadow.value || fence) return; searched = U.tCloudShadow.value; outdated = false;
+    cascades.forEach((c, i) => { aim(c); reach.uniforms.uReach.value[i].set(tmp.x, tmp.z, c.half, c.depth); }); reach.render(renderer, reachRT); // leaves its framebuffer bound
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, box); gl.bufferData(gl.PIXEL_PACK_BUFFER, 12, gl.STREAM_READ); gl.readPixels(0, 0, 3, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   }
 
   const tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3(), o = new THREE.Vector3();

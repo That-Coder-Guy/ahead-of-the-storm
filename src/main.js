@@ -14,6 +14,7 @@ import { createAdaptive } from './core/adaptive.js';
 import { QUALITY, guessQuality } from './core/quality.js';
 import { Pass } from './core/pass.js';
 export { QUALITY };
+Pass.later = [];                         // jobs that draw a texture once: module hands them over instead of waiting for the driver (main draws them when their programs are ready)
 Pass.done = new WeakSet(); Pass.all.push = (push => function (p) { p.material.addEventListener('dispose', () => Pass.done.add(p.material)); return push.call(this, p); })(Pass.all.push); // passes whose work is over
 
 // ---------------------------------------------------------------- settings
@@ -71,6 +72,11 @@ function graphicsLost(ctx) {
   const [a, b] = el.querySelectorAll('button'); a.onclick = () => reload(false); b.onclick = () => reload(true); if (settings.quality === 'low') b.remove();
   document.body.append(el); a.focus();
 }
+
+const port = new MessageChannel(); let turns = [];
+port.port1.onmessage = () => { const now = turns; turns = []; for (const f of now) f(); };
+/** Lets the page breathe; unlike setTimeout it comes back at once. */
+const turn = () => new Promise(r => { turns.push(r); port.port2.postMessage(0); });
 
 async function boot() {
   const canvas = document.getElementById('view'); if (test) document.getElementById('loading').remove();
@@ -132,19 +138,20 @@ async function boot() {
   const loading = Object.fromEntries(names.map(n => [n, import(MODULES[n])])); for (const n of names) loading[n].catch(() => {});
   // The driver compiles on many threads while the next module builds, so every program is asked for as soon as its module has
   // made it: surfaces, their shadow twins and fullscreen passes, except those that baked a texture and are done.
-  const passes = new THREE.Scene(), waiting = [], breathe = () => new Promise(r => setTimeout(r, 0)); let known = 0;
+  const passes = new THREE.Scene(), waiting = [], breathe = (ms = 0) => new Promise(r => setTimeout(r, ms)); let known = 0;
   const compile = () => {
     for (; known < Pass.all.length; known++) if (!Pass.done.has(Pass.all[known].material)) passes.add(Pass.all[known].mesh.clone());
     for (const s of [ctx.scene, ctx.cockpit, passes]) renderer.compile(s, ctx.camera); waiting.push(...ctx.shadows.compile());
   };
-  // Modules start in order, and one that waits for something (the sky for its programs) does not hold up the next.
-  const building = []; let i = 0; if (!test) compile();
-  for (const n of names) {
-    progress(labels[n], 0.1 + 0.55 * i++ / names.length); await breathe();
-    const failed = e => console.error(`module "${n}" failed:`, e);
-    try { const mod = await loading[n]; building.push(mod.create(ctx).then(m => { ctx.modules[n] = m || {}; }, failed)); await Promise.resolve(); if (!test) compile(); } catch (e) { failed(e); }
+  // The sky waits for its programs, and the others are built meanwhile. Direct3D compiles the cloud shader once more at its first
+  // draw (it has several targets) and does nothing else for a second: that draw goes out while there is still something to build.
+  const order = ['sky', 'ground', 'road', 'fx', 'props', 'glass', 'cockpit', 'audio', 'ui'].filter(n => names.includes(n)); let i = 0, sky = null, drawn = test; if (!test) compile();
+  for (const n of order) {
+    progress(labels[n], 0.1 + 0.55 * i++ / names.length); await breathe(drawn || !sky ? 0 : 12);
+    if (!drawn && ctx.modules.sky) { drawn = true; ctx.atmosphere.update(); ctx.pipeline.sky.render(); renderer.getContext().flush(); }
+    try { const made = (await loading[n]).create(ctx).then(m => { ctx.modules[n] = m || {}; }); if (n === 'sky') { sky = made; sky.catch(() => {}); } else await made; if (!test) compile(); } catch (e) { console.error(`module "${n}" failed:`, e); }
   }
-  await Promise.all(building);
+  try { await sky; } catch (e) { console.error('module "sky" failed:', e); }
   if (!ctx.modules.ground) { ctx.modules.ground = createDefaultGround(ctx); if (!names.includes('ground')) names.unshift('ground'); }
   ctx.storm.place(settings.stormKm * 1000, true); if (!test && !settings.driven) { ctx.storm.noiseX = FIRST_STORM; ctx.storm.sample(); }
   if (params.speed) ctx.car.setSpeed(num('speed')); if (params.auto) { ctx.car.autopilot = true; ctx.car.cruise = num('speed') || 27; }
@@ -172,17 +179,17 @@ async function boot() {
   };
   ctx.tick = tick;
 
-  progress('Compiling shaders', 0.7); await new Promise(r => setTimeout(r, 30));
+  progress('Compiling shaders', 0.7); await breathe();
   ctx.view.update(1 / 60); ctx.storm.writeUniforms(); ctx.atmosphere.update();
   compile();
   const bar = setInterval(() => { const l = renderer.info.programs, k = l.filter(p => p.isReady()).length; progress('Compiling shaders', 0.7 + 0.24 * k / Math.max(1, l.length)); }, 120);
   try { await Promise.all([ctx.scene, ctx.cockpit, passes].map(s => renderer.compileAsync(s, ctx.camera)).concat(waiting)); } catch (e) { console.warn('compileAsync', e); }
-  clearInterval(bar);
+  clearInterval(bar); for (const job of Pass.later) job();
   for (const n of names) { try { await ctx.modules[n]?.prewarm?.(); } catch (e) { console.error(`${n}.prewarm`, e); } }
   // wait for the graphics process without blocking the page: it works through everything the modules have queued up
-  const gl = renderer.getContext(), drained = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); for (let k = 0; k < 600; k++) { await new Promise(r => setTimeout(r, k < 4 ? 0 : 12)); const s = gl.clientWaitSync(f, 0, 0); if (s !== gl.TIMEOUT_EXPIRED) break; } gl.deleteSync(f); };
-  if (!test) { try { await drained(); await ctx.pipeline.warm(drained, f => progress('Rolling out', 0.94 + 0.05 * f)); } catch (e) { console.warn('warm-up', e); } }
-  progress('Rolling out', 0.99); await new Promise(r => setTimeout(r, 0));
+  const gl = renderer.getContext(), drained = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); for (let k = 0; k < 1500; k++) { await (k < 40 ? turn() : new Promise(r => setTimeout(r, 4))); if (gl.clientWaitSync(f, 0, 0) !== gl.TIMEOUT_EXPIRED) break; } gl.deleteSync(f); };
+  if (!test) { try { await drained(); let k = 0; await ctx.pipeline.warm(() => (++k % 8 ? turn() : drained()), f => progress('Rolling out', 0.94 + 0.05 * f)); await drained(); } catch (e) { console.warn('warm-up', e); } }
+  progress('Rolling out', 0.99); await breathe();
   tick(1 / 60); tick(1 / 60); bus.emit('snapExposure'); progress('Ready', 1);
   document.body.classList.add('ready'); bus.emit('ready');
 

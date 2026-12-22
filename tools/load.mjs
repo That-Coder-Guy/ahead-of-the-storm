@@ -1,7 +1,7 @@
 // Where the loading time goes: the live game (no test mode) from navigation to ready, first visit and repeat visit.
 //   node tools/load.mjs [--gpu intel] [--quality high] [--q "…"] [--runs 1] [--root dir] [--brief]
 //        [--programs 15]   compile every shader program again in browsers without a shader cache, one at a time and all at once; list the slowest
-//        [--first]         only first visits          [--calls]  WebGL calls that blocked the page for more than 8 ms
+//        [--repeat 1]      visits after the first          [--calls]  WebGL calls that blocked the page for more than 8 ms
 //        [--profile file]  also save a CPU profile of the last visit (open it in DevTools)
 //        [--dump dir]      save the source of every program
 //        [--eval "js"]     run in the page when it is ready
@@ -41,14 +41,14 @@ async function build(list, together) {
 }
 
 const { server, port } = await startServer(0, args.root ? path.resolve(args.root) : undefined); await lockGpu(args.gpu || 'fast');
-const ms = v => String(Math.round(v)).padStart(6), visits = args.first ? ['first visit'] : ['first visit', 'repeat visit']; let sources;
+const ms = v => String(Math.round(v)).padStart(6), visits = ['first visit', ...Array(+(args.repeat ?? 1)).fill('repeat visit')]; let sources;
 try {
   for (let run = 0; run < +(args.runs || 1); run++) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'storm-load-'));
-    for (const visit of visits) {
+    for (const [k, visit] of visits.entries()) {
       const browser = await launch({ gpu: args.gpu, flags: [`--user-data-dir=${dir}`] });
       try {
-        let cdp; const start = async p => { if (args.profile && visit === visits.at(-1)) { cdp = await p.createCDPSession(); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); } };
+        let cdp; const start = async p => { if (args.profile && k === visits.length - 1) { cdp = await p.createCDPSession(); await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); } };
         const { page, errors } = await openGame(browser, port, q, { test: false, before: `(${watch})()`, start });
         if (cdp) fs.writeFileSync(args.profile, JSON.stringify((await cdp.send('Profiler.stop')).profile)); if (args.eval) console.log('eval →', JSON.stringify(await page.evaluate(args.eval)));
         await new Promise(r => setTimeout(r, 5000));
@@ -56,6 +56,7 @@ try {
         const end = r.phases.find(p => p[1] === 'Ready')?.[0]; sources ??= r.programs;
         console.log(`\n■ ${visit} (${r.quality}): ready after ${Math.round(end)} ms, files in after ${Math.round(r.res)} ms, ${r.programs.length} programs (${new Set(r.programs.map(p => p.sh.join('\0'))).size} different), last one compiled at ${Math.round(Math.max(...r.programs.map(p => p.done || 0)))} ms`);
         if (!args.brief) r.phases.forEach(([t, text], i) => { const to = r.phases[i + 1]?.[0] ?? t; if (to > t) console.log(`  ${ms(t)} ${ms(to - t)} ms  ${text.padEnd(28)} blocked ${ms(r.long.reduce((s, [a, d]) => s + Math.max(0, Math.min(a + d, to) - Math.max(a, t)), 0))} ms, longest ${ms(Math.max(0, ...r.long.filter(l => l[0] >= t - 1 && l[0] < to).map(l => l[1])))}`); });
+        const late = r.programs.filter(p => p.done - p.at > 250); if (visit !== 'first visit' && !args.brief) console.log(`  slow programs: ${late.map(p => `${p.name} ${Math.round(p.done - p.at)}`).join(', ')}`);
         const twins = new Map(); for (const p of r.programs) { const k = p.sh.join('\0').replace(/#define SHADER_NAME .*/g, ''); twins.set(k, [...(twins.get(k) || []), p.name]); } for (const t of twins.values()) if (!args.brief && t.length > 1) console.log(`  compiled ${t.length} times: ${t.join(', ')}`);
         const f = r.frames.filter(t => t > end), p = f.slice(1).map((t, i) => t - f[i]).sort((a, b) => a - b), at = k => p[Math.floor((p.length - 1) * k)]?.toFixed(1);
         console.log(`  first 5 s after ready: ${p.length} frames, p50 ${at(0.5)}, p95 ${at(0.95)}, worst ${p.slice(-4).map(v => v.toFixed(0)).join(' ')} ms`);

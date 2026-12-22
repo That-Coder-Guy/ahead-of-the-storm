@@ -23,7 +23,7 @@ import { fxMaterial, addMesh, PREMULTIPLIED, ORDER, LOBE_GLSL, mod, sstep } from
 
 const SLICES = 8, COLS = 4, ROWS = 2;
 const NEAR_CUTS = [0.65, 9, 20, 38, 70, 130, 260, 560, 2000];
-const DUST_TOP = 360, FRONT_LEAD = 440, BACK = 1900;   // tallest dust; how far (m) ahead of and behind the gust front it can be
+const DUST_TOP = 360, FRONT_LEAD = 440, BACK = 1900, DUST_FROM = -720;   // tallest dust; how far (m) ahead of and behind the gust front it can be; no noise brings it further ahead than DUST_FROM
 const GRAIN = 6;                                    // the far wall is drawn with texels of this many metres, but of one to two pixels
 const CURTAIN = 160, CURTAIN_Y = 96, FOG_CELL = 256;  // the drifting noise repeats after this many metres
 
@@ -50,7 +50,7 @@ float dustDensity(vec3 q, bool fine, out float crease){
   /* the head rolls: air rises up the leading face and is thrown back over the top */
   vec3 a = vec3(q.x + 2.0*t, q.y - 5.0*t, q.z)/vec3(640.0, 420.0, 640.0);
   float lobes = textureLod(tNoise, vec2(q.x/2600.0, 0.37 + t*0.0006), 0.0).r, e = q.z + ${FRONT_LEAD}.0 - 120.0 - (lobes - 0.5)*330.0;
-  if (q.y > (185.0 + 190.0*lobes)*mix(1.0, 0.42, smoothstep(150.0, 1100.0, e - 218.0))) return 0.0;   /* above the top worked out below, whatever lo is (lo.g stays under 0.93) */
+  if (e < -222.0 || q.y > (185.0 + 190.0*lobes)*mix(1.0, 0.42, smoothstep(150.0, 1100.0, e - 218.0))) return 0.0;   /* not there yet or above the top, whatever lo will be (lo.g stays under 0.93) */
   vec2 lo = textureLod(tNoise3, a + vec3(0.13, 0.4, 0.0), 0.0).rg;
   e += (lo.r - 0.5)*300.0 + (lo.g - 0.45)*150.0;
   float top = (95.0 + 190.0*lobes + 170.0*(lo.g - 0.4))*mix(1.0, 0.42, smoothstep(150.0, 1100.0, e));
@@ -137,10 +137,10 @@ void main(){
 #ifdef MASK
   if (textureLod(tMask, ndc*0.5 + 0.5, 0.0).r > 0.5) return;   /* nothing this texel could contribute to is in sight */
 #endif
-  bool wetAir = uAmount.y + uAmount.z > 0.001;
+  bool wetAir = uAmount.y + uAmount.z > 0.001; float s0 = stormS(uCam.xz);    /* s = s0 - d.z t */
   /* clip to the storm slab (when only dust is about), to the top of the layer and to the ground */
   if (!wetAir) {
-    float s0 = stormS(uCam.xz), k = abs(d.z) < 1e-4 ? 1e-4 : -d.z;    /* s = s0 + k t */
+    float k = abs(d.z) < 1e-4 ? 1e-4 : -d.z;
     float ta = (-${FRONT_LEAD}.0 - s0)/k, tb = (${BACK}.0 - s0)/k;
     a = max(a, min(ta, tb)); b = min(b, max(ta, tb));
   }
@@ -157,13 +157,14 @@ void main(){
   float mu = dot(dir, uKeyDir);
   vec3 mid = uCam + d*mix(a, b, 0.5);
   float under = cloudShadow(mid); vec3 key = uKeyColor*under, flash = flashIrradiance(mid, vec3(0.,1.,0.));
-  if (uAmount.x > 0.001) dustLight(dir, under);
+  vec2 span = s0 - d.z*vec2(a, b);
+  bool dusty = uAmount.x > 0.001 && max(span.x, span.y) > ${DUST_FROM}.0 && min(span.x, span.y) < ${BACK}.0; if (dusty) dustLight(dir, under);
   vec3 rainCol = wetAir ? precipColor(dir)*1.06 : vec3(0.0);
   vec3 acc = vec3(0.0); float T = 1.0, sDist = 0.0, w = 0.0;
   for (int n = 0; n < STEPS; n++) {
     float t = a + (float(n) + j)*dt; vec3 p = uCam + d*t; float h = p.y - gy;
     float sd = 0.0, sr = 0.0, sf = 0.0; vec3 e = vec3(0.0);
-    if (uAmount.x > 0.001) {
+    if (dusty) {
       vec3 q = vec3(p.x + uOrigin.x, h, stormS(p.xz)); float cr;
       sd = uAmount.x*dustDensity(q, true, cr);
       if (a < 250.0) { float v = textureLod(tNoise3, (p + uCurtainOff).zyx/vec3(53.3333, 48.0, 40.0), 0.0).r; sd *= 0.12 + 1.75*smoothstep(0.34, 0.68, v); } /* gusts streaming past */
@@ -183,7 +184,7 @@ void main(){
     /* above the cutoff of the low beam (0.052 is the highest it gets, see headlightAt) only the weak light around it is left, which is quick to work out */
     vec3 qa = uCam + d*a - uHeadPos[0], qb = uCam + d*b - uHeadPos[0];
     if (uHeadlight <= 1.0 && dot(qa, vBeamUp - 0.052*uHeadDir) > 0.0 && dot(qb, vBeamUp - 0.052*uHeadDir) > 0.0) {
-      for (int n = 0; n < 8; n++) {
+      if (a < 15.0) for (int n = 0; n < 8; n++) {          /* beyond that not even at night does any of it show */
         vec3 p = uCam + d*(a + (float(n) + j)*dq), p0 = p - uHeadPos[0], p1 = p - uHeadPos[1]; vec2 r2 = vec2(dot(p0, p0), dot(p1, p1)), z = vec2(dot(p0, uHeadDir), dot(p1, uHeadDir))*inversesqrt(r2);
         float e = dot(z*z*smoothstep(0.02, 0.55, z)/(r2 + 1.0), vec2(0.010*85.0*uHeadlight)); E += e*e/(e + 0.25);
       }
@@ -258,7 +259,7 @@ export function createVolume(ctx, noise3) {
     return { un, raw, soft, sum, slabs, count, mesh, pass: null, near: march('volume-march', NEAR, { STEPS: steps }), far: march('volume-march-far', FAR),
       blur: new Pass(BLUR, { tSrc: u(raw.texture), uTiles: un.uTiles }, { name: 'volume-blur' }), add: new Pass(SUM, { tSrc: u(soft.texture) }, { name: 'volume-sum' }) };
   };
-  const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASK: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {}), whole = makeView(128, 72, 3, amount, null, {});
+  const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASK: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {}), whole = makeView(96, 54, 3, amount, null, {});
   for (const k of ['uCam', 'uRight', 'uUp', 'uFwd', 'uRect', 'uCuts']) whole.un[k].value = main.un[k].value;
   /** Fill the slabs of one view, which is about to be drawn into `target`. */
   function render(v, target) {

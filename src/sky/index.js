@@ -8,6 +8,7 @@ import { createCloudNoise } from './noise.js';
 import { createStormMap } from './stormmap.js';
 import { createMarcher } from './march.js';
 import { createTemporal } from './temporal.js';
+import { createLead } from './lead.js';
 import { createCloudShadow } from './shadow.js';
 import { createBackground } from './background.js';
 import { createStars } from './stars.js';
@@ -26,12 +27,12 @@ export async function create(ctx) {
   const { renderer, pipeline } = ctx, q = ctx.quality.clouds;
   const map = createStormMap(ctx);
   const shared = {
-    tVol: { value: createCloudNoise(renderer, q < 0.5 ? 96 : 128) }, tStormMap: map.uniform,
+    tVol: { value: createCloudNoise(renderer, q < 0.5 ? 96 : 128) }, ...map.uniforms,
     uFair: { value: 1 }, uTornado: { value: new THREE.Vector4() }, uCloudKey: { value: new THREE.Vector3(0, 1, 0) }, uCloudE: { value: SUN_E0 }, uAirLit: { value: 1 },
   };
-  const marcher = createMarcher(ctx, shared), mu = marcher.uniforms;
   const temporal = createTemporal(ctx);
-  temporal.init({ uRight: mu.uRight, uUp: mu.uUp, uFwd: mu.uFwd, uRayRes: mu.uRayRes, uJit: mu.uJit });
+  const marcher = createMarcher(ctx, shared, temporal.local), mu = marcher.uniforms, lead = createLead(ctx, shared, mu);
+  temporal.init({ uRight: mu.uRight, uUp: mu.uUp, uFwd: mu.uFwd, uRayRes: mu.uRayRes, uJit: mu.uJit, uTurn: mu.uTurn, uLow: mu.uLow, uFlashOn: mu.uFlashOn });
   const shadow = createCloudShadow(ctx, shared);
   const bg = createBackground(ctx, shared), stars = createStars(ctx, bg);
 
@@ -51,15 +52,15 @@ export async function create(ctx) {
     if (W === pipeline.width && H === pipeline.height) return;
     W = pipeline.width; H = pipeline.height; ray?.dispose();
     ray = rayTarget(Math.ceil(W / DIV), Math.ceil(H / DIV), { min: THREE.LinearFilter });
-    temporal.resize(W, H); bg.own.tAuxLow.value = ray.textures[1];
+    temporal.resize(W, H); bg.own.tAuxLow.value = ray.textures[1]; lead.resize(ray.width, ray.height); mu.tLead.value = lead.texture;
   };
   resize(); ctx.bus.on('resize', resize);
 
   // ---- per-frame state
-  const viewInv = new THREE.Matrix4(), rot = new THREE.Matrix4(), VP = new THREE.Matrix4();
-  const last = { x: 0, y: 0, z: 0, ox: 0, front: 0 }, flashAt = [0, 1, 2, 3].map(() => new THREE.Vector3());
-  let jump = -1, frame = 0, tile = 0, settle = 0;
-  const TILES = q < 0.5 ? 32 : 16;
+  const viewInv = new THREE.Matrix4(), rot = new THREE.Matrix4(), was = new THREE.Vector3(), VP = new THREE.Matrix4();
+  const last = { x: 0, y: 0, z: 0, ox: 0, front: 0 }, flashAt = [0, 1, 2, 3].map(() => new THREE.Vector3()), lit = [false, false, false, false];
+  let jump = -1, frame = 0, tile = 0, settle = 0, unrest = 0;
+  const TILES = 32;
 
   function lights() {
     const s = U.uSunDir.value;
@@ -74,6 +75,7 @@ export async function create(ctx) {
   function camera() {
     const c = ctx.camera, t = Math.tan(c.fov * Math.PI / 360), e = c.matrixWorld.elements;
     mu.uRight.value.set(e[0], e[1], e[2]).multiplyScalar(t * c.aspect); mu.uUp.value.set(e[4], e[5], e[6]).multiplyScalar(t); mu.uFwd.value.set(-e[8], -e[9], -e[10]);
+    temporal.local.uSwing.value = was.distanceTo(mu.uFwd.value) > 0.5 * t / H * DIV; was.copy(mu.uFwd.value);     // turned by more than a quarter of a ray
     // movement of this camera relative to the clouds since the previous frame
     const p = c.position, S = temporal.local.uShift.value;
     S.set((p.x + ctx.origin.x) - (last.x + last.ox), p.y - last.y, (p.z - U.uStorm.value.x) - (last.z - last.front));
@@ -82,12 +84,17 @@ export async function create(ctx) {
     rot.extractRotation(c.matrixWorld); viewInv.copy(rot).transpose(); VP.multiplyMatrices(c.projectionMatrix, viewInv);
   }
   function screen(n) {
-    const u = temporal.local;
+    const u = temporal.local, I = U.uFlashI.value; let struck = false;
     // a flash channel that moved belongs to a new bolt: forget its accumulated glow
-    U.uFlashPos.value.forEach((p, i) => { const x = p.x + ctx.origin.x, z = p.z - U.uStorm.value.x, f = flashAt[i]; const same = Math.abs(f.x - x) + Math.abs(f.y - p.y) + Math.abs(f.z - z) < 30; f.set(x, p.y, z); u.uFlashKeep.value.setComponent(i, same ? 1 : 0); });
+    U.uFlashPos.value.forEach((p, i) => { const x = p.x + ctx.origin.x, z = p.z - U.uStorm.value.x, f = flashAt[i]; const same = Math.abs(f.x - x) + Math.abs(f.y - p.y) + Math.abs(f.z - z) < 30; f.set(x, p.y, z); const now = I.getComponent(i) > 0; u.uFlashKeep.value.setComponent(i, same && lit[i] ? 1 : 0); lit[i] = now; struck ||= now && !u.uFlashKeep.value.getComponent(i); });
+    // the land reaches 24 km or more in all directions and is never lower than -16 m. A few rays below that are still in use at the horizon
+    const between = 2 * Math.tan(ctx.camera.fov * Math.PI / 360) / H * DIV; mu.uLow.value = -(Math.max(ctx.camera.position.y, 0) + 16) / 24000 - 3 * between;
+    lead.render(between);
     for (let i = 0; i < n; i++) {
-      frame++; mu.uFrame.value = frame % 1024; mu.uDomePass.value = 0; mu.uSteps.value = STEPS; mu.uRayRes.value.set(ray.width, ray.height);
-      mu.uJit.value.set(halton(frame % 32 + 1, 2) - 0.5, halton(frame % 32 + 1, 3) - 0.5); u.uDiv.value = DIV;
+      frame++; mu.uTurn.value = frame % 8; mu.uFrame.value = frame % 1024; mu.uDomePass.value = 0; mu.uSteps.value = STEPS; mu.uFlashOn.value = I.x + I.y + I.z + I.w > 0; mu.uRayRes.value.set(ray.width, ray.height);
+      // once the picture has settled every other tile of rays rests, in turn. A new bolt must light all of them at once
+      u.uRest.value = u.uAge.value > 15 && !struck; const j = (u.uRest.value ? frame >> 1 : frame) % 32 + 1;
+      mu.uJit.value.set(halton(j, 2) - 0.5, halton(j, 3) - 0.5); u.uDiv.value = DIV;
       mu.uPix.value = 2 * Math.tan(ctx.camera.fov * Math.PI / 360) / H * 1.2;
       marcher.pass.render(renderer, ray);
       temporal.resolve(renderer, ray);
@@ -96,13 +103,13 @@ export async function create(ctx) {
     bg.own.tClouds.value = temporal.color; bg.own.tFlashes.value = temporal.flash;
   }
   function dome(tiles, weight) {
-    mu.uDomePass.value = 1; mu.uSteps.value = 44; mu.uPix.value = 0.006; domeMat.blendAlpha = weight;
+    mu.uDomePass.value = 1; mu.uSteps.value = 44; mu.uFlashOn.value = false; mu.uPix.value = 0.006; domeMat.blendAlpha = weight;
     const p = marcher.pass, m = p.mesh.material; p.mesh.material = domeMat;
     const w = DOME_W / TILES; domeClouds.scissorTest = tiles < TILES;
     if (tiles >= TILES) p.render(renderer, domeClouds);
     else for (let i = 0; i < tiles; i++) { domeClouds.scissor.set(tile * w, 0, w, DOME_H); tile = (tile + 5) % TILES; p.render(renderer, domeClouds); }
     p.mesh.material = m;
-    bg.dome.render(renderer, pipeline.domeRT);
+    if (tiles > 1 || frame % 2) bg.dome.render(renderer, pipeline.domeRT);
   }
 
   pipeline.setSky({
@@ -110,16 +117,16 @@ export async function create(ctx) {
     render() {
       const jumped = jump !== ctx.state.skyJump; jump = ctx.state.skyJump;
       map.update(); lights(); stars.update(); camera();
-      if (jumped) { temporal.local.uAge.value = 0; settle = 4; }
+      if (jumped) { temporal.local.uAge.value = 0; settle = 4; unrest = 120; }
       shadow.update(jumped);
       // the dome feeds back into cloud and rain colours, so let it converge over a few frames after a jump
-      if (settle > 0) { dome(TILES, settle === 4 ? 1 : 0.6); settle--; } else dome(1, 0.5);
+      if (settle > 0) { dome(TILES, settle === 4 ? 1 : 0.6); settle--; } else dome(--unrest > 0 || ctx.settings.timeFlow > 10 ? 2 : 1, 0.5);      // in time-lapse the light changes from second to second
       screen(jumped ? 3 : 1);
     },
   });
   // compile everything in parallel, off the main thread where the driver allows it
   const cam = new THREE.Camera(), quad = m => { const s = new THREE.Scene(); s.add(new THREE.Mesh(marcher.pass.mesh.geometry, m)); return s; };
-  await Promise.all([marcher.pass.material, temporal.pass.material, shadow.pass.material, bg.dome.material, bg.material].map(m => renderer.compileAsync(quad(m), cam)));
+  await Promise.all([marcher.pass.material, lead.pass.material, temporal.pass.material, shadow.pass.material, bg.dome.material, bg.material].map(m => renderer.compileAsync(quad(m), cam)));
 
   return {
     /** for other modules and tests: the shared uniforms of the cloud field and the current screen-space cloud image (rgb, a = transmittance) */

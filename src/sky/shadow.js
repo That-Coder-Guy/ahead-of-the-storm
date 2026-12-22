@@ -17,7 +17,7 @@ void main(){
   for (int i = 0; i < 56; i++) {
     if (t > end || tau > 24.0) break;
     float sig = cloudSigma(q + L*t, 7.6, 1, dist);
-    float dt = max(dist*0.7, 170.0 + t*0.006); tau += sig*dt; t += dt;
+    float dt = max(min(dist, gLeap)*0.7, 170.0 + t*0.006); tau += sig*dt; t += dt;
   }
   /* rain between here and the sun, up to the height of the cloud base. The leading edge keeps some of the evening light
      that slips in under the storm: water scatters most of what it stops almost straight ahead */

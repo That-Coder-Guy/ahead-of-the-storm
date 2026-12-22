@@ -73,11 +73,11 @@ export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer 
       const quick = at(0.1), beat = quick / Math.round(quick / 17.3), screen = beat > 16 && beat < 18.6 ? Math.max(16.7, beat) : 16.7; // ms between refreshes, also when only every other one is met
       if (seen && Math.abs(seen.s - s) > 0.05) { const b = (seen.g - g) / (seen.s * seen.s - s * s), f = g - b * s * s; if (b > 0 && (g > rate.busy * screen || api.gpu)) share = Math.max(0.1, Math.min(0.8, f / (f + b))); seen = null; } // two sizes measured: now the share is known
       const slow = mean > rate.late * screen && g > rate.busy * screen; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < rate.late * screen ? goodFor + span : 0;
-      if (slowFor > (mean > 34 ? 0.4 : 1.2)) {
+      if (slowFor > (g < rate.aim * screen ? 5 : mean > 34 ? 0.4 : 1.2)) { // late although the GPU should be in time: most likely something else on the computer, so give it a while
         let back = 0; if (tried) { tried = false; wait = Math.min(wait * 2, 120); back = from; lid = s; lidUntil = clock + lidFor; lidFor = Math.min(lidFor * 2, 600); } // that step up was too much: stay away from it for longer
         const down = to => { before ||= median; seen = { s, g }; change(to); };
         if (rate === FULL && api.gpu && predict(g, s, FLOOR) > (s > FLOOR ? HOPELESS : FULL.aim) * screen && fit(g, s, HALF.aim * screen) > FLOOR && median > 24) { rate = HALF; down(fit(g, s, HALF.aim * screen)); onStruggle?.(median); return; }
-        if (s > FLOOR + 1e-3) { down(back && back < s ? back : Math.min(fit(g, s, rate.aim * screen), s * 0.94)); return; }
+        if (s > FLOOR + 1e-3) { down(back && back < s ? back : Math.min(fit(g, s, rate.aim * screen), Math.max(FLOOR, s * 0.94))); return; }
         // At the floor and still slow. If fewer pixels did not help, the pixels were not the problem (slow CPU, 30 Hz screen).
         if (slowFor >= 4) { const helped = before && median < before * 0.9; if (!api.struggling) { api.struggling = true; onStruggle?.(median); } if (!helped && before) { locked = 60; before = 0; change(1); } }
       } else if (goodFor >= (tried ? 6 : wait)) {

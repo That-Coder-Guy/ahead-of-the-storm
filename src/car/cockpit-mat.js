@@ -37,7 +37,8 @@ float coatMirror(float NoV, float rough, float wet){ float e = envBRDF(vec3(0.04
 `;
 /** GLSL: highlights on bevels thinner than a pixel break into dashes; spread them by how fast the geometric normal turns across the pixel. */
 const SPEC_AA = /* glsl */`
-float steadyRough(vec3 n, float rough){ vec3 a = dFdx(n), b = dFdy(n); float k = min((dot(a, a) + dot(b, b))*1.6, 0.55), al = rough*rough; return sqrt(sqrt(min(al*al + k, 1.0))); }
+float steadyRough4(vec3 n, float r4){ vec3 a = dFdx(n), b = dFdy(n); return sqrt(sqrt(min(r4 + min((dot(a, a) + dot(b, b))*1.6, 0.55), 1.0))); }
+float pow4(float x){ x *= x; return x*x; }
 `;
 /** GLSL: radiance of lit instrument print. */
 export const INST_GREEN = 'vec3(0.42, 1.0, 0.55)';
@@ -81,13 +82,14 @@ const CABIN_AMBIENT = /* glsl */`
 ${PARS}
 varying vec3 vE, vD, vT, vB; varying float vOpen, vCloud;
 vec3 gN0; float gSpec = 1.0;   /* unperturbed normal, a share of the reflections; set in the surface hook */
-float rectMask(vec2 p, vec2 lo, vec2 hi, float s){ vec2 a = smoothstep(lo - s, lo + s, p), b = 1.0 - smoothstep(hi - s, hi + s, p); return a.x*a.y*b.x*b.y; }
+/* 1 inside a rectangle given by its centre and half size, falling to 0 across a margin 2s wide on its edges; it is wider than that itself. No margin: the window lies behind the ray */
+float rectMask(vec2 p, vec2 c, vec2 half_, float s){ if (s <= 0.0) return 0.0; vec2 t = clamp((half_ - abs(p - c))*(0.5/s) + 0.5, 0.0, 1.0); t *= t*(3.0 - 2.0*t); return t.x*t.y; }
 float windowMask(vec3 p, vec3 d, float rough){
   float m = 0.0, w = 0.012 + rough*0.22;
   float t = ((p.z + 0.98)*0.66 - (p.y - 1.115)*0.60)/-(d.z*0.66 - d.y*0.60);              /* windshield plane */
-  if (t > 0.0) { vec3 q = p + d*t; float v = (q.y - 1.115)/0.66; m = rectMask(vec2(q.x/mix(0.775, 0.635, sat(v)), q.y), vec2(-1.0, 1.125), vec2(1.0, 1.755), w*min(t, 1.0) + 0.006); }
-  if (abs(d.x) > 1e-3) { float sx = sign(d.x); t = (sx*0.74 - p.x)/d.x; vec3 q = p + d*t; float f = mix(-0.79, -0.305, (q.y - 1.1)/0.58); m = max(m, rectMask(q.zy, vec2(f, 1.115), vec2(0.41, 1.66), w*min(t, 1.0) + 0.006)); }
-  if (d.z > 1e-3) { t = (0.69 - p.z)/d.z; vec3 q = p + d*t; m = max(m, rectMask(q.xy, vec2(-0.55, 1.20), vec2(0.55, 1.69), w*min(t, 1.0) + 0.006)); }
+  if (t > 0.0) { vec3 q = p + d*t; float v = (q.y - 1.115)/0.66; m = rectMask(vec2(q.x/mix(0.775, 0.635, sat(v)), q.y), vec2(0.0, 1.44), vec2(1.0, 0.315), w*min(t, 1.0) + 0.006); }
+  if (abs(d.x) > 1e-3) { float sx = sign(d.x); t = (sx*0.74 - p.x)/d.x; vec3 q = p + d*t; float f = mix(-0.79, -0.305, (q.y - 1.1)/0.58); m = max(m, rectMask(q.zy, vec2(0.205 + 0.5*f, 1.3875), vec2(0.205 - 0.5*f, 0.2725), w*min(t, 1.0) + 0.006)); }
+  if (d.z > 1e-3) { t = (0.69 - p.z)/d.z; vec3 q = p + d*t; m = max(m, rectMask(q.xy, vec2(0.0, 1.445), vec2(0.55, 0.245), w*min(t, 1.0) + 0.006)); }
   return m;
 }
 vec3 ambientDiffuse(vec3 P, vec3 N){
@@ -95,7 +97,7 @@ vec3 ambientDiffuse(vec3 P, vec3 N){
   return (vE*max(k, 0.15) + vB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(2.3, 1.0, uNight);     /* a driver's eyes open up to the shade in here more than one exposure can */
 }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){
-  vec3 rt = normalize(mat3(uTruckInv)*R); float m = windowMask(vT, rt, rough); float vis = sat(vOpen*5.0 + 0.1);
+  vec3 rt = mat3(uTruckInv)*R; float m = windowMask(vT, rt, rough); float vis = sat(vOpen*5.0 + 0.1);
   /* window glass and a camera balanced for the interior take the edge off a deep blue sky */
   vec3 sky = m > 0.004 ? domeRadiance(R, 0.8 + rough*7.0) : vec3(0.0); if (rt.z < 0.0) sky += beamGlow()*0.6*smoothstep(0.12, -0.22, rt.y);
   sky = mix(vec3(lum(sky)), sky, 0.62); return mix(vB*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
@@ -105,14 +107,14 @@ vec3 ambientSpecular(vec3 P, vec3 R, float rough){
 const CABIN_FRAG = /* glsl */`
 centroid varying vec3 vNc; varying vec4 vCol, vMat; uniform sampler2DArray tDetail; uniform mat4 modelMatrix;
 const vec4 DETAIL_SCALE = vec4(${DETAIL_TILE.map(t => (1 / t).toFixed(3)).join(', ')});
-/* triplanar relief: tilts n (object space), returns cavity; adds unresolved relief to rough */
-float detailNormal(vec3 p, inout vec3 n, float layer, float amount, inout float rough){
-  vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z; p *= layer < 0.5 ? DETAIL_SCALE.x : layer < 1.5 ? DETAIL_SCALE.y : layer < 2.5 ? DETAIL_SCALE.z : DETAIL_SCALE.w;
+/* triplanar relief: tilts n (object space), returns cavity; adds unresolved relief to r4, the fourth power of the roughness */
+float detailNormal(vec3 p, inout vec3 n, float layer, float amount, inout float r4){
+  vec3 w = n*n; w *= w*abs(n); w /= w.x + w.y + w.z; p *= layer < 0.5 ? DETAIL_SCALE.x : layer < 1.5 ? DETAIL_SCALE.y : layer < 2.5 ? DETAIL_SCALE.z : DETAIL_SCALE.w;
   vec4 a = texture(tDetail, vec3(p.zy, layer)), b = texture(tDetail, vec3(p.xz, layer)), c = texture(tDetail, vec3(p.xy, layer));
   vec2 sa = a.xy*2.0 - 1.0, sb = b.xy*2.0 - 1.0, sc = c.xy*2.0 - 1.0;
   vec3 g = w.x*vec3(0.0, sa.y, sa.x) + w.y*vec3(sb.x, 0.0, sb.y) + w.z*vec3(sc, 0.0);
   float var = max(dot(w, vec3(a.z, b.z, c.z))*0.5 - dot(g, g), 0.0)*amount*amount;
-  float al = rough*rough; rough = sqrt(sqrt(sat(al*al + var*0.7)));
+  r4 = sat(r4 + var*0.7);
   n = normalize(n - g*amount); return dot(w, vec3(a.w, b.w, c.w));
 }
 ${SPEC_AA}`;
@@ -132,10 +134,10 @@ vec3 shadeCabin(Surface s, vec3 P, vec3 V){
 }
 vec3 instrumentSpill(vec3 p, vec3 n){
   if (uCabinLight <= 0.0) return vec3(0.0);
-  vec3 c = vec3(-0.40, 1.145, -0.675) - p; float r2 = dot(c, c); vec3 d = c*inversesqrt(r2);
+  vec3 c = vec3(-0.40, 1.145, -0.675) - p; float r2 = dot(c, c), i = inversesqrt(r2), r = r2*i; vec3 d = c*i;
   float e = max(dot(n, d)*0.75 + 0.25, 0.0)*max(-d.z*0.9 + 0.1, 0.0)/(r2 + 0.016)*0.075;
   vec3 c2 = vec3(0.075, 0.995, -0.625) - p; float q2 = dot(c2, c2); vec3 d2 = c2*inversesqrt(q2); float e2 = max(dot(n, d2), 0.0)*max(-d2.z, 0.0)/(q2 + 0.004)*0.0025;
-  return mix(${INST_GREEN}, vec3(1.0), 0.42)*(e + e2 + 0.34*exp(-3.4*sqrt(r2)))*min(instLevel(), 0.24)*uCabinLight;
+  return mix(${INST_GREEN}, vec3(1.0), 0.42)*(e + e2 + 0.34*exp(-3.4*r))*min(instLevel(), 0.24)*uCabinLight;
 }
 vec3 oncoming(vec3 P, vec3 N, vec3 V, vec3 albedo, float metal, float rough){
   if (uOncoming.w <= 0.0) return vec3(0.0);
@@ -148,18 +150,18 @@ vec3 oncoming(vec3 P, vec3 N, vec3 V, vec3 albedo, float metal, float rough){
 /* centroid: a pixel that only clips the edge of a thin bevel would otherwise extrapolate its normal far past the edge and sparkle */
 const CABIN_SURFACE = /* glsl */`
   s.normal = normalize(vNc)*sign(dot(s.normal, vNc) + 1e-6);
-  vec3 no = normalize(transpose(mat3(modelMatrix))*s.normal); gN0 = s.normal;
-  vec3 lp = vLocal; float layer = vMat.z, rough = vMat.x, cav = 1.0;
-  float big = texture2D(tNoise, lp.xz*2.3 + lp.yy*vec2(1.7, 2.9)).r, fine = texture2D(tNoise, (lp.xz + lp.yy*vec2(0.7, 0.3))*17.0).a;
-  if (layer < 3.5) { cav = detailNormal(lp, no, layer, vMat.w, rough); }
-  s.normal = normalize(mat3(modelMatrix)*no);
+  vec3 no = transpose(mat3(modelMatrix))*s.normal; gN0 = s.normal;   /* the matrices only turn: lengths stay */
+  vec3 lp = vLocal; float layer = vMat.z, r4 = pow4(vMat.x), cav = 1.0;
+  float big = texture2D(tNoise, lp.xz*2.3 + lp.yy*vec2(1.7, 2.9)).r;
+  if (layer < 3.5) { cav = detailNormal(lp, no, layer, vMat.w, r4); }
+  s.normal = mat3(modelMatrix)*no;
   s.albedo = vCol.rgb*mix(0.78, 1.06, cav)*(0.94 + 0.12*big); s.metalness = vMat.y;
-  s.roughness = steadyRough(normalize(vNor), sat(rough*(0.90 + 0.22*big)));
+  s.roughness = steadyRough4(normalize(vNor), min(r4*pow4(0.90 + 0.22*big), 1.0));
   /* dust settles on upward faces and survives in the relief */
   float up = sat((mat3(uTruckInv)*s.normal).y); float du = vCol.a*up*up*(0.55 + 0.5*smoothstep(0.30, 0.80, big))*(1.15 - 0.5*cav);
   s.albedo = mix(s.albedo, vec3(0.25, 0.225, 0.185), du*0.20); s.roughness = mix(s.roughness, 0.95, du*0.6);
   float NoV0 = max(abs(dot(s.normal, V)), 1e-3);
-  s.ao = clamp(vOpen, 0.02, 1.0); float gloss = glossOpen(s.ao, s.roughness, NoV0);
+  s.ao = clamp(vOpen, 0.02, 1.0);
   s.emissive = s.albedo*(1.0 - 0.75*s.metalness)*instrumentSpill(vT, mat3(uTruckInv)*s.normal) + oncoming(P, s.normal, V, s.albedo, s.metalness, s.roughness);
 `;
 
@@ -169,7 +171,9 @@ export function createCabinMaterial(extra = {}) {
     name: 'cabin', cabin: true, fog: false, uniforms: { ...C, ...(extra.uniforms || {}) }, ambient: CABIN_AMBIENT,
     vertexPars: CABIN_VERT + (extra.vertexPars || ''), vertexLocal: extra.vertexLocal, vertexWorld: CABIN_VWORLD + (extra.vertexWorld || ''),
     fragmentPars: '#ifndef DEPTH_ONLY\n' + CABIN_FRAG + SPILL + (extra.fragmentPars || '') + '\n#endif', unlit: true,
-    surface: CABIN_SURFACE + (extra.surface || '') + /* only the most closed-in corners lose their shine */ `gSpec *= ${extra.surface ? 'glossOpen(s.ao, s.roughness, NoV0)' : 'gloss'}/max(gloss, 0.02); s.emissive += shadeCabin(s, P, V);`, afterLight: extra.afterLight, side: extra.side, defines: extra.defines,
+    surface: CABIN_SURFACE + /* only the most closed-in corners lose their shine */ (extra.surface
+      ? `float gloss = glossOpen(s.ao, s.roughness, NoV0); ${extra.surface} gSpec *= glossOpen(s.ao, s.roughness, NoV0)/max(gloss, 0.02);`
+      : 'if (s.ao < 0.45) { float gloss = glossOpen(s.ao, s.roughness, NoV0); gSpec *= gloss/max(gloss, 0.02); }') + 's.emissive += shadeCabin(s, P, V);', afterLight: extra.afterLight, side: extra.side, defines: extra.defines,
   });
 }
 
@@ -224,7 +228,7 @@ export function createBodyMaterial(extra = {}) {
       vec3 no = normalize(transpose(mat3(modelMatrix))*s.normal), tn = no; float layer = vMat.z, rough = vMat.x, cav = 1.0;
       float paint = step(3.5, layer), scuffed = step(4.5, layer), big = texture2D(tNoise, vT.xz*0.9 + vT.yy*0.7).r, mid = texture2D(tNoise, vT.xz*4.3 + vT.y*3.0).r, grit = texture2D(tNoise, vT.xz*21.0 + vT.yy*9.0).a;
       #ifndef PAINT_ONLY
-      if (layer < 3.5) cav = detailNormal(vLocal, no, layer, vMat.w, rough);
+      if (layer < 3.5) { float r4 = pow4(rough); cav = detailNormal(vLocal, no, layer, vMat.w, r4); rough = sqrt(sqrt(r4)); }
       #endif
       vec3 base = vCol.rgb; float inBed = step(${g(BED.z0 - 0.01)}, vT.z)*step(vT.z, ${g(BED.z1 + 0.012)})*step(abs(vT.x), ${g(BED.x + 0.012)})*step(vT.y, ${g(BED.rim)})*step(${g(BED.floor - 0.03)}, vT.y);
       if (paint > 0.5 && vMat.y < 0.5) {
@@ -253,7 +257,7 @@ export function createBodyMaterial(extra = {}) {
         float fade = 1.0 - smoothstep(0.0009, 0.0035, length(fwidth(vT.xz))); vec2 g = mix(b.xy*fade, vec2(run - 0.5, 0.0)*0.12, sheet);
         no = normalize(no + vec3(g.x, 0.0, g.y)*mix(0.25, 1.0, up)*0.8); rough = mix(rough, paint > 0.5 ? 0.05 : 0.24, uWetBody*max(0.75, sheet)); rough = mix(rough, 0.16, uWetBody*(1.0 - fade)); base *= 1.0 - 0.18*uWetBody;
       }
-      s.normal = normalize(mat3(modelMatrix)*no); s.albedo = base*mix(0.85, 1.0, cav); s.roughness = steadyRough(normalize(vNor), rough); s.metalness = vMat.y; s.specular = 1.0;
+      s.normal = normalize(mat3(modelMatrix)*no); s.albedo = base*mix(0.85, 1.0, cav); s.roughness = steadyRough4(normalize(vNor), pow4(rough)); s.metalness = vMat.y; s.specular = 1.0;
       if (paint > 0.5 && vMat.y < 0.5) { float nv = max(abs(dot(s.normal, V)), 1e-3), e = envBRDF(vec3(0.04), s.roughness, nv).x; gCoat = min(coatMirror(nv, s.roughness, uWetBody)/max(e, 1e-4), 1.0); }
       /* the cowl well sees only a slot of sky between hood and glass */
       float well = step(-1.17, vT.z)*step(abs(vT.x), 0.803)*(1.0 - smoothstep(1.085, 1.098, vT.y))*step(vT.z, -0.88); s.ao = 1.0 - 0.75*well; s.specular = 1.0 - 0.9*well;

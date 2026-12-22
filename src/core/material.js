@@ -8,10 +8,13 @@ import { WORLD_GLSL } from './world.js';
 // shadow samplers and surface lighting are not needed in vertex shaders
 const WORLD_LIB_VERT = UNIFORMS_GLSL + WORLD_GLSL + COMMON_GLSL;
 
+/** Fog needs the rain between the camera and the surface: a slow function of place, so it is found per vertex */
+const rainy = o => o.fog !== false;
+
 const VERT = (o, depth) => /* glsl */`
 ${depth ? '#define DEPTH_ONLY' : ''}
 ${WORLD_LIB_VERT}
-varying vec3 vPos; varying vec3 vNor; varying vec2 vUv; varying vec3 vLocal;
+varying vec3 vPos; varying vec3 vNor; varying vec2 vUv; varying vec3 vLocal;${rainy(o) && !depth ? ' varying float vRain;' : ''}
 ${o.vertexPars || ''}
 void main(){
   vec3 pos = position; vec3 nrm = normal; vUv = uv; vLocal = position;
@@ -23,7 +26,7 @@ void main(){
   vec4 wp = M*vec4(pos, 1.0);
   vec3 wn = normalize(mat3(M)*nrm);
   ${o.vertexWorld || ''}
-  vPos = wp.xyz; vNor = wn;
+  vPos = wp.xyz; vNor = wn;${rainy(o) && !depth ? ' vRain = pathRain(uCamPos.xz, wp.xz);' : ''}
   #if defined(CABIN) && !defined(USE_INSTANCING) && !defined(DEPTH_ONLY)
     gl_Position = projectionMatrix*(modelViewMatrix*vec4(pos, 1.0));
   #else
@@ -35,7 +38,7 @@ void main(){
 const FRAG = o => /* glsl */`
 ${o.ambient ? '#define CUSTOM_AMBIENT' : ''}
 ${o.ambient ? WORLD_LIB.replace('struct Surface', o.ambient + '\nstruct Surface') : WORLD_LIB}
-varying vec3 vPos; varying vec3 vNor; varying vec2 vUv; varying vec3 vLocal;
+varying vec3 vPos; varying vec3 vNor; varying vec2 vUv; varying vec3 vLocal;${rainy(o) ? ' varying float vRain;' : ''}
 ${o.fragmentPars || ''}
 void main(){
   vec3 P = vPos, V = normalize(uCamPos - vPos);
@@ -47,7 +50,7 @@ void main(){
   ${o.surface || ''}
   vec3 col = ${o.unlit ? 's.emissive' : 'shadeSurface(s, P, V)'};
   ${o.afterLight || ''}
-  ${o.fog === false ? '' : 'col = applyFog(col, P);'}
+  ${o.fog === false ? '' : 'col = applyFog(col, P, vRain);'}
   gl_FragColor = vec4(max(col, 0.0), alpha);
 }`;
 const DEPTH_FRAG = o => /* glsl */`

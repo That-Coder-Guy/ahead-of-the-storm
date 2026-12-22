@@ -19,7 +19,7 @@ export function facingOnly(g, eyes = [EYE], reach = HEAD) {
   return out.slice(0, n);
 }
 
-/** Splits a mesh that stands still in truck space into bands. Returns their meshes and aim(camera, truck), to be called before drawing. */
+/** Splits a mesh that stands still in truck space into bands. Returns their meshes and aim(planes), to be called before drawing with viewPlanes(). */
 export function driverView(geometry, material, parent, { cull = true, order = 0 } = {}) {
   const p = geometry.attributes.position.array, ix = cull ? facingOnly(geometry) : geometry.index.array, runs = []; let run = null;
   for (let i = 0; i < ix.length; i += 3) {

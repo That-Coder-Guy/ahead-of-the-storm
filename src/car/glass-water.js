@@ -29,9 +29,13 @@ uniform vec2 uWiperFlex;    /* how far the blade ends trail the middle, before /
 float bladeAngle(float a, float flex, float r, vec4 w){ float x = (r - w.z)/(w.w - w.z)*2.0 - 1.0; return a - flex*x*x/max(r, 0.05); }
 `;
 
+/* the blades' directions before and now, and how far their ends stray from them */
+const BLADES = 'flat varying vec4 vBlade0, vBlade1; flat varying float vSlack;', BLADE_VERT = { head: `${BLADES} ${WIPER_GLSL} vec4 dirs(vec4 m){ return vec4(cos(m.x), sin(m.x), cos(m.y), sin(m.y)); }`,
+  main: 'vBlade0 = dirs(uWiperMove[0]); vBlade1 = dirs(uWiperMove[1]); vSlack = 1.1*max(abs(uWiperFlex.x), abs(uWiperFlex.y));' };
+
 const STEP = wipers => /* glsl */`
 uniform sampler2D tState, tNoise; uniform vec2 uTexel, uSize; uniform float uDt, uMM, uEvap, uScroll, uSeed;
-${wipers ? WIPER_GLSL : ''}
+${wipers ? BLADES + WIPER_GLSL : ''}
 vec4 at(vec2 uv){ return textureLod(tState, uv, 0.0); }
 FIELD
 void main(){
@@ -60,7 +64,9 @@ void main(){
 ${wipers ? /* glsl */`
   for (int i = 0; i < 2; i++) {
     vec4 w = uWiper[i], mv = uWiperMove[i]; if (mv.z == 0.0) continue;
-    vec2 p = m - w.xy; float r = length(p); if (r < w.z - 0.004 || r > w.w + 0.006) continue;
+    vec2 p = m - w.xy; vec4 b = i == 0 ? vBlade0 : vBlade1;                      /* far ahead of the blade or behind its last place? sin x <= x, so nothing it can touch is left out */
+    if ((b.z*p.y - b.w*p.x)*mv.z > 0.013 + vSlack || (b.x*p.y - b.y*p.x)*mv.z < -0.0023 - vSlack) continue;
+    float r = length(p); if (r < w.z - 0.004 || r > w.w + 0.006) continue;
     float a = atan(p.y, p.x), a0 = bladeAngle(mv.x, uWiperFlex.x, r, w), a1 = bladeAngle(mv.y, uWiperFlex.y, r, w);
     float half_ = 0.0022/r, past = (a - a1)*mv.z;               /* past > 0: still ahead of the blade */
     float edge = smoothstep(w.z - 0.004, w.z, r)*(1.0 - smoothstep(w.w, w.w + 0.0015, r));
@@ -149,8 +155,8 @@ export class WaterField {
     const u = value => ({ value }), S = u(new THREE.Vector2(...size));
     this.u = { ...uniforms, tState: u(null), tNoise: u(noiseTex), uSize: S, uTexel: u(new THREE.Vector2(1 / w, 1 / h)), uMM: u(mm), uDt: u(1 / 60), uEvap: u(0), uScroll: u(0), uSeed: u(1),
       uAir: u(0), uMeanR: u(1), uHail: u(0), uRect: u(rects.map(r => new THREE.Vector4(...r))), uShare: u(new THREE.Vector4(1, 1, 1, 1)), uErase: u(1) };
-    this.stepPass = new Pass((HASH + STEP(wipers)).replace('FIELD', field), this.u);
-    this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = false; this.cam = new THREE.Camera();
+    this.stepPass = new Pass((HASH + STEP(wipers)).replace('FIELD', field), this.u, { name: 'glass-water', vertex: wipers ? BLADE_VERT : undefined });
+    this.scene = new THREE.Scene(); this.scene.name = 'glass-drops'; this.scene.matrixWorldAutoUpdate = false; this.cam = new THREE.Camera();
     const add = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquationAlpha: THREE.MaxEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor };
     const mul = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.SrcAlphaFactor };
     const mesh = (vert, frag, blend, extra = {}) => {

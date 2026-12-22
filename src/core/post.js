@@ -9,15 +9,17 @@ export function createPost(ctx) {
   const LEVELS = 6; let mips = [], ups = [], ldr;
   const u = v => ({ value: v });
   const src = u(null), low = u(null), texel = u(new THREE.Vector2());
-  const down = new Pass(/* glsl */`uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uFirst;
-    vec3 s(vec2 o){ vec3 c = min(textureLod(tSrc, vUv + o*uTexel, 0.0).rgb, 4000.0); if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0); return uFirst > 0.5 ? c/(1.0 + max(c.r, max(c.g, c.b))*0.02) : c; }
+  // Bloom: ever smaller copies, then back up. The first copy takes each four pixels alone, tames what is very bright and drops what is no
+  // number: at under two percent of the picture it can do without a wide blur, and the next step has one. On the way up the blur is a tent of
+  // 1 2 1 texels each way, which four looks between the texels give.
+  const first = new Pass(/* glsl */`uniform sampler2D tSrc;
+    void main(){ vec3 c = min(textureLod(tSrc, vUv, 0.0).rgb, 4000.0); if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0); gl_FragColor = vec4(c/(1.0 + max(c.r, max(c.g, c.b))*0.02), 1.0); }`, { tSrc: src }, { name: 'bloom-first' });
+  const TENT = 'uniform vec2 uTexel; vec3 tent(sampler2D t){ vec2 o = uTexel*0.5; return (textureLod(t, vUv + o, 0.0).rgb + textureLod(t, vUv - o, 0.0).rgb + textureLod(t, vUv + vec2(o.x, -o.y), 0.0).rgb + textureLod(t, vUv + vec2(-o.x, o.y), 0.0).rgb)*0.25; }\n';
+  const down = new Pass(/* glsl */`uniform sampler2D tSrc; uniform vec2 uTexel; vec3 s(vec2 o){ return textureLod(tSrc, vUv + o*uTexel, 0.0).rgb; }
     void main(){ vec3 c = s(vec2(0.))*0.125; c += (s(vec2(-1.,-1.)) + s(vec2(1.,-1.)) + s(vec2(-1.,1.)) + s(vec2(1.,1.)))*0.125;
       c += (s(vec2(-2.,0.)) + s(vec2(2.,0.)) + s(vec2(0.,-2.)) + s(vec2(0.,2.)))*0.0625; c += (s(vec2(-2.,-2.)) + s(vec2(2.,-2.)) + s(vec2(-2.,2.)) + s(vec2(2.,2.)))*0.03125; gl_FragColor = vec4(c, 1.0); }`,
-    { tSrc: src, uTexel: texel, uFirst: u(0) }, { name: 'bloom-down' });
-  const up = new Pass(/* glsl */`uniform sampler2D tSrc, tLow; uniform vec2 uTexel;
-    void main(){ vec3 c = textureLod(tLow, vUv, 0.0).rgb*4.0; for (int i = 0; i < 4; i++) { vec2 o = i==0?vec2(1.,0.):i==1?vec2(-1.,0.):i==2?vec2(0.,1.):vec2(0.,-1.); c += textureLod(tLow, vUv + o*uTexel, 0.0).rgb*2.0; }
-      for (int i = 0; i < 4; i++) { vec2 o = i==0?vec2(1.):i==1?vec2(-1.):i==2?vec2(1.,-1.):vec2(-1.,1.); c += textureLod(tLow, vUv + o*uTexel, 0.0).rgb; }
-      gl_FragColor = vec4(mix(textureLod(tSrc, vUv, 0.0).rgb, c/16.0, 0.62), 1.0); }`, { tSrc: src, tLow: low, uTexel: texel }, { name: 'bloom-up' });
+    { tSrc: src, uTexel: texel }, { name: 'bloom-down' });
+  const up = new Pass(`${TENT} uniform sampler2D tSrc, tLow; void main(){ gl_FragColor = vec4(mix(textureLod(tSrc, vUv, 0.0).rgb, tent(tLow), 0.62), 1.0); }`, { tSrc: src, tLow: low, uTexel: texel }, { name: 'bloom-up' });
   // ---- metering, in 1×1 targets.
   // meter: r adapted ln(average luminance), g spread of ln(luminance) through the windshield, ba ln(R/G), ln(B/G) of the light falling on the scene
   const float = renderer.extensions.has('EXT_color_buffer_float');
@@ -109,7 +111,8 @@ export function createPost(ctx) {
     },
     render(tex, dt) {
       let s = tex; const W = ldr.width, H = ldr.height;
-      for (let i = 0; i < LEVELS; i++) { src.value = s; down.uniforms.uFirst.value = i ? 0 : 1; const im = i ? mips[i - 1] : ldr; texel.value.set(1 / im.width, 1 / im.height); down.render(renderer, mips[i]); s = mips[i].texture; }
+      src.value = s; first.render(renderer, mips[0]); s = mips[0].texture;
+      for (let i = 1; i < LEVELS; i++) { src.value = s; texel.value.set(1 / mips[i - 1].width, 1 / mips[i - 1].height); down.render(renderer, mips[i]); s = mips[i].texture; }
       let l = mips[LEVELS - 1];
       for (let i = LEVELS - 2; i >= 0; i--) { src.value = mips[i].texture; low.value = l.texture; texel.value.set(1 / l.width, 1 / l.height); up.render(renderer, ups[i]); l = ups[i]; }
       src.value = mips[Math.min(3, LEVELS - 1)].texture; adapt.uniforms.tPrev.value = exp[ei].texture; adapt.uniforms.uDt.value = dt; adapt.uniforms.uSnap.value = snap > 0 ? 1 : 0; snap--;

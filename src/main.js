@@ -14,6 +14,7 @@ import { createAdaptive } from './core/adaptive.js';
 import { QUALITY, guessQuality } from './core/quality.js';
 import { Pass } from './core/pass.js';
 export { QUALITY };
+Pass.done = new WeakSet(); Pass.all.push = (push => function (p) { p.material.addEventListener('dispose', () => Pass.done.add(p.material)); return push.call(this, p); })(Pass.all.push); // passes whose work is over
 
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
@@ -127,14 +128,23 @@ async function boot() {
   const only = params.only !== undefined ? params.only.split(',') : null, skip = (params.skip || '').split(',');
   const names = Object.keys(MODULES).filter(n => (!only || only.includes(n)) && !skip.includes(n) && !(params.ui === '0' && n === 'ui'));
   const labels = { sky: 'Building thunderheads', ground: 'Sowing grass', road: 'Paving the highway', props: 'Stringing fence wire', cockpit: 'Assembling the truck', glass: 'Fitting the windshield', fx: 'Seeding the rain', audio: 'Tuning the engine', ui: 'Almost there' };
-  // ask for every file at once and build in order: one round trip to the server instead of one per module
+  // ask for every file at once: one round trip to the server instead of one per module
   const loading = Object.fromEntries(names.map(n => [n, import(MODULES[n])])); for (const n of names) loading[n].catch(() => {});
-  let i = 0;
+  // The driver compiles on many threads while the next module builds, so every program is asked for as soon as its module has
+  // made it: surfaces, their shadow twins and fullscreen passes, except those that baked a texture and are done.
+  const passes = new THREE.Scene(), waiting = [], breathe = () => new Promise(r => setTimeout(r, 0)); let known = 0;
+  const compile = () => {
+    for (; known < Pass.all.length; known++) if (!Pass.done.has(Pass.all[known].material)) passes.add(Pass.all[known].mesh.clone());
+    for (const s of [ctx.scene, ctx.cockpit, passes]) renderer.compile(s, ctx.camera); waiting.push(...ctx.shadows.compile());
+  };
+  // Modules start in order, and one that waits for something (the sky for its programs) does not hold up the next.
+  const building = []; let i = 0; if (!test) compile();
   for (const n of names) {
-    progress(labels[n], 0.1 + 0.55 * i++ / names.length); await new Promise(r => setTimeout(r, 0));
-    try { const mod = await loading[n]; ctx.modules[n] = await mod.create(ctx) || {}; if (!test) { renderer.compile(ctx.scene, ctx.camera); renderer.compile(ctx.cockpit, ctx.camera); } } // the driver compiles while the next module builds
-    catch (e) { console.error(`module "${n}" failed:`, e); }
+    progress(labels[n], 0.1 + 0.55 * i++ / names.length); await breathe();
+    const failed = e => console.error(`module "${n}" failed:`, e);
+    try { const mod = await loading[n]; building.push(mod.create(ctx).then(m => { ctx.modules[n] = m || {}; }, failed)); await Promise.resolve(); if (!test) compile(); } catch (e) { failed(e); }
   }
+  await Promise.all(building);
   if (!ctx.modules.ground) { ctx.modules.ground = createDefaultGround(ctx); if (!names.includes('ground')) names.unshift('ground'); }
   ctx.storm.place(settings.stormKm * 1000, true); if (!test && !settings.driven) { ctx.storm.noiseX = FIRST_STORM; ctx.storm.sample(); }
   if (params.speed) ctx.car.setSpeed(num('speed')); if (params.auto) { ctx.car.autopilot = true; ctx.car.cruise = num('speed') || 27; }
@@ -164,10 +174,9 @@ async function boot() {
 
   progress('Compiling shaders', 0.7); await new Promise(r => setTimeout(r, 30));
   ctx.view.update(1 / 60); ctx.storm.writeUniforms(); ctx.atmosphere.update();
-  // every program the first frames need: surfaces, their shadow twins, and all fullscreen passes
-  const passes = new THREE.Scene(); for (const p of Pass.all) { const m = p.mesh.clone(); passes.add(m); }
+  compile();
   const bar = setInterval(() => { const l = renderer.info.programs, k = l.filter(p => p.isReady()).length; progress('Compiling shaders', 0.7 + 0.24 * k / Math.max(1, l.length)); }, 120);
-  try { await Promise.all([renderer.compileAsync(ctx.scene, ctx.camera), renderer.compileAsync(ctx.cockpit, ctx.camera), renderer.compileAsync(passes, ctx.camera), ...ctx.shadows.compile()]); } catch (e) { console.warn('compileAsync', e); }
+  try { await Promise.all([ctx.scene, ctx.cockpit, passes].map(s => renderer.compileAsync(s, ctx.camera)).concat(waiting)); } catch (e) { console.warn('compileAsync', e); }
   clearInterval(bar);
   for (const n of names) { try { await ctx.modules[n]?.prewarm?.(); } catch (e) { console.error(`${n}.prewarm`, e); } }
   // wait for the graphics process without blocking the page: it works through everything the modules have queued up

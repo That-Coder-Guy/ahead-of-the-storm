@@ -49,7 +49,7 @@ export async function launch({ w = 1600, h = 900, gpu, flags = [] } = {}) {
 }
 
 /** Opens the game in test mode with the given query string and waits for it. Returns { page, errors, ms }. */
-export async function openGame(browser, port, query, { test = true, before } = {}) {
+export async function openGame(browser, port, query, { test = true, before, start } = {}) {
   const page = await browser.newPage(), errors = [], seen = new Set();
   page.on('console', m => { const t = m.type(); if (t !== 'error' && t !== 'warn') return; const k = m.text().replace(/0x[0-9a-f]+/g, ''); if (!seen.has(k)) { seen.add(k); errors.push(`[${t}] ${m.text().slice(0, 1500)}`); } });
   page.on('pageerror', e => errors.push(`[pageerror] ${e.stack || e.message}`));
@@ -59,7 +59,7 @@ export async function openGame(browser, port, query, { test = true, before } = {
     if (f && fs.existsSync(f)) return r.respond({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(f) });
     r.continue();
   });
-  if (before) await page.evaluateOnNewDocument(before);
+  if (before) await page.evaluateOnNewDocument(before); await start?.(page);
   const t0 = Date.now(); await page.goto(`http://127.0.0.1:${port}/index.html?${test ? 'test=1&' : ''}${query}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.__ready === true || window.__failed', { timeout: 600000, polling: 50 });
   const failed = await page.evaluate('window.__failed || null'); if (failed) throw new Error(failed);

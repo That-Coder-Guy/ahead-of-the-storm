@@ -205,15 +205,15 @@ vec4 tent(vec2 uv, vec2 lo, vec2 hi){
 }
 `, BLUR = TENT + 'void main(){ gl_FragColor = tent(gl_FragCoord.xy/vec2(textureSize(tSrc, 0)), vec2(0.0), 1.0/uTiles); }';
 // a row of the atlas: each slab blurred and summed up with everything in front of it
-const SUM = TENT + /* glsl */`uniform sampler2D tFront, tMask;
+const SUM = TENT + /* glsl */`uniform sampler2D tFront, tMask; uniform float uRow;
 layout(location = 0) out vec4 out0; layout(location = 1) out vec4 out1; layout(location = 2) out vec4 out2; layout(location = 3) out vec4 out3;
-vec4 tile(float i){ vec2 c = vec2(i, ROW), n = vec2(${COLS}.0, ${ROWS}.0); return tent((c + vUv)/n, c/n, (c + 1.0)/n); }
+vec4 tile(float i){ vec2 c = vec2(i, uRow), n = vec2(${COLS}.0, ${ROWS}.0); return tent((c + vUv)/n, c/n, (c + 1.0)/n); }
 void main(){
   ivec2 px = ivec2(gl_FragCoord.xy); vec4 s = vec4(0.0);
 #ifdef MASK
   if (texelFetch(tMask, px, 0).r > 0.5) { out0 = out1 = out2 = out3 = s; return; }
 #endif
-  if (ROW > 0.0) s = texelFetch(tFront, px, 0);
+  if (uRow > 0.0) s = texelFetch(tFront, px, 0);
   ${[0, 1, 2, 3].map(i => `s += tile(${i}.0)*(1.0 - s.a); out${i} = s;`).join(' ')}
 }`;
 // where a texel, its blur and its filtering all end up behind the cab
@@ -261,13 +261,13 @@ export function createVolume(ctx, noise3) {
     };
     const raw = makeRT(w * COLS, h * ROWS), soft = makeRT(w * COLS, h * ROWS), sums = [0, 1].map(() => makeRT(w, h, { count: COLS })), defs = (name, o) => ({ name, defines: { ...o, ...defines } });
     const march = (name, code, o) => { const p = new Pass(code, un, defs(name, o)); p.material.vertexShader = MARCH_VERT; return p; };
-    const add = sums.map((_, i) => new Pass(SUM, { uTiles: un.uTiles, tSrc: u(raw.texture), tFront: u(sums[0].textures[COLS - 1]), tMask: un.tMask }, { ...defs('volume-sum', { ROW: i + '.0' }), mrt: true }));
+    const add = sums.map((_, i) => new Pass(SUM, { uTiles: un.uTiles, tSrc: u(raw.texture), tFront: u(sums[0].textures[COLS - 1]), tMask: un.tMask, uRow: u(i) }, { ...defs('volume-sum'), mrt: true }));
     const count = u(0), mesh = layer !== null && addMesh(ctx, g, fxMaterial('slabs', { ...un, tFar: u(soft.texture), tSlab: u(sums.flatMap(t => t.textures)), uCount: count }, COMPOSITE_VERT, COMPOSITE_FRAG,
       { ...PREMULTIPLIED, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }), ORDER.VOLUME);
     if (mesh) { mesh.layers.set(layer); mesh.visible = false; }
     return { un, raw, soft, sums, add, count, mesh, near: march('volume-march', NEAR, { STEPS: steps }), far: march('volume-march-far', FAR), blur: new Pass(BLUR, { tSrc: u(raw.texture), uTiles: un.uTiles }, { name: 'volume-blur' }) };
   };
-  const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASK: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {}), whole = makeView(96, 54, 3, amount, null, {});
+  const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASK: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {}), whole = makeView(64, 36, 3, amount, null, {});
   for (const k of ['uCam', 'uRight', 'uUp', 'uFwd', 'uRect', 'uCuts']) whole.un[k].value = main.un[k].value;
   const ONE = new THREE.Vector2(1, 1), fill = v => { const r = ctx.renderer; if (v.count.value > 1) { v.near.render(r, v.raw); v.add.forEach((p, i) => p.render(r, v.sums[i])); } else { v.far.render(r, v.raw); v.blur.render(r, v.soft); } };
   /** Fill the slabs of one view, which is about to be drawn. */
@@ -295,7 +295,7 @@ export function createVolume(ctx, noise3) {
     const line = (h, up) => { const k = Y.y * gap - h * to * Y.z; return k <= 0 ? up : -((F.y * gap - h * to * F.z) - up * Math.abs(R.y * gap - h * to * R.z)) / k; };
     r.set(-1, Math.max(-1, line(-21 - 0.005 * gap - C.y, -1)), 1, Math.min(1, line(terrainHeight(C.x + ctx.origin.x, C.z + ctx.origin.z) + DUST_TOP + 14 - C.y, 1))); if (r.w <= r.y) return false;
     cuts[0] = Math.max(0.65, 0.9 * gap / (Math.abs(F.z) + Math.abs(R.z) + Math.abs(Y.z))); cuts[1] = 60000; // nearest view depth of the wall on screen
-    const tall = (r.w - r.y) / 2 / aspect, fine = width / Math.min(2, Math.max(1, GRAIN * width / (2 * tx * gap))); use(v, fine, fine * tall); if (v === main) use(whole, 96, 96 * tall);
+    const tall = (r.w - r.y) / 2 / aspect, fine = width / Math.min(2, Math.max(1, GRAIN * width / (2 * tx * gap))); use(v, fine, fine * tall); if (v === main) use(whole, 64, 64 * tall);
     return true;
   }
   const drift = new THREE.Vector3();

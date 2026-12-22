@@ -1,7 +1,7 @@
 // Weather outside the glass: rain, spray, hail, dust, debris, lightning bolts, mist, insects.
 import * as THREE from 'three';
 import { makeRT } from '../core/pass.js';
-import { buildNoise3D, sstep } from './common.js';
+import { noise3D, sstep } from './common.js';
 import { createVolume } from './volume.js';
 import { createRain } from './rain.js';
 import { createGround } from './ground.js';
@@ -11,9 +11,11 @@ import { createDebris } from './debris.js';
 import { createLightning } from './lightning.js';
 import { createInsects } from './night.js';
 
+const noise = noise3D();                         // under way while other modules are being made
+
 export async function create(ctx) {
   ctx.pipeline.rearCam.layers.enable(2);          // LAYER.MIRROR_ONLY: the pipeline does not switch it on itself
-  const noise3 = buildNoise3D();
+  const noise3 = await noise;
   /** slowly varying state derived from the storm, shared by all effects */
   const env = { dry: 1, fog: 0, uTruckInv: { value: new THREE.Matrix4() } };
 

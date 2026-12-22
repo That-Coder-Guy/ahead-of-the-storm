@@ -36,14 +36,34 @@ export function driverView(geometry, material, parent, { cull = true, order = 0 
     const g = new THREE.BufferGeometry(), all = new Uint32Array(idx.length * 2); all.set(idx); all.set(idx, idx.length); // twice around, so that any arc of directions is one stretch
     for (const n in geometry.attributes) g.setAttribute(n, geometry.attributes[n]); g.setIndex(new THREE.BufferAttribute(all, 1));
     for (let j = 1; j <= BINS; j++) start.push(idx.length + start[j]);
-    const m = new THREE.Mesh(g, material); m.frustumCulled = false; m.renderOrder = order; parent.add(m); meshes.push(m); bands.push({ m, start, boxes });
+    const m = new THREE.Mesh(g, material), o = outline(p, idx, start); m.userData.outline = o.geometry; m.frustumCulled = false; m.renderOrder = order; parent.add(m); meshes.push(m); bands.push({ m, start, boxes, o });
   }
   return { meshes, aim(planes) {
-    for (const { m, start, boxes } of bands) { // the arc is everything but the longest gap
+    for (const { m, start, boxes, o } of bands) { // the arc is everything but the longest gap
       let gap = 0, end = 0, len = 0; for (let j = 0; j < BINS * 2; j++) { if (seen(planes, boxes[j % BINS])) len = 0; else if (++len > gap) { gap = len; end = j + 1; } }
-      const a = end % BINS, n = Math.max(BINS - gap, 0); m.geometry.setDrawRange(start[a], start[a + n] - start[a]); m.visible = n > 0;
+      const a = end % BINS, n = Math.max(BINS - gap, 0); m.geometry.setDrawRange(start[a], start[a + n] - start[a]); o.geometry.setDrawRange(o.start[a], o.start[a + n] - o.start[a]); m.visible = n > 0;
     }
   } };
+}
+
+const CRUMB = 6e-6;                            // m², twice the area of the smallest triangle that counts for the outline
+/** The same triangles for stamping out what the cab hides (pipeline.js): corners shared, positions alone, no crumbs. In the same order, so that
+    the arc in view is one stretch here too. */
+function outline(p, idx, start) {
+  const bits = new Uint32Array(p.buffer, p.byteOffset, p.length), size = 2 ** Math.ceil(Math.log2(idx.length + 2)), slots = new Int32Array(size).fill(-1), corner = new Uint32Array(size), pos = [], out = [], at = [0];
+  const share = i => {
+    const a = bits[i * 3], b = bits[i * 3 + 1], c = bits[i * 3 + 2]; let h = Math.imul(a ^ Math.imul(b ^ Math.imul(c, 0x9e3779b1), 0x85ebca6b), 0xc2b2ae35); h = (h ^ h >>> 15) & size - 1;
+    while (slots[h] >= 0) { const s = slots[h] * 3; if (bits[s] === a && bits[s + 1] === b && bits[s + 2] === c) return corner[h]; h = h + 1 & size - 1; }
+    slots[h] = i; pos.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]); return corner[h] = pos.length / 3 - 1;
+  };
+  for (let j = 1; j <= BINS; j++) {
+    for (let i = start[j - 1]; i < start[j]; i += 3) {
+      const a = idx[i] * 3, b = idx[i + 1] * 3, c = idx[i + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      if (Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) > CRUMB) out.push(share(idx[i]), share(idx[i + 1]), share(idx[i + 2]));
+    } at.push(out.length);
+  }
+  const n = out.length, all = new Uint32Array(n * 2); all.set(out); all.set(out, n); for (let j = 1; j <= BINS; j++) at.push(n + at[j]);
+  return { start: at, geometry: new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)).setIndex(new THREE.BufferAttribute(all, 1)) };
 }
 const seen = (planes, box) => { if (box.isEmpty()) return false; for (let k = 0; k < 4; k++) { const q = planes[k]; if (q.normal.x * (q.normal.x > 0 ? box.max.x : box.min.x) + q.normal.y * (q.normal.y > 0 ? box.max.y : box.min.y) + q.normal.z * (q.normal.z > 0 ? box.max.z : box.min.z) + q.constant < 0) return false; } return true; };
 

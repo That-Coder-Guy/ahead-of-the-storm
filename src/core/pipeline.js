@@ -188,7 +188,8 @@ export function createPipeline(ctx) {
     /** Is any mirror glass on screen? With none, the rear view need not be drawn; it is redrawn at once when one comes back. */
     mirrorInView() {
       if (!mirrors.length) cockpit.traverse(o => { if (/^mirror\d/.test(o.name)) mirrors.push(o); }); if (!mirrors.length) return true;
-      frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); return mirrors.some(m => frustum.intersectsObject(m));
+      frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); frustum.planes[4].constant += 2; frustum.planes[5].constant += 2; // the camera's near plane is that of the outside view: mirrors are closer
+      return mirrors.some(m => frustum.intersectsObject(m));
     },
     setSky(s) { pipe.sky = s; bg.material = s.background; },
     resize() {

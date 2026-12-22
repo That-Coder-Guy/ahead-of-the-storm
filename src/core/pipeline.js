@@ -1,6 +1,6 @@
 // Frame graph: sky → irradiance → shadow maps → rear view → exterior (HDR, MSAA) → cockpit (HDR, MSAA) → post.
 import * as THREE from 'three';
-import { U } from './uniforms.js';
+import { U, BLACK } from './uniforms.js';
 import { SKY_LIB } from './glsl.js';
 import { Pass, makeRT } from './pass.js';
 import { createDefaultSky } from './sky-default.js';
@@ -129,19 +129,25 @@ export function createPipeline(ctx) {
   // ---------------------------------------------------------------- what the cab hides
   // Four pixels in ten of the view ahead end up behind the dash, the hood, a pillar or the roof. The cab's outline is drawn
   // small, shrunk by a few pixels so no edge is touched, and stamped into the outside picture at zero depth: nothing gets
-  // shaded there. Drops on the glass that look at such a place see the sky dome instead, through the mean of
-  // the rain curtains that fx/volume.js hangs in front of the sky.
+  // shaded there. Drops on the glass that look at such a place see the sky dome instead, through the rain
+  // and dust that fx/volume.js hangs in front of it. Those drops blur what they see, so a small picture of that will do.
   const hideScene = new THREE.Scene(), hideMat = new THREE.ShaderMaterial({ name: 'occluder', depthTest: false, depthWrite: false, vertexShader: 'void main(){ gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(1.0); }' });
   hideScene.name = 'occluder'; hideScene.matrixWorldAutoUpdate = false; let outline = null, hidden = null;
   const shrink = new Pass(/* glsl */`uniform sampler2D tSrc; uniform vec2 uTexel;
     void main(){ float m = textureLod(tSrc, vUv, 0.0).r; if (m > 0.0) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) m = min(m, textureLod(tSrc, vUv + vec2(float(i), float(j))*uTexel*1.5, 0.0).r); gl_FragColor = vec4(step(0.999, m)); }`,
     { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }, { name: 'occluder-shrink' });
-  const stamp = new Pass(SKY_LIB + /* glsl */`uniform sampler2D tHidden; uniform vec3 uRight, uUp, uFwd; flat varying vec4 vRain; flat varying vec3 vVeil;
-    void main(){ if (texture2D(tHidden, vUv).r < 0.5) discard; vec2 q = vUv*2.0 - 1.0; vec3 d = normalize(uFwd + q.x*uRight + q.y*uUp), c = domeRadiance(d, 4.0);
-      if (vRain.a > 0.0) { float mu = dot(d, uKeyDir), lobe = min(0.51/pow(1.49 - 1.4*mu, 1.5), 8.0), T = exp(-vRain.a*(d.y > 0.0 ? min(47.0/max(d.y, 1e-3), 1200.0) : min(1.6/max(-d.y, 1e-3), 1200.0)));
-        c = mix(vVeil + domeRadiance(normalize(vec3(d.x, 0.12, d.z)), 5.0)*0.37 + vRain.rgb*lobe, c, T); }
+  const fill = new Pass(SKY_LIB + /* glsl */`uniform sampler2D tMain; uniform vec4 uRectM; uniform vec2 uTilesM; uniform int uSlices; uniform vec3 uRight, uUp, uFwd;
+    void main(){ vec2 q = vUv*2.0 - 1.0, p = (q - uRectM.xy)/(uRectM.zw - uRectM.xy), px = 0.5/vec2(textureSize(tMain, 0)); vec3 c = domeRadiance(normalize(uFwd + q.x*uRight + q.y*uUp), 4.0);
+      if (p == clamp(p, 0.0, 1.0)) for (int i = uSlices - 1; i >= 0; i--) { vec2 cell = vec2(mod(float(i), uTilesM.x), floor(float(i)/uTilesM.x + 0.001)); vec4 v = textureLod(tMain, clamp((cell + p)/uTilesM, cell/uTilesM + px, (cell + 1.0)/uTilesM - px), 0.0); c = v.rgb + c*(1.0 - v.a); }
       gl_FragColor = vec4(c, 1.0); }`,
-    { ...U, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-stamp', vertex: { head: SKY_LIB + 'flat varying vec4 vRain; flat varying vec3 vVeil;', main: 'float r_ = stormRain(uCarPos.xz); vRain = vec4(uKeyColor*cloudShadow(uCamPos)*0.10, r_ > 0.02 ? r_*0.0095 : 0.0); vVeil = ambient(vec3(0.0, 1.0, 0.0))*vec3(0.42, 0.455, 0.465);' } });
+    { ...U, tMain: { value: BLACK }, uRectM: { value: new THREE.Vector4(-1, -1, 1, 1) }, uTilesM: { value: new THREE.Vector2(1, 1) }, uSlices: { value: 0 }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-fill' });
+  const fillRT = makeRT(192, 108); let weather = null;
+  function paintFill() {
+    if (!weather) { weather = { visible: false }; scene.traverse(o => { if (o.material?.name === 'fx:volume') weather = o; }); }
+    const F = fill.uniforms, v = weather.visible && weather.material.uniforms; F.uSlices.value = v ? v.uCounts.value.x : 0; if (v) { F.tMain.value = v.tMain.value; F.uRectM.value = v.uRectM.value; F.uTilesM.value = v.uTilesM.value; }
+    fill.render(renderer, fillRT);
+  }
+  const stamp = new Pass(/* glsl */`uniform sampler2D tHidden, tFill; void main(){ if (textureLod(tHidden, vUv, 0.0).r < 0.5) discard; gl_FragColor = vec4(textureLod(tFill, vUv, 0.0).rgb, 1.0); }`, { tHidden: U.tHidden, tFill: { value: fillRT.texture } }, { name: 'occluder-stamp' });
   // drawn as part of the scene: a pass of its own would resolve the multisampled target twice
   stamp.mesh.layers.set(LAYER.NO_MIRROR); stamp.mesh.renderOrder = -2000; scene.add(stamp.mesh);
   Object.assign(stamp.material, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth }); stamp.material.vertexShader = stamp.material.vertexShader.replace('vec4(position.xy, 0.0, 1.0)', 'vec4(position.xy, -1.0, 1.0)');
@@ -160,7 +166,7 @@ export function createPipeline(ctx) {
     for (const m of hideScene.children) m.matrixWorld.copy(m.userData.of.matrixWorld);
     renderer.setRenderTarget(outline); renderer.clear(); renderer.render(hideScene, camera);
     shrink.uniforms.tSrc.value = outline.texture; shrink.uniforms.uTexel.value.set(1 / outline.width, 1 / outline.height); shrink.render(renderer, hidden);
-    const t = Math.tan(camera.fov * Math.PI / 360), e = camera.matrixWorld.elements, S = stamp.uniforms; S.uRight.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); S.uUp.value.set(e[4], e[5], e[6]).multiplyScalar(t); S.uFwd.value.set(-e[8], -e[9], -e[10]);
+    const t = Math.tan(camera.fov * Math.PI / 360), e = camera.matrixWorld.elements, S = fill.uniforms; S.uRight.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); S.uUp.value.set(e[4], e[5], e[6]).multiplyScalar(t); S.uFwd.value.set(-e[8], -e[9], -e[10]);
   }
 
   // ---------------------------------------------------------------- targets
@@ -202,6 +208,7 @@ export function createPipeline(ctx) {
       ctx.atmosphere.update(); dissolve();
       pipe.sky.render();
       irr.render(renderer, irrRT);
+      paintFill();
       renderShadows();
       const looking = pipe.mirrorInView(); if (looking && (ctx.frame % (ctx.quality.mirror ? 2 : 3) === 0 || ctx.test || !looked)) {
         const c = ctx.car;

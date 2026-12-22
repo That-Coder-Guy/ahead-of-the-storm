@@ -113,7 +113,7 @@ export function createSigns(ctx, tex, traffic) {
       if (vInfo.y > 0.72) for (int i = 0; i < 3; i++) { vec2 c = (hash22(vec2(vInfo.y*913.0, float(i)*7.0)) - 0.5)*vSize*0.7; float r = length(q - c); if (r < 0.026) { s.albedo = mix(s.albedo, vec3(0.30, 0.17, 0.10), smoothstep(0.026, 0.014, r)*0.8); ink *= smoothstep(0.012, 0.024, r); } if (r < 0.0055) s.albedo = vec3(0.01); }
       float wet = stormWet(P.xz); if (wet > 0.0) { s.roughness = mix(s.roughness, 0.16, wet); s.albedo *= 1.0 - 0.12*wet; }`,
     // microprismatic sheeting: about 100× the brightness of white paint when seen from beside the lamp
-    afterLight: 'if (face) col += retro(P, s.normal, ink, 95.0); col += vehicleLamps(s, P, V)*0.6;',
+    afterLight: 'if (face) col += retro(s.normal, ink, 95.0); col += vehicleLamps(s, P, V)*0.6;',
   });
   boardMat.vertexShader = boardMat.vertexShader.replace('varying vec3 vTan;', 'varying vec3 vTan; varying float vSwap;').replace('vTan = vec3(1., 0., 0.);', 'vTan = vec3(1., 0., 0.); vSwap = 2.0*iRect.x + iRect.z;');
   boardMat.fragmentShader = boardMat.fragmentShader.replace('varying vec3 vTan;', 'varying vec3 vTan; varying float vSwap;');
@@ -131,7 +131,7 @@ export function createSigns(ctx, tex, traffic) {
       else if (kind > 0.5) { float g = texture2D(tNoise, vec2(y*0.25 + vInfo.y, vArt.y*4.0 + vTan.x*0.4)).r; s.albedo = mix(vec3(0.20, 0.165, 0.125), vec3(0.30, 0.275, 0.24), g)*(0.7 + 0.5*n); s.roughness = 0.9; }
       else { s.albedo = vec3(0.34, 0.34, 0.335)*(0.72 + 0.5*n); s.metalness = 0.15; s.roughness = 0.6; float hole = length(vec2(fract(y/0.0254) - 0.5, vArt.y/0.0254)); s.albedo *= mix(0.72, smoothstep(0.17, 0.24, hole), 1.0 - smoothstep(0.1, 0.5, fwidth(y)/0.0254)); }
       s.ao = 0.55 + 0.45*smoothstep(0.0, 0.5, y); s.albedo *= mix(vec3(0.8, 0.72, 0.6), vec3(1.0), smoothstep(0.0, 0.35, y)); s.roughness = mix(s.roughness, 0.3, stormWet(P.xz));`,
-    afterLight: 'col += retro(P, s.normal, glass, 160.0);',
+    afterLight: 'col += retro(s.normal, glass, 160.0);',
   });
   const boards = new THREE.Mesh(boardGeo, boardMat), posts = new THREE.Mesh(postGeo, postMat);
   for (const m of [boards, posts]) { m.frustumCulled = false; ctx.scene.add(m); ctx.shadows.add(m, { near: true, far: false }); } boards.name = 'sign-boards'; posts.name = 'sign-posts';
@@ -139,7 +139,7 @@ export function createSigns(ctx, tex, traffic) {
   let centre = null, anchor = 0, items = [], down = new Set(), nb = 0, np = 0;
   const set = (geo, i, ...v) => names.forEach((n, k) => geo.attributes[n].array.set(v[k], i * 4));
   function build(k0) {
-    centre = k0; anchor = k0 * MILE; items = []; nb = np = 0;
+    const jump = centre === null || Math.abs(k0 - centre) > 1; centre = k0; anchor = k0 * MILE; items = []; nb = np = 0;
     const add = o => {
       if (o.x === undefined) { o.yaw = roadYaw(o.z) + (o.dir > 0 ? Math.PI : 0) + 0.05 * o.dir * -1; o.x = roadX(o.z) - o.dir * (o.u ?? 7.1); }
       const g = groundHeight(o.x, o.z), id = `sign:${Math.round(o.x * 10)}:${Math.round(o.z)}`, seed = hash(Math.round(o.x * 10), Math.round(o.z), 7), fall = down.has(id) ? 1 : 0;
@@ -156,7 +156,7 @@ export function createSigns(ctx, tex, traffic) {
     for (let k = k0 - REACH; k <= k0 + REACH; k++) listMile(k, survey, art, add);
     boardGeo.instanceCount = nb; postGeo.instanceCount = np;
     for (const g of [boardGeo, postGeo]) for (const n of names) g.attributes[n].needsUpdate = true;
-    art.flush();
+    if (jump) art.flush(1e3);                                                                       // otherwise the new signs are miles away and can wait their turn
   }
   ctx.bus.on('start', () => { down.clear(); centre = null; });                                    // the highway department has been by
   return {
@@ -164,7 +164,7 @@ export function createSigns(ctx, tex, traffic) {
     update() {
       const k = Math.floor(ctx.car.z / MILE); let rebuild = k !== centre;
       for (const p of items) if (p.hit && !down.has(p.id)) { down.add(p.id); rebuild = true; }        // someone just drove over it
-      if (rebuild) build(k);
+      if (rebuild) build(k); else art.flush();
       boards.position.set(-ctx.origin.x, 0, anchor - ctx.origin.z); posts.position.copy(boards.position);
     },
   };

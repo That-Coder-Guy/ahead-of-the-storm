@@ -118,14 +118,14 @@ float roadY(float z){ return terrainHeight(vec2(roadX(z), z)) + ${f(ROAD.embankm
 /* distance to the nearest section road centreline */
 float crossDist(float z){ return abs(mod(z + uOrigin.z + 0.5*MILE, MILE) - 0.5*MILE); }
 float groundHeight(vec2 p){
-  float h = terrainHeight(p);
-  float au = abs(p.x - roadX(p.y));
+  float h = terrainHeight(p), rx = roadX(p.y);
+  float au = abs(p.x - rx);
   if (au >= ROAD_OUTER) return h;
   float q = -0.02*min(au, ROAD_PAVED) - 0.045*max(0.0, min(au, ROAD_SHOULDER) - ROAD_PAVED);
   float cr = 1.0 - smoothstep(ROAD_CROSS + 0.6, ROAD_CROSS + 5.0, crossDist(p.y));
   q -= smoothstep(ROAD_SHOULDER, ROAD_DITCH, au)*${f(ROAD.ditchDepth)}*(1.0 - cr);
   float t = smoothstep(ROAD_DITCH, ROAD_OUTER, au);
-  return mix(roadY(p.y) + q, h, t);
+  return mix(terrainHeight(vec2(rx, p.y)) + ${f(ROAD.embankment)} + q, h, t);
 }
 vec3 groundNormal(vec2 p, float e){
   float dx = groundHeight(p + vec2(e,0.)) - groundHeight(p - vec2(e,0.));

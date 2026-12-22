@@ -5,60 +5,57 @@
 // sorted by a random rank; the vertex shader compares the rank with the wanted density, so blades grow in one by one as
 // the camera approaches. Widths never fall below about a pixel, which keeps 30 m/s passes free of shimmer.
 import * as THREE from 'three';
-import { createWorldMaterial } from '../core/material.js';
 import { LIGHTING_GLSL } from '../core/glsl.js';
 import { hash } from '../core/world.js';
 import { LAYER } from '../core/pipeline.js';
-import { TileLayer } from './tiles.js';
-import { VERTEX_SHADOWS, TRUCK_GAP } from './shared.js';
+import { TileLayer, PLANT_GLSL, deal, plantTexture } from './tiles.js';
+import { VERTEX_SHADOWS, TRUCK_GAP, vertexLit } from './shared.js';
 import { createForbs } from './forbs.js';
 import { G, landGLSL, PALE_GLSL, STAND_GLSL, CANOPY_GLSL, MOTTLE, CLUMP } from './land.js';
 
 /*  size    tile edge, m
+ *  cells   the tile is culled in cells × cells pieces
  *  density blades per m² at quality 1
  *  segs    segments per blade (2·segs+1 vertices)
  *  fade    [in0, in1, out0, out1] distance from the camera, m
  *  px      minimum blade width in pixels
  *  width   multiplies the natural blade width */
 export const BANDS = [
-  { name: 'verge', size: 2, density: 400, segs: 4, fade: [-2, -1, 5, 9.5], px: 1.15, width: 0.9 },
-  { name: 'near', size: 4, density: 175, segs: 4, fade: [-2, -1, 14, 25], px: 1.0, width: 1.0 },
-  { name: 'mid', size: 8, density: 70, segs: 2, fade: [13, 24, 40, 66], px: 1.1, width: 1.3 },
-  { name: 'far', size: 24, density: 15, segs: 1, fade: [38, 62, 80, 165], px: 1.1, width: 1.8 },
-  { name: 'field', size: 64, density: 0.9, segs: 1, fade: [70, 150, 220, 420], px: 1.0, width: 4 },   // tufts a pixel high: they keep the open range from looking like smooth cloth
+  { name: 'verge', size: 2, cells: 2, density: 400, segs: 4, fade: [-2, -1, 5, 9.5], px: 1.15, width: 0.9 },
+  { name: 'near', size: 4, cells: 2, density: 175, segs: 4, fade: [-2, -1, 14, 25], px: 1.0, width: 1.0 },
+  { name: 'mid', size: 8, cells: 2, density: 70, segs: 2, fade: [13, 24, 40, 66], px: 1.1, width: 1.3 },
+  { name: 'far', size: 24, cells: 3, density: 15, segs: 1, fade: [38, 62, 80, 165], px: 1.1, width: 1.8 },
+  { name: 'field', size: 64, cells: 2, density: 0.9, segs: 1, fade: [70, 150, 220, 420], px: 1.0, width: 4 },   // tufts a pixel high: they keep the open range from looking like smooth cloth
 ];
 
 /** a coarse stand that only the rear-view camera sees */
-const REAR_BAND = { name: 'rear', size: 8, density: 20, segs: 2, fade: [-2, -1, 28, 70], px: 1.3, width: 1.8 };
+const REAR_BAND = { name: 'rear', size: 8, cells: 2, density: 20, segs: 2, fade: [-2, -1, 28, 70], px: 1.3, width: 1.8 };
 
 const VERGE_REACH = 1.7;                             // the short mown strip keeps its dense blades this much further out
 const VERT_PARS = /* glsl */`
 #define VERGE_REACH ${VERGE_REACH.toFixed(2)}
-#define shadowSeed (position.xz*917.0 + 13.0)
+vec2 shadowSeed;
 ${VERTEX_SHADOWS}
 ${LIGHTING_GLSL}
 ${landGLSL(true)}
 ${PALE_GLSL}
 ${STAND_GLSL}
 ${CANOPY_GLSL}
-attribute vec4 aTile;                 /* xz of the tile corner (render space), orientation 0..7, random seed */
+${PLANT_GLSL}
 uniform vec4 uFade; uniform vec3 uBand; uniform float uDetail; /* uBand: tile size, minimum pixels, width factor; uDetail: run-time share of the blades */
-centroid varying vec3 vCol;                /* centroid: thin triangles must not extrapolate under MSAA */
 ${TRUCK_GAP}
 `;
 
-/* position = (root x 0..1, t along the blade, root z 0..1); normal = (side -1..1, rndA, rndB); uv = (rank, rndC) */
+/* position = (side -1..1, t along the blade, blade of the chunk); a blade in tPlants: root x, z | rndA, rndB | rndC, rank/2, all 16 bit */
 const VERT_WORLD = /* glsl */`
-  vCol = vec3(0.0); wn = vec3(0.0, 1.0, 0.0); wp = vec4(0.0, 0.0, 0.0, 1.0);
-  /* eight orientations and a per-tile seed hide the repetition */
-  vec2 rt = position.xz; float o_ = aTile.z, o = mod(o_, 8.0); if (o >= 4.0) { rt = rt.yx; o -= 4.0; } if (o >= 2.0) { rt.x = 1.0 - rt.x; o -= 2.0; } if (o >= 1.0) rt.y = 1.0 - rt.y;
-  vec2 p = aTile.xy + rt*uBand.x; float seed = aTile.w;
-  float reach = 1.0; if (o_ >= 8.0) reach = VERGE_REACH;   /* short mown grass needs its dense blades further out */
-  float rank = uv.x, rA = fract(normal.y + seed*3.17), rB = fract(normal.z + seed*5.31), rC = fract(uv.y + seed*7.73);
-  float side = normal.x, t = position.y;
+  int way = int(aTile.z); uvec4 blade = plantAt((way >> 4) + int(position.z)); way &= 15;
+  vec2 rr = unpack16(blade.z); float rank = rr.y*2.0, seed = aTile.w, reach = way >= 8 ? VERGE_REACH : 1.0;   /* short mown grass needs its dense blades further out */
+  vec2 spot = unpack16(blade.x), p = aTile.xy + orient(spot, way & 7)*uBand.x;
   float dist = distance(p, uCamPos.xz);
   float dens = smoothstep(uFade.x, uFade.y, dist)*(1.0 - smoothstep(uFade.z*reach, uFade.w*reach, dist))*uDetail;
-  if (dens*1.15 <= rank) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+  if (dens*1.15 <= rank || offScreen(vec3(p.x, uCarPos.y, p.y), 2.0 + 0.03*dist)) DROP
+  vec2 rn = unpack16(blade.y); float rA = fract(rn.x + seed*3.17), rB = fract(rn.y + seed*5.31), rC = fract(rr.x + seed*7.73), side = position.x, t = position.y;
+  shadowSeed = spot*917.0 + 13.0;
   Land l = landAt(p);
   if (l.kind == 1.0) { /* young corn: blades gather into plants along the rows */
     float c0 = l.rowAxis > 0.5 ? p.x + uOrigin.x : p.y + uOrigin.z; float c1 = (floor(c0/0.762) + 0.5)*0.762 - c0;
@@ -68,7 +65,7 @@ const VERT_WORLD = /* glsl */`
   }
   dens *= l.cover;
   float grow = smoothstep(rank, rank + 0.14, dens*1.15);
-  if (grow <= 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
+  if (grow <= 0.0) DROP
 
   /* ---- distant blades melt into the stand they belong to: single strokes lose their contrast, tufts keep theirs */
   vec2 qw = p + uOrigin.xy + l.warp; float clump = ${CLUMP}, melt = pow(smoothstep(4.0, 60.0, dist), 0.8);
@@ -113,7 +110,7 @@ const VERT_WORLD = /* glsl */`
   float tip = 0.0;
   if (head > 0.5) { tip = smoothstep(0.62, 0.74, t); prof = mix(0.8, l.kind == 2.0 ? 3.0 : 1.7, tip)*(1.0 - 0.92*smoothstep(0.80, 1.0, t)); }
   float ww = max(natural*prof, need*sqrt(min(prof, 1.0)))*mix(0.35, 1.0, grow);
-  wp.xyz = c + W*(side*0.5*ww);
+  at = c + W*(side*0.5*ww);
 
   /* ---- colour */
   float r2 = fract(rA*7.0 + rC*3.0);
@@ -131,7 +128,7 @@ const VERT_WORLD = /* glsl */`
   /* ---- light */
   vec3 N = normalize(cross(W, T)); if (dot(N, Vv) < 0.0) N = -N; N = normalize(N + W*side*0.35);
   float mean = max(melt, 0.25);
-  vec3 P = wp.xyz;
+  vec3 P = at;
   float hh = sat(hy/max(mix(min(len, l.h), l.h, l.cover*l.cover), 0.03));     /* where the stand thins out nothing is left to shade a short blade */ float depth = max(1.0 - hh, 0.0);
   float Ly = max(uKeyDir.y, 0.0) + 0.16; float closed = smoothstep(0.05, 0.30, l.h)*l.cover;
   float sun = exp(-0.62*depth*closed/Ly); sun = mix(sun, 1.0, 0.35*pow(sat(dot(Vv, uKeyDir)), 8.0));
@@ -151,10 +148,9 @@ const VERT_WORLD = /* glsl */`
   vCol = applyFog(grassShade(alb, T, N, mean, thru, sun, ao, gloss, P, Vv), P);
 `;
 
-function bladeTile(band, count) {
-  const n = band.segs * 2 + 1, pos = new Float32Array(count * n * 3), nor = new Float32Array(count * n * 3), uv = new Float32Array(count * n * 2);
-  const idx = new Uint32Array(count * (band.segs * 6 - 3)); let v = 0, k = 0;
-  const key = band.segs * 1000 + band.size;
+/** The blades of one tile, and the mesh of one chunk of them */
+function bladeTile(band, count, chunk) {
+  const key = band.segs * 1000 + band.size, blades = [], bits = v => Math.min(65535, Math.round(v * 65535));
   // bunch grass: about half of the blades stand in tufts of a hand's width, the rest fill in
   const clumps = Math.max(4, Math.round(band.size * band.size * 5.5));
   for (let b = 0; b < count; b++) {
@@ -163,31 +159,33 @@ function bladeTile(band, count) {
       const c = Math.floor(hash(b, 2, key) * clumps), r = (0.03 + 0.13 * hash(c, 9, key)) * Math.sqrt(hash(b, 3, key)) * 1.4, a = hash(b, 4, key) * 6.2832;
       x = hash(c, 7, key) + Math.cos(a) * r / band.size; z = hash(c, 8, key) + Math.sin(a) * r / band.size; x -= Math.floor(x); z -= Math.floor(z);
     } else { x = hash(b, 5, key); z = hash(b, 6, key); }
-    const rank = (b + 0.5) / count, ra = hash(b, 10, key), rb = hash(b, 11, key), rc = hash(b, 12, key), first = v;
-    const put = (side, t) => { pos.set([x, t, z], v * 3); nor.set([side, ra, rb], v * 3); uv.set([rank, rc], v * 2); v++; };
-    for (let s = 0; s < band.segs; s++) { const t = Math.pow(s / band.segs, 0.9); put(-1, t); put(1, t); }
-    put(0, 1);
-    for (let s = 0; s < band.segs; s++) { const a = first + s * 2; if (s < band.segs - 1) { idx.set([a, a + 1, a + 2, a + 2, a + 1, a + 3], k); k += 6; } else { idx.set([a, a + 1, a + 2], k); k += 3; } }
+    blades.push({ x, z, rank: (b + 0.5) / count, a: hash(b, 10, key), b: hash(b, 11, key), c: hash(b, 12, key) });
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
-  return g;
+  const { order, cells } = deal(blades, band.cells, chunk), tex = new Uint32Array(order.length * 4).fill(0xffffffff);
+  order.forEach((i, k) => { if (i < 0) return; const b = blades[i]; tex[k * 4] = bits(b.x) + bits(b.z) * 65536; tex[k * 4 + 1] = bits(b.a) + bits(b.b) * 65536; tex[k * 4 + 2] = bits(b.c) + bits(b.rank / 2) * 65536; });
+  const pos = [], idx = [], n = band.segs * 2 + 1;
+  for (let b = 0; b < chunk; b++) {
+    for (let s = 0; s < band.segs; s++) { const t = Math.pow(s / band.segs, 0.9), a = b * n + s * 2; pos.push(-1, t, b, 1, t, b); idx.push(a, a + 1, a + 2); if (s < band.segs - 1) idx.push(a + 2, a + 1, a + 3); }
+    pos.push(0, 1, b);
+  }
+  const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+  return { geometry: g, ranks: cells, blades: plantTexture(tex) };
 }
 
 export function createGrass(ctx) {
   const q = ctx.quality.grass, lean = q < 0.5, group = new THREE.Group(); ctx.scene.add(group);
   const reach = Math.min(1, 0.42 + 0.58 * q);          // lower quality also pulls the bands in: the terrain shader takes over earlier
   G.uGrassFar.value = BANDS[3].fade[3] * reach;
-  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), sphere = new THREE.Sphere(), uDetail = { value: 1 };
+  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), uDetail = { value: 1 };
   const makeBand = (b, i) => {
     const count = Math.max(8, Math.round(b.density * b.size * b.size * (i ? q : Math.max(q, 0.4)) * (lean && i === 2 ? 0.75 : 1))), segs = lean ? Math.min(b.segs, i > 2 ? 1 : 2) : b.segs;
     const fade = i === 0 ? b.fade : b.fade.map(d => (d > 0 ? d * reach : d));
-    const material = createWorldMaterial({
-      name: 'grass-' + b.name, side: THREE.DoubleSide, unlit: true, fog: false,
-      uniforms: { ...G, uDetail, uFade: { value: new THREE.Vector4(...fade) }, uBand: { value: new THREE.Vector3(b.size, b.px * (ctx.quality.msaa ? 1 : 1.3), b.width * Math.pow(Math.min(q, 1), -0.55)) } },
-      vertexPars: VERT_PARS, vertexWorld: VERT_WORLD, fragmentPars: 'centroid varying vec3 vCol;', surface: 's.emissive = vCol;',
+    const chunk = Math.round(288 / (2 * segs + 1)), { geometry, ranks, blades } = bladeTile({ ...b, segs }, count, chunk);
+    const material = vertexLit({
+      name: 'grass-' + b.name, pars: VERT_PARS, vertex: VERT_WORLD,
+      uniforms: { ...G, uDetail, tPlants: { value: blades }, uFade: { value: new THREE.Vector4(...fade) }, uBand: { value: new THREE.Vector3(b.size, b.px * (ctx.quality.msaa ? 1 : 1.3), b.width * Math.pow(Math.min(q, 1), -0.55)) } },
     });
-    return new TileLayer({ name: b.name, size: b.size, fade, geometry: bladeTile({ ...b, segs }, count), material, order: i, vergeReach: i === 0 ? VERGE_REACH : 1, layer: b.name === 'rear' ? LAYER.MIRROR_ONLY : LAYER.NO_MIRROR }).addTo(group);
+    return new TileLayer({ name: b.name, size: b.size, cells: b.cells, chunk, ranks, fade, geometry, material, order: i, vergeReach: i === 0 ? VERGE_REACH : 1, layer: b.name === 'rear' ? LAYER.MIRROR_ONLY : LAYER.NO_MIRROR }).addTo(group);
   };
   const bands = (lean ? BANDS.slice(0, 4) : BANDS).map(makeBand);
   bands.push(createForbs(q, uDetail).addTo(group));
@@ -202,11 +200,11 @@ export function createGrass(ctx) {
     update(camera) {
       const o = ctx.origin; camera.updateMatrixWorld();
       frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-      for (const b of bands) b.select(o, camera.position.x + o.x, camera.position.z + o.z, frustum, sphere, uDetail.value);
+      for (const b of bands) b.select(o, camera.position.x + o.x, camera.position.z + o.z, frustum, uDetail.value);
       if (rear) {
         const c = ctx.car; rearCam.position.set(c.x - o.x, c.y + 1.62, c.z - o.z); rearCam.rotation.set(-0.02 - c.pitch, c.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld();
         frustum.setFromProjectionMatrix(pv.multiplyMatrices(rearCam.projectionMatrix, rearCam.matrixWorldInverse.copy(rearCam.matrixWorld).invert()));
-        rear.select(o, c.x, c.z, frustum, sphere, uDetail.value);
+        rear.select(o, c.x, c.z, frustum, uDetail.value);
       }
     },
   };

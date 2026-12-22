@@ -42,6 +42,13 @@ export function cloverAt(x, z) {
   const [m, n] = CLOVER;
   return sampleNoise(m[0] * x + m[1] * z, m[2] * x + m[3] * z, 1) * 0.7 + sampleNoise(n[0] * x + n[1] * z, n[2] * x + n[3] * z, 0) * 0.3;
 }
+/** No less than `clover` of landAt() below: with its finest octave, which rides on the warped coordinates */
+const WARP = [uvMatrix(2310, 23), uvMatrix(540, -38), uvMatrix(17, -17)];
+export function bloomAt(x, z) {
+  const [m, n, o] = WARP, a = sampleNoise(m[0] * x + m[1] * z, m[2] * x + m[3] * z, 1) - 0.5, b = sampleNoise(n[0] * x + n[1] * z + 0.37, n[2] * x + n[3] * z + 0.37, 1) - 0.5;
+  const u = x + b * 24 + a * 70, v = z + b * 17 - a * 50, d = sampleNoise(o[0] * u + o[1] * v, o[2] * u + o[3] * v, 0) - 0.5;
+  const t = Math.min(1, Math.max(0, (cloverAt(x, z) + d * 0.15 + 0.01 - CLOVER_MIN) / (0.72 - CLOVER_MIN))); return t * t * (3 - 2 * t);
+}
 /** metre-scale brightness mottling, shared by blades and terrain. `qw` = q + Land.warp, which breaks up the tiling */
 export const MOTTLE = `1.0 + (LN(${uv(27, 65, 1, 'qw')}).r - 0.5)*0.85 + (LN(${uv(7.3, -28, 1, 'qw')}).r - 0.5)*0.55`;
 

@@ -261,7 +261,7 @@ export function createVolume(ctx, noise3) {
     };
     const raw = makeRT(w * COLS, h * ROWS), soft = makeRT(w * COLS, h * ROWS), sums = [0, 1].map(() => makeRT(w, h, { count: COLS })), defs = (name, o) => ({ name, defines: { ...o, ...defines } });
     const march = (name, code, o) => { const p = new Pass(code, un, defs(name, o)); p.material.vertexShader = MARCH_VERT; return p; };
-    const add = sums.map((_, i) => new Pass(SUM, { uTiles: un.uTiles, tSrc: u(raw.texture), tFront: u(sums[0].textures[COLS - 1]), tMask: un.tMask, uRow: u(i) }, { ...defs('volume-sum'), mrt: true }));
+    const add = sums.map((_, i) => new Pass(SUM, { uTiles: un.uTiles, tSrc: u(raw.texture), tFront: u(i ? sums[0].textures[COLS - 1] : raw.texture), tMask: un.tMask, uRow: u(i) }, { ...defs('volume-sum'), mrt: true }));
     const count = u(0), mesh = layer !== null && addMesh(ctx, g, fxMaterial('slabs', { ...un, tFar: u(soft.texture), tSlab: u(sums.flatMap(t => t.textures)), uCount: count }, COMPOSITE_VERT, COMPOSITE_FRAG,
       { ...PREMULTIPLIED, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }), ORDER.VOLUME);
     if (mesh) { mesh.layers.set(layer); mesh.visible = false; }

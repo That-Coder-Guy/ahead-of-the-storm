@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
 import { SKY_LIB } from '../core/glsl.js';
 import { hash } from '../core/world.js';
-import { bakeNoise3D, clamp01 } from './noise.js';
+import { aside } from '../props/aside.js';
+import { clamp01 } from './noise.js';
 
 export { clamp01 };
 export const mod = (a, n) => ((a % n) + n) % n;
@@ -14,8 +15,7 @@ export const ORDER = { BOLT: 10, VOLUME: 20, DRIFT: 30, PUFF: 32, SPLASH: 35, IN
 
 /** What bakeNoise3D makes, baked beside the main thread while the rest of the game loads. Ask for it early. */
 export async function noise3D(N = 48) {
-  const baked = new Promise((ok, no) => { const w = new Worker(new URL('./noise.js', import.meta.url), { type: 'module' }); w.onmessage = e => { ok(e.data); w.terminate(); }; w.onerror = no; w.postMessage(N); });
-  const data = await baked.catch(() => bakeNoise3D(N)), t = new THREE.Data3DTexture(data, N, N, N);
+  const data = await aside(new URL('./noise.js', import.meta.url).href, 'bakeNoise3D', N), t = new THREE.Data3DTexture(data, N, N, N);
   t.format = THREE.RGFormat; t.type = THREE.UnsignedByteType; t.minFilter = t.magFilter = THREE.LinearFilter;
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true;
   return t;

@@ -41,7 +41,7 @@ const FLOOR = 0.5, STEP = 0.87, FIXED = 0.3, WINDOW = 90; // FIXED: share of the
  */
 export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer = null }) {
   const ring = new Float32Array(WINDOW), sorted = new Float32Array(WINDOW), cost = new Float32Array(9), costSorted = new Float32Array(9);
-  let n = 0, i = 0, skip = 10, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, since = 0, wait = 4, tried = false, before = 0, locked = 0, m = 0, j = 0, seen = null, share = FIXED, rate = FULL, lid = 9, lidUntil = 0, lidFor = 30, from = 0; // lid: a size that was tried from another one and too much
+  let n = 0, i = 0, skip = 10, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, since = 0, wait = 4, tried = false, before = 0, locked = 0, m = 0, j = 0, seen = null, share = FIXED, rate = FULL, lid = 9, lidUntil = 0, lidFor = 30, from = 0, own = 0; // lid: a size that was tried from another one and too much
   const clear = (skipFrames = 3) => { n = i = m = j = 0; skip = skipFrames; slowFor = goodFor = 0; since = clock; nextLook = clock + 0.4; timer?.drop(); };
   const at = q => sorted[Math.min(n - 1, Math.floor(n * q))];
   const change = s => { setScale(s); clear(4); };
@@ -70,7 +70,7 @@ export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer 
       costSorted.set(cost.subarray(0, m)); costSorted.subarray(0, m).sort(); api.gpu = m > 2 || (m && costSorted[0] > 30) ? costSorted[m >> 2] : 0; // a low one: a frame interrupted by others takes longer, never shorter
       if (!enabled()) return;
       const s = getScale(), g = api.gpu || (timer && clock - since < 2 ? 0 : median); if ((locked -= span) > 0 || !g) return;
-      const quick = at(0.1), beat = quick / Math.round(quick / 17.3), screen = beat > 16 && beat < 18.6 ? Math.max(16.7, beat) : 16.7; // ms between refreshes, also when only every other one is met
+      const quick = at(0.1), odd = median > 21.5 ? median / 2 : median, beat = quick / Math.round(quick / 17.3), screen = Math.max(own = quick < own * 0.9 ? 0 : own, beat > 16 && beat < 18.6 ? Math.max(16.7, beat) : (odd > 12.9 && odd < 14.1) || (odd > 10.9 && odd < 11.5) ? odd : 16.7); // ms between refreshes, also when only every other one is met
       if (seen && Math.abs(seen.s - s) > 0.05) { const b = (seen.g - g) / (seen.s * seen.s - s * s), f = g - b * s * s; if (b > 0 && (g > rate.busy * screen || api.gpu)) share = Math.max(0.1, Math.min(0.8, f / (f + b))); seen = null; } // two sizes measured: now the share is known
       const slow = mean > rate.late * screen && g > rate.busy * screen; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < rate.late * screen ? goodFor + span : 0;
       // quick to react in the first seconds; a size that has done well for a while is not given up for a short disturbance, least of all when the GPU should be in time
@@ -80,7 +80,7 @@ export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer 
         if (rate === FULL && api.gpu && predict(g, s, FLOOR) > (s > FLOOR ? HOPELESS : FULL.aim) * screen && fit(g, s, HALF.aim * screen) > FLOOR && median > 24) { rate = HALF; down(fit(g, s, HALF.aim * screen)); onStruggle?.(median); return; }
         if (s > FLOOR + 1e-3) { down(back && back < s ? back : Math.min(fit(g, s, rate.aim * screen), Math.max(FLOOR, s * 0.94))); return; }
         // At the floor and still slow. If fewer pixels did not help, the pixels were not the problem (slow CPU, 30 Hz screen).
-        if (slowFor >= 4) { const helped = before && median < before * 0.9; if (!api.struggling) { api.struggling = true; onStruggle?.(median); } if (!helped && before) { locked = 60; before = 0; change(1); } }
+        if (slowFor >= 4) { const helped = before && median < before * 0.9; if (!api.struggling) { api.struggling = true; onStruggle?.(median); } if (!helped && before) { own = quick; locked = 60; before = 0; change(1); } }
       } else if (goodFor >= (tried ? 6 : wait)) {
         api.struggling = false; if (tried) { tried = false; wait = Math.max(4, wait * 0.6); goodFor = 0; if (s >= 1) before = 0; return; }
         if (api.half && predict(g, s, FLOOR) < FULL.climb * screen) { rate = FULL; tried = true; from = 0; seen = { s, g }; change(Math.min(s, fit(g, s, FULL.climb * screen))); return; } // the load is gone

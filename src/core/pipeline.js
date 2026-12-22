@@ -82,23 +82,23 @@ export function createPipeline(ctx) {
   };
 
   // Every use of a shadow map is multiplied by cloudShadow(), and under a storm that is exactly zero for kilometres around. Each new cloud
-  // map is searched, on the GPU, over all the ground a cascade can reach; the answer comes back a few frames later. A cascade that lies
+  // map is searched, on the GPU, over all the ground a cascade can reach: a pixel is drawn if any sun gets there, and an occlusion query tells a
+  // few frames later (reading the pixel back would stop the page until the graphics process has caught up). A cascade that lies
   // in the dark is not drawn, and with all three in the dark the shaders do not look at them either (uShadowOn).
-  const reach = new Pass(SKY_LIB + /* glsl */`uniform vec4 uReach[3]; /* centre x, z, half width, half depth */
-    void main(){ vec4 r = gl_FragCoord.x < 1.0 ? uReach[0] : gl_FragCoord.x < 2.0 ? uReach[1] : uReach[2]; vec2 k = uKeyDir.xz; float h = length(k), y = max(uKeyDir.y, 0.05); vec2 az = h > 1e-4 ? k/h : vec2(1.0, 0.0);
+  const reach = new Pass(SKY_LIB + /* glsl */`uniform vec4 uReach; /* centre x, z, half width, half depth */
+    void main(){ vec4 r = uReach; vec2 k = uKeyDir.xz; float h = length(k), y = max(uKeyDir.y, 0.05); vec2 az = h > 1e-4 ? k/h : vec2(1.0, 0.0);
       /* nothing stands more than 160 m above or below the truck. Down to the limit cloudShadow() puts on y, all points of a sunbeam share one place on the map */
       float texel = uCloudShadowRect.z/float(textureSize(tCloudShadow, 0).x), across = r.z + texel + 60.0, along = r.z + r.w + 160.0*h/y; if (uKeyDir.y > 0.05) along = min(along, r.z/y); along += texel + 60.0; float m = along > 71.0*texel ? 1.0 : 0.0;
       for (int j = 0; j < 24; j++) for (int i = 0; i < 160; i++) { vec2 g = vec2(float(i) - 79.5, float(j) - 11.5)*texel*0.9; if (m > 0.0 || abs(g.x) > along + texel || abs(g.y) > across + texel) continue;
         vec2 q = r.xy - k*(uCarPos.y/y) + az*g.x + vec2(-az.y, az.x)*g.y; m = max(m, textureLod(tCloudShadow, (q - uCloudShadowRect.xy)/uCloudShadowRect.z + 0.5, 0.0).r); }
-      gl_FragColor = vec4(m > 0.0 ? 1.0 : 0.0); }`, { ...U, uReach: { value: cascades.map(() => new THREE.Vector4()) } }, { name: 'shadow-reach' });
-  const reachRT = makeRT(3, 1, { type: THREE.UnsignedByteType, min: THREE.NearestFilter, mag: THREE.NearestFilter }), answer = new Uint8Array(12), gl = renderer.getContext(), box = gl.createBuffer();
-  let searched = null, jump = -1, fence = null, outdated = false; ctx.bus.on('reset', () => { jump = -1; }); ctx.bus.on('newstorm', () => { jump = -1; });
+      if (m <= 0.0) discard; gl_FragColor = vec4(1.0); }`, { ...U, uReach: { value: new THREE.Vector4() } }, { name: 'shadow-reach' });
+  const reachRT = makeRT(1, 1, { type: THREE.UnsignedByteType, min: THREE.NearestFilter, mag: THREE.NearestFilter }), gl = renderer.getContext(), asked = cascades.map(() => gl.createQuery());
+  let searched = null, jump = -1, waiting = false, outdated = false; ctx.bus.on('reset', () => { jump = -1; }); ctx.bus.on('newstorm', () => { jump = -1; });
   function search() {
     if (jump !== ctx.state.skyJump) { jump = ctx.state.skyJump; outdated = true; searched = null; for (const c of cascades) c.dark = false; } // assume the sun is out until the map says otherwise
-    if (fence && gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.SIGNALED) { gl.deleteSync(fence); fence = null; gl.bindBuffer(gl.PIXEL_PACK_BUFFER, box); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, answer); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); if (!outdated) cascades.forEach((c, i) => { c.dark = answer[i * 4] === 0; }); }
-    if (searched === U.tCloudShadow.value || fence) return; searched = U.tCloudShadow.value; outdated = false;
-    cascades.forEach((c, i) => { aim(c); reach.uniforms.uReach.value[i].set(tmp.x, tmp.z, c.half, c.depth); }); reach.render(renderer, reachRT); // leaves its framebuffer bound
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, box); gl.bufferData(gl.PIXEL_PACK_BUFFER, 12, gl.STREAM_READ); gl.readPixels(0, 0, 3, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (waiting && gl.getQueryParameter(asked[2], gl.QUERY_RESULT_AVAILABLE)) { waiting = false; if (!outdated) cascades.forEach((c, i) => { c.dark = !gl.getQueryParameter(asked[i], gl.QUERY_RESULT); }); }
+    if (searched === U.tCloudShadow.value || waiting) return; searched = U.tCloudShadow.value; outdated = false;
+    cascades.forEach((c, i) => { aim(c); reach.uniforms.uReach.value.set(tmp.x, tmp.z, c.half, c.depth); gl.beginQuery(gl.ANY_SAMPLES_PASSED, asked[i]); reach.render(renderer, reachRT); gl.endQuery(gl.ANY_SAMPLES_PASSED); }); waiting = true;
   }
 
   const tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3(), o = new THREE.Vector3();
@@ -136,7 +136,8 @@ export function createPipeline(ctx) {
     void main(){ float m = textureLod(tSrc, vUv, 0.0).r; if (m > 0.0) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) m = min(m, textureLod(tSrc, vUv + vec2(float(i), float(j))*uTexel*1.5, 0.0).r); gl_FragColor = vec4(step(0.999, m)); }`,
     { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }, { name: 'occluder-shrink' });
   const fill = new Pass(SKY_LIB + /* glsl */`uniform sampler2D tMain; uniform vec4 uRectM; uniform vec2 uTilesM; uniform int uSlices; uniform vec3 uRight, uUp, uFwd;
-    void main(){ vec2 q = vUv*2.0 - 1.0, p = (q - uRectM.xy)/(uRectM.zw - uRectM.xy), px = 0.5/vec2(textureSize(tMain, 0)); vec3 c = domeRadiance(normalize(uFwd + q.x*uRight + q.y*uUp), 4.0);
+    void main(){ vec2 q = vUv*2.0 - 1.0, p = (q - uRectM.xy)/(uRectM.zw - uRectM.xy), px = 0.5/vec2(textureSize(tMain, 0)); vec3 L, d = normalize(uFwd + q.x*uRight + q.y*uUp), c = domeRadiance(d, 4.0);
+      if (uHeadlight > 0.001 && d.y < -0.01) { vec3 P = uCamPos + d*min((uCamPos.y - uCarPos.y)/-d.y, 120.0); for (int i = 0; i < 2; i++) { vec3 E = headlightAt(P, i, L); c += E*vec3(0.12, 0.115, 0.095)*(0.25 + max(L.y, 0.0))/PI; } }   /* the ground in our beams */
       if (p == clamp(p, 0.0, 1.0)) for (int i = uSlices - 1; i >= 0; i--) { vec2 cell = vec2(mod(float(i), uTilesM.x), floor(float(i)/uTilesM.x + 0.001)); vec4 v = textureLod(tMain, clamp((cell + p)/uTilesM, cell/uTilesM + px, (cell + 1.0)/uTilesM - px), 0.0); c = v.rgb + c*(1.0 - v.a); }
       gl_FragColor = vec4(c, 1.0); }`,
     { ...U, tMain: { value: BLACK }, uRectM: { value: new THREE.Vector4(-1, -1, 1, 1) }, uTilesM: { value: new THREE.Vector2(1, 1) }, uSlices: { value: 0 }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-fill' });
@@ -150,7 +151,8 @@ export function createPipeline(ctx) {
   stamp.mesh.layers.set(LAYER.NO_MIRROR); stamp.mesh.renderOrder = -2000; scene.add(stamp.mesh);
   Object.assign(stamp.material, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth }); stamp.material.vertexShader = stamp.material.vertexShader.replace('vec4(position.xy, 0.0, 1.0)', 'vec4(position.xy, -1.0, 1.0)');
   function hide() { // the camera's near and far planes must be the cockpit's
-    for (const m of hideScene.children) { m.visible = m.userData.of.visible; m.matrixWorld.copy(m.userData.of.matrixWorld); }
+    const beams = U.uHeadlight.value > 0.001; // the grease on the windshield smears what our beams light up behind the hood: with the lamps on it hides nothing
+    for (const m of hideScene.children) { m.visible = m.userData.of.visible && !(m.userData.hood && beams); m.matrixWorld.copy(m.userData.of.matrixWorld); }
     renderer.setRenderTarget(outline); renderer.clear(); renderer.render(hideScene, camera);
     shrink.uniforms.tSrc.value = outline.texture; shrink.uniforms.uTexel.value.set(1 / outline.width, 1 / outline.height); shrink.render(renderer, hidden);
     const t = Math.tan(camera.fov * Math.PI / 360), e = camera.matrixWorld.elements, S = fill.uniforms; S.uRight.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); S.uUp.value.set(e[4], e[5], e[6]).multiplyScalar(t); S.uFwd.value.set(-e[8], -e[9], -e[10]);
@@ -171,7 +173,7 @@ export function createPipeline(ctx) {
     domeRT, irrRT, bg, shadows, scale: 1, sky: null, post, rearCam,
     dark: () => cascades.map(c => c.dark), get width() { return W; }, get height() { return H; },
     /** Solid things in the cockpit that hide the outside. Each brings a lighter geometry for this in userData.outline (cockpit-view.js). */
-    occlude(meshes) { for (const of of meshes) { const m = new THREE.Mesh(of.userData.outline, hideMat); if (of.material.side !== THREE.FrontSide) throw new Error('occluders are one-sided'); m.frustumCulled = false; m.userData.of = of; hideScene.add(m); } },
+    occlude(meshes, hood = false) { for (const of of meshes) { const m = new THREE.Mesh(of.userData.outline, hideMat); if (of.material.side !== THREE.FrontSide) throw new Error('occluders are one-sided'); m.frustumCulled = false; m.userData.of = of; m.userData.hood = hood; hideScene.add(m); } },
     /** Is any mirror glass on screen? With none, the rear view need not be drawn; it is redrawn at once when one comes back. */
     mirrorInView() {
       if (!mirrors.length) cockpit.traverse(o => { if (/^mirror\d/.test(o.name)) mirrors.push(o); }); if (!mirrors.length) return true;

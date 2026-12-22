@@ -85,7 +85,7 @@ async function boot() {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = false; renderer.info.autoReset = false; renderer.debug.checkShaderErrors = test; // the check forces a slow synchronous link
   if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) throw new Error('This graphics card cannot draw HDR images (EXT_color_buffer_float is missing).');
-  for (const x of ['OES_texture_float_linear', 'WEBGL_blend_func_extended']) renderer.extensions.has(x); renderer.capabilities.getMaxAnisotropy(); // asked now: once the driver compiles, each question waits for it
+  for (const x of ['OES_texture_float_linear', 'WEBGL_blend_func_extended']) renderer.extensions.has(x); renderer.capabilities.getMaxAnisotropy(); renderer.extensions.get('WEBGL_provoking_vertex')?.provokingVertexWEBGL(0x8E4D); /* first vertex: flat varyings without a geometry shader on Direct3D */ // asked now: once the driver compiles, each question waits for it
   // An idle graphics process looks only every 150 to 400 ms whether a program or a fence is ready. A flush wakes it
   const gl = renderer.getContext(), nudge = setInterval(() => gl.flush(), 4); const gpu = gpuName(gl); let learn = null;
   if (settings.autoQuality && !test) {
@@ -110,7 +110,7 @@ async function boot() {
   const rebase = () => { const o = ctx.origin, nx = Math.round(ctx.car.x / REBASE) * REBASE, nz = Math.round(ctx.car.z / REBASE) * REBASE; if (Math.abs(ctx.car.x - o.x) > REBASE * 0.75 || Math.abs(ctx.car.z - o.z) > REBASE * 0.75) { const d = { dx: nx - o.x, dz: nz - o.z }; o.x = nx; o.z = nz; bus.emit('rebase', d); } };
   rebase();
   progress('Mixing the atmosphere', 0.05);
-  const applySize = () => { const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio || 1, quality.dpr, Math.sqrt(quality.maxPixels / (w * h)))); renderer.setSize(w, h, false); ctx.pipeline?.resize(); ctx.adaptive?.reset(); };
+  const applySize = () => { const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio || 1, quality.dpr, Math.sqrt(quality.maxPixels / (w * h)))); renderer.setSize(w, h, false); ctx.pipeline?.resize(); ctx.adaptive?.reset(); ctx.wake?.(); };
   applySize();
   ctx.atmosphere = createAtmosphere(ctx);
   ctx.pipeline = createPipeline(ctx); ctx.pipeline.resize();

@@ -7,7 +7,8 @@ import * as THREE from 'three';
 import { createWorldMaterial } from '../core/material.js';
 import { MILE, roadX } from '../core/world.js';
 import { LAYER } from '../core/pipeline.js';
-import { createTurfTexture } from './turf.js';
+import { N as TURF } from './turf.js';
+import { aside } from '../props/aside.js';
 import { G, landGLSL, CANOPY_GLSL, PALE_GLSL, STAND_GLSL, MOTTLE, CLUMP, uv } from './land.js';
 
 const CORRIDOR = 30, CORRIDOR_LEN = 4096, LEAF = 64, CELLS = 8, LEVELS = 8, RANGE = 7, REACH = 28000;
@@ -78,8 +79,9 @@ const SURFACE = /* glsl */`
 
 export function createTerrain(ctx) {
   const uCorridorZ = { value: 0 };
-  const turf = createTurfTexture();
-  const uniforms = { ...G, uCorridorZ, tTurf: { value: turf.texture }, uTurfMean: { value: new THREE.Vector2(...turf.mean) } };
+  const turf = new THREE.DataTexture(null, TURF, TURF, THREE.RGBAFormat, THREE.UnsignedByteType), mean = new THREE.Vector2(0.5, 0.5); turf.wrapS = turf.wrapT = THREE.RepeatWrapping; turf.minFilter = THREE.LinearMipmapLinearFilter; turf.magFilter = THREE.LinearFilter; turf.generateMipmaps = true; turf.anisotropy = 8;
+  const ready = aside(new URL('./turf.js', import.meta.url).href, 'turf').then(t => { turf.image.data = t.data; turf.needsUpdate = true; mean.set(...t.mean); }); // painted on another thread
+  const uniforms = { ...G, uCorridorZ, tTurf: { value: turf }, uTurfMean: { value: mean } };
   const frag = {
     unlit: true, uniforms, fragmentPars: 'uniform float uCorridorZ; uniform sampler2D tTurf; uniform vec2 uTurfMean;\n' + landGLSL(false) + PALE_GLSL + STAND_GLSL + CANOPY_GLSL, surface: SURFACE,
   };
@@ -173,7 +175,7 @@ export function createTerrain(ctx) {
   ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
 
   return {
-    corridor, land,
+    corridor, land, ready,
     update(camera) {
       buildCorridor(camera.position.z + ctx.origin.z); buildLand(camera.position.x, camera.position.z);
       camera.updateMatrixWorld(); cull(0, camera);

@@ -1,11 +1,17 @@
 // A tiling close-up of matted grass seen from above, painted stroke by stroke at start-up: it is what lies between and
 // beneath the modelled blades. r: light/dark of the leaf on top, g: 0 green … 1 straw, b: how open the mat is (gaps show soil).
-import * as THREE from 'three';
-import { hash } from '../core/world.js';
+// Runs as a worker (props/aside.js) and therefore imports nothing: `hash` is a copy of the one in core/world.js.
+function hash(a, b = 0, c = 0) {
+  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
 
-const N = 512 /* a power of two */, STROKES = 5200;
+export const N = 512; /* a power of two */
+const STROKES = 5200;
 
-export function createTurfTexture() {
+/** → { data: N×N RGBA8, mean: averages of r and g } */
+export function turf() {
   const d = new Uint8Array(N * N * 4), depth = new Float32Array(N * N).fill(-1);
   const top = new Int16Array(N * N).fill(-1), red = new Uint8Array(N * N), straw = new Uint8Array(STROKES), arches = [];
   for (let k = 0; k < STROKES; k++) {
@@ -29,7 +35,7 @@ export function createTurfTexture() {
     const k = top[i]; d[i * 4 + 3] = 255; if (k < 0) { d[i * 4] = 34 + hash(i, 3, 91) * 34; d[i * 4 + 1] = 200; d[i * 4 + 2] = 220; } else { d[i * 4] = red[i]; d[i * 4 + 1] = straw[k]; d[i * 4 + 2] = Math.max(0, 1 - k / STROKES * 1.6) * 90; }
     r += d[i * 4]; g += d[i * 4 + 1];
   }
-  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
-  return { texture: t, mean: [r / (N * N * 255), g / (N * N * 255)] };
+  return { data: d, mean: [r / (N * N * 255), g / (N * N * 255)] };
 }
+
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) self.onmessage = () => { const t = turf(); self.postMessage(t, [t.data.buffer]); };

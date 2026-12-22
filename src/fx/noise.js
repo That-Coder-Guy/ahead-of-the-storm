@@ -1,5 +1,9 @@
-// The weather's 3-D noise. This file is also the worker that bakes it, so it must not import three.js: workers know no import map.
-import { hash } from '../core/world.js';
+// The weather's 3-D noise. Runs as a worker (props/aside.js) and therefore imports nothing: `hash` is a copy of the one in core/world.js.
+function hash(a, b = 0, c = 0) {
+  let h = Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x9e3779b1);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
 
 export const clamp01 = x => Math.min(1, Math.max(0, x));
 
@@ -34,4 +38,4 @@ export function bakeNoise3D(N = 48) {
   return data;
 }
 
-if (typeof WorkerGlobalScope !== 'undefined') self.onmessage = e => { const data = bakeNoise3D(e.data); self.postMessage(data, [data.buffer]); };
+if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) self.onmessage = e => { const data = bakeNoise3D(...e.data); self.postMessage(data, [data.buffer]); };

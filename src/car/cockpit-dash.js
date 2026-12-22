@@ -48,6 +48,8 @@ export function buildDash(B) {
   // stitched seam line along the roll: a thin raised bead
   B.add(tube(E.filter((_, i) => i % 2 === 0).map(([x, y, , , h]) => [x, y + 0.0004, lerp(-0.604, -0.655, ss(0.1, 0.9, h)) - 0.030]), 0.0011, { n: 180, m: 5 }), PAL.padSeam);
 
+  // stops the light in the slit between the rolled edge and the wall of the instrument recess, at the upper corners of the hood
+  for (const x of [-0.193, -0.607]) B.add(facing(grid(1, 1, (u, v) => [x + (u - 0.5) * 0.018, 1.187 + (v - 0.5) * 0.026, -0.700]), [-0.4, 1.53, 0.06]), PAL.black);
   // ---------------------------------------------------------------- defroster grilles
   for (const [cx, w] of [[-0.40, 0.44], [0.34, 0.44]]) {
     const holes = []; for (let i = 0; i < 26; i++) holes.push(roundRect(w / 26 - 0.0055, 0.024, 0.003, (i - 12.5) * w / 26, 0, 1));

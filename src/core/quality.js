@@ -33,14 +33,14 @@ const LEVELS = ['low', 'medium', 'high'], SPARE = { low: 6, medium: 4.2 }; // GP
 
 /**
  * Corrects the guess for the next visit by how the drive went: a level lower when the picture had to shrink a lot for a minute, one
- * higher when the card was nearly idle. A level that was once too much is not tried again.
+ * higher when the card was nearly idle. A level that was once too much is not tried again for a week.
  * learned: { gpu, quality, top } from an earlier visit or undefined; save(learned) is called when there is something new.
  */
 export function createLearner(gpu, quality, learned, save) {
-  let poor = 0, spare = 0, done = false; const at = LEVELS.indexOf(quality), top = learned?.gpu === gpu ? learned.top : LEVELS.length - 1;
+  let poor = 0, spare = 0, done = false; const at = LEVELS.indexOf(quality), top = learned?.gpu === gpu && Date.now() - (learned.when || 0) < 6048e5 ? learned.top : LEVELS.length - 1;
   return (dt, scale, ms) => {
     if (done || at < 0) return; poor = Math.max(0, poor + (scale < 0.62 ? dt : -dt)); spare = scale === 1 && ms > 0 && ms < SPARE[quality] ? spare + dt : 0;
     const to = poor > 60 ? at - 1 : spare > 45 ? at + 1 : at; if (to === at || to < 0 || to > top) return;
-    done = true; save({ gpu, quality: LEVELS[to], top: to < at ? to : top });
+    done = true; save({ gpu, quality: LEVELS[to], top: to < at ? to : top, when: to < at ? Date.now() : learned?.when || 0 });
   };
 }

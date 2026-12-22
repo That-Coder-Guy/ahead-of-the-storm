@@ -106,7 +106,10 @@ export function createSignArt(ctx) {
     /** Send up to `n` new cells to the GPU. Only what changed: the whole canvas would cost a visible hitch every mile */
     flush(n = 1) {
       if (!sent && fresh.length) { sent = dynTex.needsUpdate = true; fresh.length = 0; }
-      for (; n > 0 && fresh.length; n--) { const [x, y, w, h] = fresh.shift(), t = new THREE.DataTexture(d.getImageData(x, y, w, h).data, w, h); ctx.renderer.copyTextureToTexture(t, dynTex, null, at.set(x, DYN.H - y - h)); }
+      for (; n > 0 && fresh.length; n--) { // turned upside down by hand: Firefox refuses to flip a part of a texture
+        const [x, y, w, h] = fresh.shift(), top = d.getImageData(x, y, w, h).data, px = new Uint8Array(top.length); for (let j = 0, r = w * 4; j < h; j++) px.set(top.subarray((h - 1 - j) * r, (h - j) * r), j * r);
+        dynTex.flipY = false; ctx.renderer.copyTextureToTexture(new THREE.DataTexture(px, w, h), dynTex, null, at.set(x, DYN.H - y - h)); dynTex.flipY = true;
+      }
     },
   };
 }

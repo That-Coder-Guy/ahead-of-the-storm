@@ -67,7 +67,7 @@ export async function create(ctx) {
   const cull = !ctx.params.cam, views = [driverView(cabin.geometry, cabinMat, truck, { cull, order: -3 }), ...bodies.map(m => driverView(m.geometry, m.material, truck, { cull, order: -1 }))];
   const wheelSeen = new THREE.Mesh(new THREE.BufferGeometry(), cabinMat); wheelSeen.geometry.attributes = wheel.geometry.attributes; wheelSeen.geometry.setIndex(wheel.geometry.index); wheelSeen.matrixAutoUpdate = wheelSeen.frustumCulled = false; wheelSeen.matrix = wheel.matrix; wheelSeen.renderOrder = -4; truck.add(wheelSeen); wheel.layers.disable(LAYER.MAIN);
   if (cull) { const e = new THREE.Vector3(...EYE).applyMatrix4(wheelM.clone().invert()), r = Math.hypot(e.x, e.y); wheelSeen.geometry.setIndex(new THREE.BufferAttribute(facingOnly(wheel.geometry, Array.from({ length: 48 }, (_, i) => [Math.cos(i / 48 * 2 * Math.PI) * r, Math.sin(i / 48 * 2 * Math.PI) * r, e.z]), [0.33, 0.33, 0.26]), 1)); }
-  ctx.pipeline.occlude(views.flatMap(v => v.meshes));
+  views.forEach((v, i) => ctx.pipeline.occlude(v.meshes, i > 0)); // the cabin, then the truck's body
 
   // ---- outside: shadow body (seen by the shadow maps only) and the bed (seen by the rear-view camera only)
   const shadowBody = make(buildShadowBody, outMat, truckExterior); shadowBody.layers.set(31); ctx.shadows.add(shadowBody, { near: true, far: true });

@@ -9,15 +9,15 @@ import { PAL } from './cockpit-palette.js';
 const f = x => x.toFixed(4);
 
 /* Light that is the same (or changes slowly) over a whole pane is worked out at its corners, not at every pixel. */
-const LIGHT = ['vec3 vAmb', 'vec3 vUp', 'vec3 vFlash', 'vec3 vHood', 'float vSun'].map(v => `varying ${v};`).join(' ') + ` /*
-  vAmb: glow of the surroundings, vUp: skylight from above, vFlash: lightning on the pane, vHood: light the hood throws back, vSun: sunlight here */`;
+const LIGHT = ['vec3 vAmb', 'vec3 vUp', 'vec3 vFlash', 'vec3 vFlashUp', 'vec3 vHood', 'float vSun'].map(v => `varying ${v};`).join(' ') + ` /*
+  vAmb: glow of the surroundings, vUp: skylight from above, vFlash: lightning on the pane, vFlashUp: on the dash, vHood: light the hood throws back, vSun: sunlight here */`;
 const VERT = windshield => /* glsl */`
 ${SKY_LIB}
 attribute vec3 aT; varying vec3 vPos, vT, vN, vTruck; varying vec2 vUv; ${LIGHT} uniform float uWetBody;
 void main(){
   vUv = uv; vTruck = position; mat3 R = mat3(modelMatrix); vT = R*aT; vN = R*normal; vPos = (modelMatrix*vec4(position, 1.0)).xyz;
   gl_Position = projectionMatrix*(modelViewMatrix*vec4(position, 1.0));
-  vec3 up = vec3(0.0, 1.0, 0.0), d = normalize(vPos - uCamPos); vUp = ambient(up); vAmb = (ambient(-d) + vUp)*0.5; vSun = cloudShadow(uCamPos)*step(0.0, uKeyDir.y); vFlash = flashIrradiance(vPos, normalize(vN));
+  vec3 up = vec3(0.0, 1.0, 0.0), d = normalize(vPos - uCamPos); vUp = ambient(up); vAmb = (ambient(-d) + vUp)*0.5; vSun = cloudShadow(uCamPos)*step(0.0, uKeyDir.y); vFlash = flashIrradiance(vPos, normalize(vN)); vFlashUp = flashIrradiance(uCamPos, up);
   vHood = vUp + flashIrradiance(uCamPos, up)/PI; ${windshield
     ? `vHood = (vHood + uKeyColor*cloudShadow(uCarPos)*max(uKeyDir.y, 0.0)/PI)*vec3(${PAL.paint.c.map(f).join(', ')})*(1.0 - 0.18*uWetBody);`
     : 'vHood *= vec3(0.052, 0.018, 0.014);'}
@@ -174,7 +174,7 @@ ${windshield ? /* glsl */`
     float grain = 0.85 + 0.3*textureLod(tNoise, q.xz*3.0, 1.0).r, vent = 1.0 - 0.6*smoothstep(0.012, 0.004, abs(q.z + 0.90))*smoothstep(0.62, 0.58, abs(q.x));
     float sky = max(dot(up, uKeyDir), 0.0)*vSun, lit_ = in_*sky > 0.0 ? shadowMaps(P, up)*sky : 0.0;
     vec2 mp = mat2(0.976, 0.218, -0.218, 0.976)*(q.xz - vec2(0.37, -0.775)); mp = abs(mp) - vec2(0.1125, 0.0525); float map = smoothstep(0.004, -0.002, max(mp.x, mp.y));   /* the folded road map lying on the dash */
-    vec3 dash = mix(vec3(0.060, 0.058, 0.055)*grain*vent, vec3(0.44, 0.43, 0.38)*(0.7 + 0.6*textureLod(tNoise, q.xz*vec2(2.0, 9.0), 1.0).g), map)*(vUp*0.75 + uKeyColor*lit_/PI + vFlash*0.2);
+    vec3 dash = mix(vec3(0.060, 0.058, 0.055)*grain*vent, vec3(0.44, 0.43, 0.38)*(0.7 + 0.6*textureLod(tNoise, q.xz*vec2(2.0, 9.0), 1.0).g), map)*(vUp*0.75 + uKeyColor*lit_/PI + vFlashUp*0.2);
     o.rgb += (dash*in_ + amb*0.006)*F;
   }` : /* glsl */`
   o.rgb += amb*0.004;`}

@@ -33,6 +33,9 @@ export function* tune() {
   for (let i = 0; i < N; i++) out[i] *= 0.8 / peak; return { rate: RATE, ch: [out] };
 }
 
+/** The whole tune at once. */
+export function tuneNow() { const g = tune(); let r; while (!(r = g.next()).done); return r.value; }
+
 /** static between stations: hiss, and the fine crackle of every storm in the hemisphere; seamless loop */
 export function hiss() {
   const n = RATE * 7, o = new Float32Array(n), r = new Rand(303), f = new Svf(RATE, 1900, 0.5); let c = 0; for (let i = 0; i < n; i++) { if (r.next() < 7 / RATE) c = r.bi() * (0.3 + 2.2 * r.next() ** 4); c *= 0.93; f.tick(r.bi() * 0.35 + c * (0.5 + r.bi())); o[i] = f.bp * 0.5; } return { rate: RATE, ch: [o] };

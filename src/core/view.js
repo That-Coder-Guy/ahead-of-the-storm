@@ -24,7 +24,7 @@ export function createView(ctx) {
       }
       const reach = 0.07 + 0.11 * jolt; head.clampScalar(-reach, reach); joltT += dt; jolt *= Math.exp(-dt * 1.7);
       back += ((ctx.input.lookBack ? 1 : 0) - back) * (1 - Math.exp(-realDt * 9)); lead += (car.steer * 0.55 - lead) * (1 - Math.exp(-dt * 3));
-      const yaw = (p.yaw ?? 0) + ctx.input.lookX + lead + back * 2.75, pitch = (p.pitch ?? -0.035) + ctx.input.lookY; view.look = [yaw, pitch];
+      const yaw = (p.yaw ?? 0) + ctx.input.lookX + lead + back * 2.75, pitch = (p.pitch ?? -0.035) + ctx.input.lookY; view.look[0] = yaw; view.look[1] = pitch;
       v.set(EYE[0] + head.x + Math.sin(yaw) * -0.05, EYE[1] + head.y, EYE[2] + head.z).applyMatrix4(ctx.truck.matrixWorld); camera.position.copy(v);
       const jk = jolt * jolt * Math.exp(-joltT * 2.2); // the head whips and settles after a hard hit
       e.set(pitch + head.y * 0.15 - jk * 0.20 * Math.cos(joltT * 17), yaw + jk * 0.10 * Math.sin(joltT * 13), -head.x * 0.25 + jk * 0.13 * Math.sin(joltT * 19)); q.setFromEuler(e); camera.quaternion.copy(ctx.truck.quaternion).multiply(q);
@@ -33,7 +33,7 @@ export function createView(ctx) {
       // shared uniforms that follow the truck
       U.uOrigin.value.set(o.x, ((o.z % PERIOD) + PERIOD) % PERIOD, ((o.z % MILE) + MILE) % MILE, 0);
       U.uCarPos.value.copy(ctx.truck.position); U.uCarFwd.value.set(-Math.sin(car.yaw), 0, -Math.cos(car.yaw));
-      HEADLAMPS.forEach((h_, i) => U.uHeadPos.value[i].set(...h_).applyMatrix4(ctx.truck.matrixWorld));
+      for (let i = 0; i < 2; i++) U.uHeadPos.value[i].fromArray(HEADLAMPS[i]).applyMatrix4(ctx.truck.matrixWorld);
       U.uHeadDir.value.set(0, 0, -1).applyMatrix4(m.extractRotation(ctx.truck.matrixWorld)).normalize();
       U.uTime.value = ctx.time;
     },

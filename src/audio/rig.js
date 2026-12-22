@@ -34,9 +34,9 @@ async function loadKernels(ac) { // → true when the worklet processors are reg
 }
 
 export class Rig {
-  /** ac: any BaseAudioContext; lib: result of bakeLibrary() */
-  constructor(ac, lib) {
-    this.ac = ac; this.lib = lib; this.ready = false; this.rand = new Rand(4242); this.last = new Map();
+  /** ac: any BaseAudioContext; lib: result of bakeLibrary(); studio: see studio.js, without one everything is computed here */
+  constructor(ac, lib, studio = () => Promise.resolve(null)) {
+    this.ac = ac; this.lib = lib; this.studio = studio; this.ready = false; this.rand = new Rand(4242); this.last = new Map();
     this.thunders = []; this.playing = []; this.horns = []; this.radioOn = false; this.blink = false;
   }
 
@@ -121,18 +121,19 @@ export class Rig {
     if (this.radioOn) for (const s of ev.strokes) this.shot(this.buf.sferic, { gain: clamp(s.amp * ev.energy * 1.7 * (9000 / Math.max(2500, ev.distance)) ** 0.7, 0, 2.2), rate: 0.8 + 0.4 * this.rand.next(), at: s.t, bus: this.radioIn });
     if (!(ev.distance < THUNDER_RANGE)) return;
     const { bearing } = this.locate(game.car, ev.x, ev.z), q = this.thunders;
-    const job = { gen: thunder({ ...ev, bearing }), t0: game.time, due: game.time + Math.max(0, ev.distance - 60) / SOUND_SPEED, loud: ev.energy / Math.max(300, ev.distance), distance: ev.distance, out: null };
+    const { distance, type, strokes, energy, y0, seed } = ev, sound = { distance, type, strokes, energy, y0, seed, bearing }, job = { gen: null, t0: game.time, due: game.time + Math.max(0, ev.distance - 60) / SOUND_SPEED, loud: ev.energy / Math.max(300, ev.distance), distance: ev.distance, out: null };
     if (q.length >= PENDING) { const faint = q.reduce((a, b) => (b.loud < a.loud ? b : a)); if (faint.loud >= job.loud) return; q.splice(q.indexOf(faint), 1); }
-    q.push(job);
+    q.push(job); this.studio('thunder', sound).then(r => { if (r) this.thunderDone(job, r); else job.gen = thunder(sound); });
   }
+  thunderDone(job, r) { job.due = job.t0 + r.delay; job.buffer = this.toBuffer(r); job.out = { level: r.level }; }
 
-  /** compute pending thunder a slice at a time (light is fast, sound is slow: there is time) and start what has arrived */
+  /** start the thunder that has arrived; without a studio also compute it, a slice at a time (light is fast, sound is slow: there is time) */
   stepThunder(now) {
     const q = this.thunders; if (!q.length) return;
-    let next = null; for (const j of q) if (!j.out && (!next || j.due < next.due)) next = j;
+    let next = null; for (const j of q) if (j.gen && !j.out && (!next || j.due < next.due)) next = j;
     if (next) {
       const left = next.due - now, budget = left > 4 ? 0.3 : clamp(1.1 / Math.max(0.1, left), 0.3, 4), t0 = performance.now();
-      do { const r = next.gen.next(); if (r.done) { next.out = r.value; next.due = next.t0 + r.value.delay; next.buffer = this.toBuffer(r.value); next.out.ch = null; break; } } while (performance.now() - t0 < budget);
+      do { const r = next.gen.next(); if (r.done) { this.thunderDone(next, r.value); break; } } while (performance.now() - t0 < budget);
     }
     for (let i = q.length - 1; i >= 0; i--) {
       const j = q[i]; if (!j.out || now < j.due) continue; q.splice(i, 1); const list = this.playing = this.playing.filter(v => !v.done);
@@ -185,11 +186,12 @@ export class Rig {
 
   setRadio(on) {
     this.radioOn = on; if (!this.ready) return; this.to(this.radioGain.gain, on ? 1 : 0, 0.08); this.shot(this.buf.tick, { gain: 0.3, rate: 0.7 });
-    if (on && !this.radioPlaying) { this.radioPlaying = true; const g = this.ac.createGain(); g.gain.value = 0.16; this.loop(this.buf.hiss).connect(g).connect(this.radioIn); this.tuneGen = tune(); }
+    if (on && !this.radioPlaying) { this.radioPlaying = true; const g = this.ac.createGain(); g.gain.value = 0.16; this.loop(this.buf.hiss).connect(g).connect(this.radioIn); this.studio('tune').then(r => { if (r) this.playTune(r); else this.tuneGen = tune(); }); }
   }
   stepRadio() { // the tune is computed when the radio is first switched on; until then: static, as if finding the station
-    const t0 = performance.now(); do { const r = this.tuneGen.next(); if (r.done) { this.tuneGen = null; const g = this.ac.createGain(); g.gain.value = 0; this.to(g.gain, 0.55, 0.4); this.loop(this.toBuffer(r.value)).connect(g).connect(this.radioIn); break; } } while (performance.now() - t0 < 0.6);
+    const t0 = performance.now(); do { const r = this.tuneGen.next(); if (r.done) { this.tuneGen = null; this.playTune(r.value); break; } } while (performance.now() - t0 < 0.6);
   }
+  playTune(sound) { const g = this.ac.createGain(); g.gain.value = 0; this.to(g.gain, 0.55, 0.4); this.loop(this.toBuffer(sound)).connect(g).connect(this.radioIn); }
 
   // ------------------------------------------------------------------------------------------------ every frame
   /** game: {car, storm, state:{mode,time}, time, settings:{volume}}; dt = simulated seconds since the last call */

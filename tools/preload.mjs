@@ -15,7 +15,7 @@ const seen = [];
 })('src/main.js');
 const page = path.join(ROOT, 'index.html'), html = fs.readFileSync(page, 'utf8');
 const three = html.match(/"three":"([^"]+)"/)[1];
-const links = [three, three.replace('three.module.js', 'three.core.js')].map(u => `<link rel="modulepreload" href="${u}" crossorigin>`).concat(seen.map(f => `<link rel="modulepreload" href="${f}">`));
+const links = [three, three.replace('three.module', 'three.core')].map(u => `<link rel="modulepreload" href="${u}" crossorigin>`).concat(seen.map(f => `<link rel="modulepreload" href="${f}">`));
 const out = html.replace(/<!-- preload -->[\s\S]*?<!-- \/preload -->/, `<!-- preload -->\n${links.join('\n')}\n<!-- /preload -->`);
 if (out !== html) fs.writeFileSync(page, out);
 console.log(`${seen.length} modules preloaded`);

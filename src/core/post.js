@@ -13,11 +13,11 @@ export function createPost(ctx) {
     vec3 s(vec2 o){ vec3 c = min(textureLod(tSrc, vUv + o*uTexel, 0.0).rgb, 4000.0); if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0); return uFirst > 0.5 ? c/(1.0 + max(c.r, max(c.g, c.b))*0.02) : c; }
     void main(){ vec3 c = s(vec2(0.))*0.125; c += (s(vec2(-1.,-1.)) + s(vec2(1.,-1.)) + s(vec2(-1.,1.)) + s(vec2(1.,1.)))*0.125;
       c += (s(vec2(-2.,0.)) + s(vec2(2.,0.)) + s(vec2(0.,-2.)) + s(vec2(0.,2.)))*0.0625; c += (s(vec2(-2.,-2.)) + s(vec2(2.,-2.)) + s(vec2(-2.,2.)) + s(vec2(2.,2.)))*0.03125; gl_FragColor = vec4(c, 1.0); }`,
-    { tSrc: src, uTexel: texel, uFirst: u(0) });
+    { tSrc: src, uTexel: texel, uFirst: u(0) }, { name: 'bloom-down' });
   const up = new Pass(/* glsl */`uniform sampler2D tSrc, tLow; uniform vec2 uTexel;
     void main(){ vec3 c = textureLod(tLow, vUv, 0.0).rgb*4.0; for (int i = 0; i < 4; i++) { vec2 o = i==0?vec2(1.,0.):i==1?vec2(-1.,0.):i==2?vec2(0.,1.):vec2(0.,-1.); c += textureLod(tLow, vUv + o*uTexel, 0.0).rgb*2.0; }
       for (int i = 0; i < 4; i++) { vec2 o = i==0?vec2(1.):i==1?vec2(-1.):i==2?vec2(1.,-1.):vec2(-1.,1.); c += textureLod(tLow, vUv + o*uTexel, 0.0).rgb; }
-      gl_FragColor = vec4(mix(textureLod(tSrc, vUv, 0.0).rgb, c/16.0, 0.62), 1.0); }`, { tSrc: src, tLow: low, uTexel: texel });
+      gl_FragColor = vec4(mix(textureLod(tSrc, vUv, 0.0).rgb, c/16.0, 0.62), 1.0); }`, { tSrc: src, tLow: low, uTexel: texel }, { name: 'bloom-up' });
   // ---- metering, in 1×1 targets.
   // meter: r adapted ln(average luminance), g spread of ln(luminance) through the windshield, ba ln(R/G), ln(B/G) of the light falling on the scene
   const float = renderer.extensions.has('EXT_color_buffer_float');
@@ -34,14 +34,14 @@ export function createPost(ctx) {
       vec3 E = (ambient(vec3(0.,1.,0.)) + ambient(vec3(0.,0.,1.))*0.5 + ambient(vec3(0.,0.,-1.))*0.5)*0.6 + uKeyColor*(0.35 + 0.65*max(uKeyDir.y, 0.0))*cloudShadow(uCarPos)/PI;
       vec4 now = vec4(t, spread, log(max(E.r, 1e-6)/max(E.g, 1e-6)), log(max(E.b, 1e-6)/max(E.g, 1e-6))), was = texelFetch(tPrev, ivec2(0), 0);
       gl_FragColor = uSnap > 0.5 ? now : ease(was, now, vec4(t > was.r ? mix(2.4, 0.35, uStrike) : 0.6, 0.8, 0.7, 0.7)); }`,
-    { ...U, tSrc: src, tPrev: u(null), uDt: u(0.016), uSnap: u(1), uStrike: u(0) });
+    { ...U, tSrc: src, tPrev: u(null), uDt: u(0.016), uSnap: u(1), uStrike: u(0) }, { name: 'metering' });
   // how much of the solar disc reaches the eye past clouds, roof, pillars and wires, read back from the finished picture
   const sunLook = new Pass(/* glsl */`uniform sampler2D tSrc, tPrev; uniform vec4 uSun; uniform vec2 uDisc; uniform float uDt, uSnap;
     void main(){ vec3 c = vec3(0.0); if (uSun.z < 0.0 && all(greaterThan(uSun.xy, vec2(-0.004))) && all(lessThan(uSun.xy, vec2(1.004))))
         for (int j = 0; j < 7; j++) for (int i = 0; i < 7; i++) { vec2 o = (vec2(float(i), float(j)) - 3.0)/3.0; if (dot(o, o) < 1.0) c += min(max(textureLod(tSrc, uSun.xy + o*uDisc, 0.0).rgb - 12.0, 0.0), 4000.0)/29.0; }
       if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0);
       gl_FragColor = vec4(uSnap > 0.5 ? c : mix(texelFetch(tPrev, ivec2(0), 0).rgb, c, 1.0 - exp(-uDt*22.0)), 1.0); }`,
-    { tSrc: src, tPrev: u(null), uSun: u(new THREE.Vector4()), uDisc: u(new THREE.Vector2()), uDt: adapt.uniforms.uDt, uSnap: adapt.uniforms.uSnap });
+    { tSrc: src, tPrev: u(null), uSun: u(new THREE.Vector4()), uDisc: u(new THREE.Vector2()), uDt: adapt.uniforms.uDt, uSnap: adapt.uniforms.uSnap }, { name: 'sun-look' });
   const tone = new Pass(/* glsl */`#define saturate(a) clamp(a, 0.0, 1.0)
     ${THREE.ShaderChunk.tonemapping_pars_fragment}
     uniform sampler2D tSrc, tBloom, tExp, tSun; uniform float uBloom, uNight, uClear, uDazzle; uniform vec2 uTexel, uTan; uniform vec4 uSun; uniform vec3 uSunEye;
@@ -66,7 +66,7 @@ export function createPost(ctx) {
       c = AgXToneMapping(c);
       c = pow(max(c, 0.0), vec3(1.18)); l = lum(c); c = max(mix(vec3(l), c, 1.24 - 0.22*strong), 0.0);
       c = mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); gl_FragColor = vec4(c, dot(c, vec3(0.299, 0.587, 0.114))); }`,
-    { tSrc: src, tBloom: u(null), tExp: u(null), tSun: u(null), uSun: sunLook.uniforms.uSun, uSunEye: u(new THREE.Vector3()), uTan: u(new THREE.Vector2()), uClear: u(0), uDazzle: u(1), uBloom: u(0.045), uNight: U.uNight, uTexel: texel, toneMappingExposure: u(1) });
+    { tSrc: src, tBloom: u(null), tExp: u(null), tSun: u(null), uSun: sunLook.uniforms.uSun, uSunEye: u(new THREE.Vector3()), uTan: u(new THREE.Vector2()), uClear: u(0), uDazzle: u(1), uBloom: u(0.045), uNight: U.uNight, uTexel: texel, toneMappingExposure: u(1) }, { name: 'tone' });
   // ln(average luminance) of this view under a clear sky, against the sine of the sun's elevation (measured)
   const CLEAR = [[-0.2, -7.1], [-0.148, -7.07], [-0.088, -6.48], [-0.04, -4.85], [0.01, -2.85], [0.045, -2.0], [0.097, -1.4], [0.186, -1.0], [0.37, -0.7], [1, -0.6]];
   const clearLevel = y => { let i = 1; while (i < CLEAR.length - 1 && y > CLEAR[i][0]) i++; const [a, b] = [CLEAR[i - 1], CLEAR[i]]; return a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (y - a[0]) / (b[0] - a[0]))); };
@@ -88,7 +88,7 @@ export function createPost(ctx) {
       if (hi - lo > max(0.045, hi*0.11)) { vec2 d = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se)); float r = max((nw + ne + sw + se)*0.03125, 0.0078); d = clamp(d/(min(abs(d.x), abs(d.y)) + r), -uReach, uReach)*t;
         vec3 a = 0.5*(textureLod(tSrc, vUv + d*(1.0/3.0 - 0.5), 0.0).rgb + textureLod(tSrc, vUv + d*(2.0/3.0 - 0.5), 0.0).rgb); vec4 b = vec4(a*0.5, 0.0) + 0.25*(textureLod(tSrc, vUv - d*0.5, 0.0) + textureLod(tSrc, vUv + d*0.5, 0.0));
         float lb = dot(b.rgb, vec3(0.299, 0.587, 0.114)); c = lb < lo || lb > hi ? a : b.rgb; }
-      float g = h(gl_FragCoord.xy + fract(uTime)*311.0) - 0.5; c += g*0.016*(1.0 - 0.6*m.a); gl_FragColor = vec4(c, 1.0); }`, { tSrc: src, uTexel: texel, uTime: U.uTime, uReach: u(ctx.quality.msaa ? 1.5 : 8) });
+      float g = h(gl_FragCoord.xy + fract(uTime)*311.0) - 0.5; c += g*0.016*(1.0 - 0.6*m.a); gl_FragColor = vec4(c, 1.0); }`, { tSrc: src, uTexel: texel, uTime: U.uTime, uReach: u(ctx.quality.msaa ? 1.5 : 8) }, { name: 'fxaa' });
   let snap = 3;
   ctx.bus.on('snapExposure', () => { snap = 3; });
 

@@ -10,7 +10,7 @@ export class Pass {
   static all = [];                       // every pass made so far, so that main.js can compile them behind the loading screen
   constructor(fragment, uniforms = {}, opts = {}) {
     this.material = new THREE.ShaderMaterial({
-      uniforms, defines: opts.defines || {}, depthTest: false, depthWrite: false, blending: opts.blending ?? THREE.NoBlending,
+      name: opts.name || '', uniforms, defines: opts.defines || {}, depthTest: false, depthWrite: false, blending: opts.blending ?? THREE.NoBlending,
       glslVersion: opts.mrt ? THREE.GLSL3 : null, transparent: !!opts.transparent,
       vertexShader: 'varying vec2 vUv; void main(){ vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: 'varying vec2 vUv;\n' + fragment,

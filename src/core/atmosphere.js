@@ -104,7 +104,7 @@ export function createAtmosphere(ctx) {
   const uE = { value: new THREE.Vector2(SUN_E0, 0) };
   new Pass(head + transFrag, { tTrans: { value: null }, tMulti: { value: null }, ...U }).render(ctx.renderer, trans);
   new Pass(head + multiFrag, { ...U, tTrans: lut.tTrans, tMulti: { value: null } }).render(ctx.renderer, multi);
-  const viewPass = new Pass(head + viewFrag, { ...U, ...lut, uE });
+  const viewPass = new Pass(head + viewFrag, { ...U, ...lut, uE }, { name: 'atmosphere' });
   U.tSkyView.value = view.texture;
 
   const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

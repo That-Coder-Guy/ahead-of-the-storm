@@ -19,7 +19,7 @@ export function createPipeline(ctx) {
   const irr = new Pass(SKY_LIB + /* glsl */`
     void main(){ vec3 n = uvToDir(vUv); vec3 t = normalize(cross(abs(n.y) < 0.9 ? vec3(0.,1.,0.) : vec3(1.,0.,0.), n)), b = cross(n, t); vec3 c = vec3(0.0);
       for (int i = 0; i < 96; i++) { float k = (float(i) + 0.5)/96.0, r = sqrt(k), a = float(i)*2.399963; vec3 d = t*r*cos(a) + b*r*sin(a) + n*sqrt(1.0 - k); c += textureLod(tDome, dirToUV(d), 5.0).rgb; }
-      gl_FragColor = vec4(c/96.0, 1.0); }`, { ...U, tIrr: { value: null } });
+      gl_FragColor = vec4(c/96.0, 1.0); }`, { ...U, tIrr: { value: null } }, { name: 'irradiance' });
 
   // ---------------------------------------------------------------- background quad
   const bg = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)));
@@ -106,10 +106,10 @@ export function createPipeline(ctx) {
   let ext, main, W = 1, H = 1;
   const rw = ctx.quality.mirror ? 1024 : 512, rearRaw = makeRT(rw, rw / 4, { depth: true, samples: 2 }), rear = makeRT(rw, rw / 4, { mips: true });
   U.tRear.value = rear.texture;
-  const flip = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vec2(1.0 - vUv.x, vUv.y), 0.0).rgb, 1.0); }', { tSrc: { value: rearRaw.texture } });
+  const flip = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vec2(1.0 - vUv.x, vUv.y), 0.0).rgb, 1.0); }', { tSrc: { value: rearRaw.texture } }, { name: 'mirror-flip' });
   const rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 30000); rearCam.layers.enable(LAYER.MIRROR_ONLY);
   const post = createPost(ctx);
-  const copy = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vUv, 0.0).rgb, 1.0); }', { tSrc: { value: null } });
+  const copy = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vUv, 0.0).rgb, 1.0); }', { tSrc: { value: null } }, { name: 'copy' });
 
   const pipe = {
     domeRT, irrRT, bg, shadows, scale: 1, sky: null, post, rearCam,

@@ -91,9 +91,9 @@ export async function create(ctx) {
     // once the picture has settled most tiles of rays rest, in turn. A new bolt must light all of them at once
     mu.uTurn.value = (frame + 1) % 8; u.uRest.value = u.uAge.value > 15 && !struck; lead.render(between);
     for (let i = 0; i < n; i++) {
-      frame++; mu.uTurn.value = frame % 8; mu.uFrame.value = frame % 1024; mu.uDomePass.value = 0; mu.uSteps.value = STEPS; mu.uFlashOn.value = I.x + I.y + I.z + I.w > 0; mu.uRayRes.value.set(ray.width, ray.height);
+      frame++; mu.uTurn.value = frame % 8; mu.uDomePass.value = 0; mu.uSteps.value = STEPS; mu.uFlashOn.value = I.x + I.y + I.z + I.w > 0; mu.uRayRes.value.set(ray.width, ray.height);
       // tiles that rest are renewed in every second or fourth frame. This lattice covers a block of pixels evenly at either pace
-      const j = u.uRest.value ? frame >> 1 : frame; mu.uJit.value.set(j * 0.6893445 % 1 - 0.5, j * 0.2183556 % 1 - 0.5); u.uDiv.value = DIV;
+      const j = u.uRest.value ? frame >> 1 : frame; mu.uFrame.value = j % 1024; mu.uJit.value.set(j * 0.6893445 % 1 - 0.5, j * 0.2183556 % 1 - 0.5); u.uDiv.value = DIV;
       mu.uPix.value = 2 * Math.tan(ctx.camera.fov * Math.PI / 360) / H * 1.2;
       marcher.pass.render(renderer, ray);
       temporal.resolve(renderer, ray);

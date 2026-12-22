@@ -35,7 +35,7 @@ flat in vec3 vTop, vGround, vDeep, vShade;
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oAux; layout(location = 2) out vec4 oFlash;
 uniform float uLow, uDomePass, uPix, uFrame; uniform float uSteps; uniform bool uFlashOn; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
 
-const float SERVE = 0.06;                         /* how much opacity may gather before the light is looked for again */
+const float SERVE = 0.02;                         /* how much opacity may gather before the light is looked for again */
 const float HAZE_H = 1500.0;                       /* scale height of the haze */
 vec3 aerial(float t, float y){ float k = max(y, 1.0)/HAZE_H; return exp(-uHaze*vec3(0.50, 0.47, 0.43)*t*(1.0 - exp(-k))/k); }
 
@@ -150,10 +150,10 @@ void main(){
         float o = max(gLeap*0.72, fine*1.4); if (dt > o) { dt = min(dt, 6000.0); if (q.y < CU_LOW) dt = max(min(dt, tCu - t), o); n += 0.5*dt*(1.0/o + 1.0/max(min(dist, cuLeap(q.y + d.y*dt))*0.72, fine*1.4)) - 1.0; }
       }
 
-      float hurry = T < 0.03 ? 2.0 : 1.0; dt *= hurry; n += hurry - 1.0; last = dist > 0.0 ? dt : 0.0;      /* what little still comes through needs less care, but may not reach farther for it */
+      last = dist > 0.0 ? dt : 0.0;
       rain = 0.0; strand = 1.0;
       if (gBase < -60.0 && q.z > -900.0 && q.z < 25000.0) {
-        dt = min(dt, (700.0 + t*0.01)*hurry); vec2 pr = vec2(q.x - uOrigin.x, uStorm.x - q.z - q.y*0.35);
+        dt = min(dt, 700.0 + t*0.01); vec2 pr = vec2(q.x - uOrigin.x, uStorm.x - q.z - q.y*0.35);
         rain = stormRain(pr)*(1.0 - smoothstep(-450.0, -60.0, gBase))*smoothstep(SOUTH_X + 1200.0, SOUTH_X + 5200.0, q.x);
         /* shafts: denser and thinner strands, leaning with the outflow */
         if (rain > 0.0) { float n = textureLod(tNoise, vec2(q.x + uStorm.y - q.y*0.10, q.z*0.35)/6100.0, 0.0).r; rain *= 0.45 + 1.1*n; strand = 1.18 - 0.36*n; }

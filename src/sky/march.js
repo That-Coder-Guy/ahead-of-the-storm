@@ -33,7 +33,7 @@ void main(){
 const FRAG = SKY_LIB + ATMOS_GLSL + DENSITY_GLSL + CLOUD_LIGHT_GLSL + IDLE_GLSL + /* glsl */`
 flat in vec3 vTop, vGround, vDeep, vShade;
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oAux; layout(location = 2) out vec4 oFlash;
-uniform float uLow, uDomePass, uPix, uFrame; uniform float uSteps; uniform bool uFlashOn; uniform sampler2D tLead; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
+uniform float uLow, uDomePass, uPix, uFrame; uniform float uSteps; uniform bool uFlashOn; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
 
 const float SERVE = 0.06;                         /* how much opacity may gather before the light is looked for again */
 const float HAZE_H = 1500.0;                       /* scale height of the haze */
@@ -108,7 +108,7 @@ void main(){
   if (uDomePass > 0.5) d = uvToDir(vec2(vUv.x, 0.5 + 0.5*vUv.y));
   else {
     if (idle(ivec2(gl_FragCoord.xy), uRayRes)) { /* what comes in from beyond the edge of the last frame has no past to live on */
-      if (seen(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp, uRayRes, 4.0)) discard;
+      if (seen(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp, uRayRes, uSwing ? 4.0 : 2.5)) discard;
     }
     lead = texelFetch(tLead, ivec2(gl_FragCoord.xy)/${CELL}, 0).rgb*vec3(1000.0, 1.0, 1000.0); vec2 ndc = (gl_FragCoord.xy + uJit)/uRayRes*2.0 - 1.0; d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); }
   oCol = vec4(0.0, 0.0, 0.0, 1.0); oAux = vec4(200.0, 0.0, 0.0, 0.0); oFlash = vec4(0.0);
@@ -190,7 +190,7 @@ void main(){
 
 export function createMarcher(ctx, shared, past) {
   const local = { uLow: { value: 0 }, uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uFlashOn: { value: false }, tLead: { value: null }, uTurn: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
-  const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local, uPrevVP: past.uPrevVP, uAge: past.uAge, uRest: past.uRest }, { mrt: true });
+  const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local, uPrevVP: past.uPrevVP, uAge: past.uAge, uRest: past.uRest, uSwing: past.uSwing }, { mrt: true });
   pass.material.name = 'sky-march'; pass.material.vertexShader = VERT;
   return { pass, uniforms: local };
 }

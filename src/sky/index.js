@@ -21,7 +21,6 @@ function rayTarget(w, h, o = {}) {
   rt.textures[1].format = THREE.RGFormat;
   return rt;
 }
-const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
 export async function create(ctx) {
   const { renderer, pipeline } = ctx, q = ctx.quality.clouds;
@@ -31,8 +30,8 @@ export async function create(ctx) {
     uFair: { value: 1 }, uTornado: { value: new THREE.Vector4() }, uCloudKey: { value: new THREE.Vector3(0, 1, 0) }, uCloudE: { value: SUN_E0 }, uAirLit: { value: 1 },
   };
   const temporal = createTemporal(ctx);
-  const marcher = createMarcher(ctx, shared, temporal.local), mu = marcher.uniforms, lead = createLead(ctx, shared, mu);
-  temporal.init({ uRight: mu.uRight, uUp: mu.uUp, uFwd: mu.uFwd, uRayRes: mu.uRayRes, uJit: mu.uJit, uTurn: mu.uTurn, uLow: mu.uLow, uFlashOn: mu.uFlashOn });
+  const marcher = createMarcher(ctx, shared, temporal.local), mu = marcher.uniforms, lead = createLead(ctx, shared, mu, temporal.local);
+  temporal.init({ uRight: mu.uRight, uUp: mu.uUp, uFwd: mu.uFwd, uRayRes: mu.uRayRes, uJit: mu.uJit, uTurn: mu.uTurn, tLead: mu.tLead, uLow: mu.uLow, uFlashOn: mu.uFlashOn });
   const shadow = createCloudShadow(ctx, shared);
   const bg = createBackground(ctx, shared), stars = createStars(ctx, bg);
 
@@ -52,7 +51,7 @@ export async function create(ctx) {
     if (W === pipeline.width && H === pipeline.height) return;
     W = pipeline.width; H = pipeline.height; ray?.dispose();
     ray = rayTarget(Math.ceil(W / DIV), Math.ceil(H / DIV), { min: THREE.LinearFilter });
-    temporal.resize(W, H); bg.own.tAuxLow.value = ray.textures[1]; lead.resize(ray.width, ray.height); mu.tLead.value = lead.texture;
+    temporal.resize(W, H); bg.own.tAuxLow.value = ray.textures[1]; lead.resize(ray.width, ray.height);
   };
   resize(); ctx.bus.on('resize', resize);
 
@@ -89,12 +88,12 @@ export async function create(ctx) {
     U.uFlashPos.value.forEach((p, i) => { const x = p.x + ctx.origin.x, z = p.z - U.uStorm.value.x, f = flashAt[i]; const same = Math.abs(f.x - x) + Math.abs(f.y - p.y) + Math.abs(f.z - z) < 30; f.set(x, p.y, z); const now = I.getComponent(i) > 0; u.uFlashKeep.value.setComponent(i, same && lit[i] ? 1 : 0); lit[i] = now; struck ||= now && !u.uFlashKeep.value.getComponent(i); });
     // the land reaches 24 km or more in all directions and is never lower than -16 m. A few rays below that are still in use at the horizon
     const between = 2 * Math.tan(ctx.camera.fov * Math.PI / 360) / H * DIV; mu.uLow.value = -(Math.max(ctx.camera.position.y, 0) + 16) / 24000 - 3 * between;
-    lead.render(between);
+    // once the picture has settled most tiles of rays rest, in turn. A new bolt must light all of them at once
+    mu.uTurn.value = (frame + 1) % 8; u.uRest.value = u.uAge.value > 15 && !struck; lead.render(between);
     for (let i = 0; i < n; i++) {
       frame++; mu.uTurn.value = frame % 8; mu.uFrame.value = frame % 1024; mu.uDomePass.value = 0; mu.uSteps.value = STEPS; mu.uFlashOn.value = I.x + I.y + I.z + I.w > 0; mu.uRayRes.value.set(ray.width, ray.height);
-      // once the picture has settled every other tile of rays rests, in turn. A new bolt must light all of them at once
-      u.uRest.value = u.uAge.value > 15 && !struck; const j = (u.uRest.value ? frame >> 1 : frame) % 32 + 1;
-      mu.uJit.value.set(halton(j, 2) - 0.5, halton(j, 3) - 0.5); u.uDiv.value = DIV;
+      // tiles that rest are renewed in every second or fourth frame. This lattice covers a block of pixels evenly at either pace
+      const j = u.uRest.value ? frame >> 1 : frame; mu.uJit.value.set(j * 0.6893445 % 1 - 0.5, j * 0.2183556 % 1 - 0.5); u.uDiv.value = DIV;
       mu.uPix.value = 2 * Math.tan(ctx.camera.fov * Math.PI / 360) / H * 1.2;
       marcher.pass.render(renderer, ray);
       temporal.resolve(renderer, ray);

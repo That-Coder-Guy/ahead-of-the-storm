@@ -28,9 +28,11 @@ export function createGpuTimer(gl) {
   };
 }
 
-const PACED = 1.115, BUSY = 13;         // average frame, in refreshes of a 55 to 60 Hz screen, that is no longer steady; GPU ms below which pixels are not to blame
-const AIM = 14.2, CLIMB = 12.5;         // GPU ms a new size is meant to take, going down and going up (the browser needs the rest of the 16.7)
-const FLOOR = 0.5, STEP = 0.87, FIXED = 0.35, WINDOW = 90; // FIXED: share of the time that no picture size changes, until measured
+const PACED = 1.115;                    // average frame, in refreshes of a 55 to 60 Hz screen, that is no longer steady
+// GPU ms: a new size is meant to take aim (going down) or climb (going up), the browser needs the rest; below busy pixels are not to blame.
+// HALF is for cards that cannot draw 60 a second even at the floor: they would show every other refresh anyway, so spend that on pixels.
+const FULL = { aim: 14.2, climb: 12.5, busy: 13 }, HALF = { aim: 28, climb: 25, busy: 26 }, HOPELESS = 17.5;
+const FLOOR = 0.5, STEP = 0.87, FIXED = 0.3, WINDOW = 90; // FIXED: share of the time that no picture size changes, until measured
 
 /**
  * Trades pixels for frame rate. Each change of size is a small jolt (the clouds gather anew), so there should be few: the first
@@ -39,7 +41,7 @@ const FLOOR = 0.5, STEP = 0.87, FIXED = 0.35, WINDOW = 90; // FIXED: share of th
  */
 export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer = null }) {
   const ring = new Float32Array(WINDOW), sorted = new Float32Array(WINDOW), cost = new Float32Array(9), costSorted = new Float32Array(9);
-  let n = 0, i = 0, skip = 10, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, since = 0, wait = 4, tried = false, before = 0, locked = 0, m = 0, j = 0, seen = null, fixed = 0;
+  let n = 0, i = 0, skip = 10, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, since = 0, wait = 4, tried = false, before = 0, locked = 0, m = 0, j = 0, seen = null, fixed = 0, rate = FULL, lid = 9, lidUntil = 0, lidFor = 30; // lid: a size that was tried and too much
   const clear = (skipFrames = 3) => { n = i = m = j = 0; skip = skipFrames; slowFor = goodFor = 0; since = clock; nextLook = clock + 0.4; timer?.drop(); };
   const at = q => sorted[Math.min(n - 1, Math.floor(n * q))];
   const change = s => { setScale(s); clear(4); };
@@ -48,9 +50,11 @@ export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer 
   const fit = (g, s, ms) => { const f = Math.min(fixed || FIXED * g, g * 0.9); return Math.max(FLOOR, Math.min(1, s * Math.sqrt(Math.max(0.05, (ms - f) / (g - f))))); };
   const api = {
     fps: 60, struggling: false,
+    /** settled for every other refresh, with more pixels in return */
+    get half() { return rate === HALF; },
     /** forget the past: after a resize, a pause in rendering or a tab switch */
     reset: () => { clear(4); seen = null; },
-    get state() { return { scale: getScale(), median: n ? at(0.5) : 0, gpu: api.gpu, samples: n, wait, locked, struggling: api.struggling }; },
+    get state() { return { scale: getScale(), half: api.half, median: n ? at(0.5) : 0, gpu: api.gpu, samples: n, wait, locked, struggling: api.struggling }; },
     gpu: 0,                              // GPU ms at the current size, 0 while unknown
     /** ms since the previous frame */
     frame(ms) {
@@ -64,19 +68,23 @@ export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer 
       costSorted.set(cost.subarray(0, m)); costSorted.subarray(0, m).sort(); api.gpu = m > 2 || (m && costSorted[0] > 30) ? costSorted[m >> 2] : 0; // a low one: a frame interrupted by others takes longer, never shorter
       if (!enabled()) return;
       const s = getScale(), g = api.gpu || (timer && clock - since < 2 ? 0 : median); if ((locked -= span) > 0 || !g) return;
-      if (seen && Math.abs(seen.s - s) > 0.05) { const a = (seen.g * s * s - g * seen.s * seen.s) / (s * s - seen.s * seen.s); if (g > BUSY || api.gpu) fixed = Math.max(0.1 * g, Math.min(0.85 * g, a)); seen = null; } // two sizes measured: now the fixed part is known
-      const paced = Math.min(18.5, Math.max(16.7, at(0.1))) * PACED, slow = mean > paced && g > BUSY; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < paced ? goodFor + span : 0;
+      if (seen && Math.abs(seen.s - s) > 0.05) { const a = (seen.g * s * s - g * seen.s * seen.s) / (s * s - seen.s * seen.s); if (g > rate.busy || api.gpu) fixed = Math.max(0.1 * g, Math.min(0.85 * g, a)); seen = null; } // two sizes measured: now the fixed part is known
+      const paced = Math.min(18.5, Math.max(16.7, at(0.1))) * PACED * (api.half ? 2 : 1), slow = mean > paced && g > rate.busy; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < paced ? goodFor + span : 0;
       if (slowFor > (mean > 34 ? 0.4 : 1.2)) {
-        if (tried) { tried = false; wait = Math.min(wait * 2, 120); } // that step up was too much: stay away from it for longer
-        if (s > FLOOR + 1e-3) { before ||= median; seen = { s, g }; change(Math.min(fit(g, s, AIM), s * 0.94)); return; }
+        if (tried) { tried = false; wait = Math.min(wait * 2, 120); lid = s; lidUntil = clock + lidFor; lidFor = Math.min(lidFor * 2, 600); } // that step up was too much: stay away from it for longer
+        const down = to => { before ||= median; seen = { s, g }; change(to); };
+        if (rate === FULL && api.gpu && predict(g, s, FLOOR) > (s > FLOOR ? HOPELESS : FULL.aim) && fit(g, s, HALF.aim) > FLOOR && median > 24) { rate = HALF; down(fit(g, s, HALF.aim)); onStruggle?.(median); return; }
+        if (s > FLOOR + 1e-3) { down(Math.min(fit(g, s, rate.aim), s * 0.94)); return; }
         // At the floor and still slow. If fewer pixels did not help, the pixels were not the problem (slow CPU, 30 Hz screen).
         if (slowFor >= 4) { const helped = before && median < before * 0.9; if (!api.struggling) { api.struggling = true; onStruggle?.(median); } if (!helped && before) { locked = 60; before = 0; change(1); } }
       } else if (goodFor >= (tried ? 6 : wait)) {
         api.struggling = false; if (tried) { tried = false; wait = Math.max(4, wait * 0.6); goodFor = 0; if (s >= 1) before = 0; return; }
+        if (api.half && predict(g, s, FLOOR) < FULL.climb) { rate = FULL; tried = true; seen = { s, g }; change(Math.min(s, fit(g, s, FULL.climb))); return; } // the load is gone
         if (s >= 1) return;
-        // up: with a clock on the GPU to the size that will fit; blindly, or when a card that saves power looks busier than it is, one careful step
-        const to = api.gpu ? fit(g, s, CLIMB) : 0; if (to > s * 1.05) { tried = true; seen = { s, g }; change(to); }
-        else if (!api.gpu ? goodFor >= wait : goodFor >= wait * 10 && predict(g, s, Math.min(1, s / STEP)) < 20) { tried = true; seen = { s, g }; change(Math.min(1, s / STEP)); }
+        // up: with a clock on the GPU to the size that will fit. Blindly, or when its time looks like the whole frame (it was waiting, not working), one careful step
+        const to = api.gpu ? fit(g, s, rate.climb) : 0, next = Math.min(1, s / STEP);
+        if (to > s * 1.05) { tried = true; seen = { s, g }; change(to); }
+        else if ((next < lid * 0.99 || clock > lidUntil) && (!api.gpu || (g > median * 0.93 && goodFor >= wait * 3))) { tried = true; seen = { s, g }; change(next); }
       }
     },
   };

@@ -223,7 +223,7 @@ async function boot() {
   const loop = now => {
     if (ctx.stopped) return; requestAnimationFrame(loop);
     const ms = now - last, dt = Math.min(Math.max(pace(ms) / 1000, 0.001), 0.1); last = now; if (resting(dt)) { ctx.adaptive.reset(); return; }
-    if (!document.hidden) { ctx.adaptive.frame(ms); if (settings.autoQuality && settings.adaptive && ctx.state.mode === 'drive') learn?.(ms / 1000, pipe.scale, ctx.adaptive.gpu); } ctx.fps = ctx.adaptive.fps; looked[0] = ctx.input.lookX; looked[1] = ctx.input.lookY;
+    if (!document.hidden) { ctx.adaptive.frame(ms); if (settings.autoQuality && settings.adaptive && ctx.state.mode === 'drive') learn?.(ms / 1000, ctx.adaptive.half ? 0 : pipe.scale, ctx.adaptive.gpu); } ctx.fps = ctx.adaptive.fps; looked[0] = ctx.input.lookX; looked[1] = ctx.input.lookY;
     timer?.begin(); try { tick(dt); } finally { timer?.end(); }
   };
   requestAnimationFrame(loop); window.__ready = true;

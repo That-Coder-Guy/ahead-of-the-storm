@@ -141,7 +141,7 @@ export function createPipeline(ctx) {
       if (p == clamp(p, 0.0, 1.0)) for (int i = uSlices - 1; i >= 0; i--) { vec2 cell = vec2(mod(float(i), uTilesM.x), floor(float(i)/uTilesM.x + 0.001)); vec4 v = textureLod(tMain, clamp((cell + p)/uTilesM, cell/uTilesM + px, (cell + 1.0)/uTilesM - px), 0.0); c = v.rgb + c*(1.0 - v.a); }
       gl_FragColor = vec4(c, 1.0); }`,
     { ...U, tMain: { value: BLACK }, uRectM: { value: new THREE.Vector4(-1, -1, 1, 1) }, uTilesM: { value: new THREE.Vector2(1, 1) }, uSlices: { value: 0 }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-fill' });
-  const fillRT = makeRT(192, 108); let weather = null;
+  const fillRT = makeRT(96, 54); let weather = null;
   function paintFill() {
     if (!weather) { weather = { visible: false }; scene.traverse(o => { if (o.material?.name === 'fx:volume') weather = o; }); }
     const F = fill.uniforms, v = weather.visible && weather.material.uniforms; F.uSlices.value = v ? v.uCounts.value.x : 0; if (v) { F.tMain.value = v.tMain.value; F.uRectM.value = v.uRectM.value; F.uTilesM.value = v.uTilesM.value; }

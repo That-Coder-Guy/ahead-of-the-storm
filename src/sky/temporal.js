@@ -8,7 +8,7 @@ import { IDLE_GLSL } from './lead.js';
 
 const FRAG = SKY_LIB + IDLE_GLSL + /* glsl */`
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oFlash;
-uniform sampler2D tCur, tAux, tFlash, tHist, tHistF; uniform vec2 uRayRes, uJit, uHistRes; uniform float uDiv, uLow; uniform vec4 uFlashKeep; uniform bool uFlashOn, uSwing;
+uniform sampler2D tCur, tAux, tFlash, tHist, tHistF; uniform vec2 uRayRes, uJit, uHistRes; uniform float uDiv, uLow; uniform vec4 uFlashKeep; uniform bool uFlashOn;
 uniform vec3 uRight, uUp, uFwd, uShift;
 /* Catmull-Rom in 9 bilinear taps: repeated reprojection does not blur the clouds away */
 vec4 history(vec2 uv){
@@ -21,11 +21,13 @@ vec4 history(vec2 uv){
   float w = w12.x*w12.y + (w0.x + w3.x)*w12.y + w12.x*(w0.y + w3.y);
   return max(s/w, 0.0);
 }
+/* a neighbour that was not renewed in this frame, while the ray in our own block was */
+bool stale(ivec2 k, ivec2 own){ return (((k.x ^ own.x) | (k.y ^ own.y)) & 8) != 0 && rests(k); }
 void main(){
   vec2 rp = vUv*uRayRes - uJit; ivec2 c = ivec2(floor(rp)), hi = ivec2(uRayRes) - 1, own = clamp(c, ivec2(0), hi);      /* the jitter can point past the edge */
   vec3 d = normalize(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp);
   if (d.y < uLow*2.0) { oCol = vec4(0.0, 0.0, 0.0, 1.0); oFlash = vec4(0.0); return; }     /* ground: the march leaves it empty too */
-  bool rest = seen(d, uRayRes, 1.0) && idle(own, uRayRes); float near = 1e9, ws = 0.0, ww = 0.0, best = 0.0; int other = uRest ? 8 : 0;
+  bool rest = seen(d, uRayRes, uSwing ? 1.0 : 0.0) && idle(own, uRayRes); float near = 1e9, ws = 0.0, ww = 0.0, best = 0.0;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) near = min(near, texelFetch(tAux, clamp(c + ivec2(i, j), ivec2(0), hi), 0).r);
   /* where was this bit of cloud on last frame's screen? */
   vec4 q = uPrevVP*vec4(d*min(near, 150.0)*1000.0 + uShift, 1.0); vec2 uv = q.xy/q.w*0.5 + 0.5;
@@ -33,14 +35,14 @@ void main(){
   bool ok = uAge > 0.5 && q.w > 0.0 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))), turned = uSwing && ok;
   vec4 m1 = vec4(0.0), m2 = vec4(0.0), sharp = vec4(0.0), wide = vec4(0.0), fl = vec4(0.0), mn = vec4(1e9), mx = vec4(0.0);
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    ivec2 k = clamp(c + ivec2(i, j), ivec2(0), hi); bool old = ((k.x ^ k.y ^ own.x ^ own.y) & other) != 0; vec2 o = vec2(c + ivec2(i, j)) + 0.5 - rp;
+    ivec2 k = clamp(c + ivec2(i, j), ivec2(0), hi); bool old = stale(k, own); vec2 o = vec2(c + ivec2(i, j)) + 0.5 - rp;
     vec4 v; if (old && turned) v = textureLod(tHist, uv + o/uRayRes, 0.0); else v = texelFetch(tCur, k, 0);     /* a resting neighbour shows what was there before the turn */
     float r2 = dot(o, o), a = exp(-r2*2.2), b = old ? 0.0 : exp(-r2*uDiv*uDiv*0.9);
     m1 += v; m2 += v*v; mn = min(mn, v); mx = max(mx, v); wide += v*a; ww += a; sharp += v*b; ws += b; best = max(best, b);
   }
   if (uFlashOn) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     ivec2 k = clamp(c + ivec2(i, j), ivec2(0), hi); vec2 o = vec2(c + ivec2(i, j)) + 0.5 - rp; vec4 v;
-    if (((k.x ^ k.y ^ own.x ^ own.y) & other) != 0 && turned) v = textureLod(tHistF, uv + o/uRayRes, 0.0); else v = texelFetch(tFlash, k, 0);
+    if (stale(k, own) && turned) v = textureLod(tHistF, uv + o/uRayRes, 0.0); else v = texelFetch(tFlash, k, 0);
     fl += v*exp(-dot(o, o)*2.2);
   }
   wide /= ww; fl /= ww; if (!ok) { oCol = wide; oFlash = fl; return; }

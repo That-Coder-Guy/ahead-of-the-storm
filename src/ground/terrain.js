@@ -13,7 +13,7 @@ import { G, landGLSL, CANOPY_GLSL, PALE_GLSL, STAND_GLSL, MOTTLE, CLUMP, uv } fr
 const CORRIDOR = 30, CORRIDOR_LEN = 4096, LEAF = 64, CELLS = 8, LEVELS = 8, RANGE = 7, REACH = 28000;
 
 const SURFACE = /* glsl */`
-  vec2 q = P.xz + uOrigin.xy; float dist = length(P - uCamPos);
+  vec2 q = P.xz + uOrigin.xy; qx = dFdx(q); qy = dFdy(q); float dist = length(P - uCamPos);
   Land l = landAt(P.xz); vec2 qw = q + l.warp; float au = abs(l.u);
   #ifdef CORRIDOR_MESH
     if (au < 5.0 && dist < 1500.0) discard;

@@ -65,7 +65,10 @@ export const MOTTLE = `1.0 + (LN(${uv(27, 65, 1, 'qw')}).r - 0.5)*0.85 + (LN(${u
 export const HEADS = 'vec3(0.300, 0.238, 0.142)';       // albedo of ripening seed heads
 
 /** @param {boolean} vertex true for vertex shaders, which have no implicit derivatives */
-export const landGLSL = vertex => /* glsl */`
+export const landGLSL = vertex => {
+/* tNoise where only some pixels want it: the mip level cannot come from the neighbours */
+const gust = (size, deg, stretch, v, shift = '') => vertex ? `LN(${uv(size, deg, stretch, v)}${shift})` : `textureGrad(tNoise, ${uv(size, deg, stretch, v)}${shift}, ${uv(size, deg, stretch, 'qx')}, ${uv(size, deg, stretch, 'qy')})`;
+return /* glsl */`
 #define HEADS ${HEADS}
 #define CLUMP_TONE 0.85
 #define CLOVER_MIN ${CLOVER_MIN}
@@ -73,6 +76,7 @@ export const landGLSL = vertex => /* glsl */`
 #define FENCE ${ROAD.fenceLine.toFixed(1)}
 #define LN(uv) ${vertex ? 'textureLod(tNoise, uv, 0.0)' : 'texture2D(tNoise, uv)'}
 uniform highp sampler2D tParcels; uniform float uParcelBase, uPx, uGrassFar; uniform vec4 uGustOff;
+${vertex ? '' : 'vec2 qx, qy;   /* how q changes from pixel to pixel, for lookups inside a branch */'}
 
 /* 1 inside |d| < halfWidth, with a soft edge; in fragment shaders also filtered to the pixel so thin lines fade instead of dashing */
 float band(float d, float halfWidth, float soft){
@@ -183,15 +187,15 @@ vec4 grassWind(vec2 p){
   /* waves are long across the wind, short along it, and ride on a slower, larger envelope */
   vec2 qa = q - uGustOff.xy, qb = q - uGustOff.zw;
   float ga = 0.0, gb = 0.0;
-  ${vertex ? 'if (g < 1.0)' : ''} ga = LN(${uv(290, 12, 2.3, 'qa')}).r*0.62 + LN(${uv(1130, -20, 1, 'qa')} + 0.3).g*0.38;
-  ${vertex ? 'if (g > 0.0)' : ''} gb = LN(${uv(270, -9, 2.4, 'qb')}).r*0.45 + LN(${uv(118, 14, 3.4, 'qb')} + 0.7).r*0.27 + LN(${uv(1010, 25, 1, 'qb')}).g*0.28;
+  if (g < 1.0) ga = ${gust(290, 12, 2.3, 'qa')}.r*0.62 + ${gust(1130, -20, 1, 'qa', ' + 0.3')}.g*0.38;
+  if (g > 0.0) gb = ${gust(270, -9, 2.4, 'qb')}.r*0.45 + ${gust(118, 14, 3.4, 'qb', ' + 0.7')}.r*0.27 + ${gust(1010, 25, 1, 'qb')}.g*0.28;
   float n = mix(ga, gb, g); float wave = smoothstep(0.42, 0.62, n);
   float edge = exp(-pow((s + 150.0)/110.0, 2.0))*sat(uStorm.z*1.5);   /* the front itself: one hard shove */
   float vg = v*(0.45 + 0.95*wave) + 10.0*edge;
   float ang = 1.52*(1.0 - exp(-vg/9.0));
   return vec4(W/max(v, 0.01)*ang, sat((wave*0.85 + edge*0.5)*smoothstep(1.5, 20.0, vg)*1.15), vg);
 }
-`;
+`; };
 
 /** Albedo of a leaf when a gust turns up its pale underside: w = grassWind().z */
 export const PALE_GLSL = /* glsl */`
@@ -241,13 +245,14 @@ vec3 grassShade(vec3 alb, vec3 T, vec3 N, float mean, float thru, float sun, flo
   vec3 c = leafScatter(alb, T, N, mean, thru, V, uKeyDir)*uKeyColor*sun;
   vec3 up = vec3(0.0, 1.0, 0.0);
   vec3 nv = normalize(V - T*dot(T, V) + up*0.55);
-  vec3 au = ambient(up), av = ambient(nv), ab = ambient(normalize(up*0.35 - V));
+  float r2 = max(V.x*V.x + V.z*V.z, 1e-8), away = atan(-V.z, -V.x)/(2.0*PI) + 0.5, b = 0.35 - V.y;       /* two looks past the leaf share a compass bearing */
+  vec3 au = ambient(up), av = ambient(nv), ab = textureLod(tIrr, vec2(away, riseToV(b*inversesqrt(r2 + b*b))), 0.0).rgb;
   c += alb*(av*0.62 + au*0.30 + ab*LEAF_T*thru*0.30)*ao;
   /* waxy sheen: long highlight around the stem, plus the pale sky mirrored at grazing angles */
   vec3 H = normalize(V + uKeyDir); float th = dot(T, H); float F = 0.04 + 0.96*pow(1.0 - sat(dot(V, H)), 5.0);
   c += uKeyColor*sun*gloss*F*pow(max(1.0 - th*th, 0.0), 14.0)*0.42;
   float graz = pow(1.0 - sat(abs(V.y)), 4.0);
-  c += domeRadiance(normalize(vec3(-V.x, 0.35, -V.z)), 6.0)*(0.012 + 0.030*graz)*gloss*ao;
+  c += textureLod(tDome, vec2(away, riseToV(0.35*inversesqrt(r2 + 0.1225))), 6.0).rgb*(0.012 + 0.030*graz)*gloss*ao;
   c += alb/PI*flash*ao;
   if (uHeadlight > 0.001) for (int i = 0; i < 2; i++) { vec3 L; vec3 E = headlightAt(P, i, L); if (E.x > 1e-5) c += leafScatter(alb, T, N, mean, thru, V, L)*E*(0.25 + 0.5*ao); }
   return c;

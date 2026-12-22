@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { Pass, makeRT } from '../core/pass.js';
 import { PERIOD, roadY } from '../core/world.js';
-import { STRIP_LAYERS, drawStrip } from './strips.js';
+import { STRIP_LAYERS } from './strips.js';
+import { aside } from '../props/aside.js';
 
 export const TILE = 2;            // metres covered by the asphalt and gravel tiles
 /** Let the page draw and answer in between long jobs */
@@ -83,15 +84,9 @@ async function bakeTiles(renderer, size, aniso, specs) {
 }
 
 // ------------------------------------------------------------------------------------------- 32 m strips
-/** One piece of road, painted by a worker of its own */
-const paintAside = (layer, W, H) => new Promise((ok, fail) => {
-  const w = new Worker(new URL('./strips.js', import.meta.url), { type: 'module' });
-  w.onmessage = e => { w.terminate(); ok(e.data); }; w.onerror = e => { e.preventDefault(); w.terminate(); fail(e); }; w.postMessage([layer, W, H]);
-});
-
 async function bakeStrips(size, aniso) {
   const W = size, H = size * 2, out = new Uint8Array(W * H * 4 * STRIP_LAYERS);
-  await Promise.all(Array.from({ length: STRIP_LAYERS }, async (_, l) => { let d; try { d = await paintAside(l, W, H); } catch { await breathe(); d = drawStrip(l, W, H); } out.set(d, l * W * H * 4); }));
+  await Promise.all(Array.from({ length: STRIP_LAYERS }, async (_, l) => { out.set(await aside(new URL('./strips.js', import.meta.url).href, 'drawStrip', l, W, H), l * W * H * 4); }));
   const t = new THREE.DataArrayTexture(out, W, H, STRIP_LAYERS);
   t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = true; t.anisotropy = aniso; t.needsUpdate = true;
@@ -123,11 +118,11 @@ function bakeLog(zones) {
   const t = new THREE.DataTexture(d, LOG_N, 1); t.wrapS = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 }
 
-export async function createRoadTextures(ctx) {
-  const r = ctx.renderer, q = ctx.quality.name, aniso = Math.min(q === 'low' ? 4 : 16, r.capabilities.getMaxAnisotropy());
-  const tile = q === 'low' ? 512 : 1024;
-  const strips = bakeStrips(q === 'low' || q === 'medium' ? 512 : 1024, aniso);
-  const [[asphalt, gravel], strip] = await Promise.all([bakeTiles(r, tile, aniso, [{ body: ASPHALT, relief: 1.5 * tile / 1024 }, { body: GRAVEL, relief: 2.6 * tile / 1024 }]), strips]);
-  const zones = passingZones();
-  return { zones, uniforms: { tAsphalt: { value: asphalt }, tGravel: { value: gravel }, tStrip: { value: strip }, tRoadLog: { value: bakeLog(zones) } } };
+/** The uniforms are there at once and get their textures when those are done (ready), so that nothing has to wait for them. */
+export function createRoadTextures(ctx) {
+  const r = ctx.renderer, q = ctx.quality.name, aniso = Math.min(q === 'low' ? 4 : 16, r.capabilities.getMaxAnisotropy()), tile = q === 'low' ? 512 : 1024;
+  const zones = passingZones(), uniforms = { tAsphalt: { value: null }, tGravel: { value: null }, tStrip: { value: null }, tRoadLog: { value: bakeLog(zones) } };
+  const strips = bakeStrips(q === 'low' || q === 'medium' ? 512 : 1024, aniso).then(t => { uniforms.tStrip.value = t; });
+  const tiles = bakeTiles(r, tile, aniso, [{ body: ASPHALT, relief: 1.5 * tile / 1024 }, { body: GRAVEL, relief: 2.6 * tile / 1024 }]).then(t => { [uniforms.tAsphalt.value, uniforms.tGravel.value] = t; });
+  const ready = Promise.all([strips, tiles]); ready.catch(() => {}); return { zones, uniforms, ready };
 }

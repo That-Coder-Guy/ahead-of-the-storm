@@ -26,7 +26,7 @@ export function smooth(g) {
     const a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3;
     const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-    for (const k of [a, b, c]) { n[k] += x; n[k + 1] += y; n[k + 2] += z; }
+    n[a] += x; n[a + 1] += y; n[a + 2] += z; n[b] += x; n[b + 1] += y; n[b + 2] += z; n[c] += x; n[c + 1] += y; n[c + 2] += z;
   }
   for (let i = 0; i < n.length; i += 3) { const l = Math.hypot(n[i], n[i + 1], n[i + 2]) || 1; n[i] /= l; n[i + 1] /= l; n[i + 2] /= l; }
   g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
@@ -37,7 +37,7 @@ export function flip(g) { const ix = g.index.array; for (let i = 0; i < ix.lengt
 /** f(u,v) → [x,y,z], nu × nv cells. Outward normal is dP/du × dP/dv. Closed directions share their seam. */
 export function grid(nu, nv, f, { closeU = false, closeV = false, us, vs } = {}) {
   const cu = closeU ? nu : nu + 1, cv = closeV ? nv : nv + 1, pos = [], uv = [], idx = [];
-  for (let j = 0; j < cv; j++) for (let i = 0; i < cu; i++) { const u = us ? us[i] : i / nu, v = vs ? vs[j] : j / nv; pos.push(...f(u, v, i, j)); uv.push(u, v); }
+  for (let j = 0; j < cv; j++) for (let i = 0; i < cu; i++) { const u = us ? us[i] : i / nu, v = vs ? vs[j] : j / nv; const p = f(u, v, i, j); pos.push(p[0], p[1], p[2]); uv.push(u, v); }
   for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
     const a = j * cu + i, b = j * cu + (i + 1) % cu, c = ((j + 1) % cv) * cu + (i + 1) % cu, d = ((j + 1) % cv) * cu + i;
     idx.push(a, b, c, a, c, d);
@@ -154,17 +154,19 @@ export function plate(outline, holes = [], { depth = 0.01, bevel = 0.0015, seg =
 
 /** Box with rounded edges, n subdivisions per axis (number or [x,y,z]); deform(p) edits points before normals are computed. */
 export function roundBox(w, h, d, r, { n = 6, seg = 3, deform } = {}) {
-  const pos = [], idx = [], key = new Map(), H = [w / 2, h / 2, d / 2]; r = Math.min(r, ...H);
+  const pos = [], idx = [], layers = new Map(), H = [w / 2, h / 2, d / 2]; r = Math.min(r, ...H);
   seg = fewer(seg, 2); const N3 = (Array.isArray(n) ? n : [n, n, n]).map(k => (k > 20 ? k : fewer(k, 2)));
   const axis = k => { const c = [], L = H[k] - r, n = N3[k]; for (let i = 0; i < seg; i++) c.push([-L, -Math.cos(i / seg * Math.PI / 2)]); for (let i = 0; i <= n; i++) c.push([lerp(-L, L, i / n), 0]); for (let i = seg - 1; i >= 0; i--) c.push([L, Math.cos(i / seg * Math.PI / 2)]); return c; };
-  const A = [axis(0), axis(1), axis(2)];
+  const A = [axis(0), axis(1), axis(2)].map(c => c.map(([x, k]) => [x, k ? Math.sign(k) * Math.tan(Math.asin(Math.min(1, Math.abs(k))) * 0.5) : 0]));
+  const same = (x, y, z) => { // faces share the points on their common edges, to 5 µm
+    x = Math.round(x * 2e5); y = Math.round(y * 2e5) + x * 2 ** 24; z = Math.round(z * 2e5); let m = layers.get(z); if (!m) layers.set(z, m = new Map()); let v = m.get(y); if (v === undefined) m.set(y, v = pos.length / 3); return v;
+  };
   for (let f = 0; f < 6; f++) {
-    const k = f >> 1, s = f & 1 ? 1 : -1, a = (k + 1) % 3, b = (k + 2) % 3, id = [];
+    const k = f >> 1, s = f & 1 ? 1 : -1, a = (k + 1) % 3, b = (k + 2) % 3, id = [], q = [0, 0, 0], o = [0, 0, 0];
     for (let j = 0; j < A[b].length; j++) for (let i = 0; i < A[a].length; i++) {
       // direction on the rounded edge: project the cube-edge offsets onto a sphere
-      const q = [0, 0, 0], o = [0, 0, 0]; q[k] = s * (H[k] - r); q[a] = A[a][i][0]; q[b] = A[b][j][0];
-      const ca = A[a][i][1], cb = A[b][j][1]; o[k] = s; o[a] = ca ? Math.sign(ca) * Math.tan(Math.asin(Math.min(1, Math.abs(ca))) * 0.5) : 0; o[b] = cb ? Math.sign(cb) * Math.tan(Math.asin(Math.min(1, Math.abs(cb))) * 0.5) : 0;
-      const l = Math.hypot(...o); const p = q.map((x, m) => x + o[m] / l * r); const kk = p.map(x => Math.round(x * 2e5)).join(); let v = key.get(kk); if (v === undefined) { v = pos.length / 3; pos.push(...p); key.set(kk, v); } id.push(v);
+      q[k] = s * (H[k] - r); q[a] = A[a][i][0]; q[b] = A[b][j][0]; o[k] = s; o[a] = A[a][i][1]; o[b] = A[b][j][1];
+      const l = Math.hypot(o[0], o[1], o[2]), x = q[0] + o[0] / l * r, y = q[1] + o[1] / l * r, z = q[2] + o[2] / l * r, v = same(x, y, z); if (v === pos.length / 3) pos.push(x, y, z); id.push(v);
     }
     const W = A[a].length; for (let j = 0; j < A[b].length - 1; j++) for (let i = 0; i < W - 1; i++) { const a0 = id[j * W + i], b0 = id[j * W + i + 1], c0 = id[(j + 1) * W + i + 1], d0 = id[(j + 1) * W + i]; const tri = (x, y, z) => { if (x !== y && y !== z && x !== z) s > 0 ? idx.push(x, y, z) : idx.push(x, z, y); }; tri(a0, b0, c0); tri(a0, c0, d0); }
   }
@@ -195,7 +197,8 @@ export class Builder {
     const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), col = new Float32Array(nv * 4), mat = new Float32Array(nv * 4), idx = new Uint32Array(ni); let v = 0, k = 0;
     for (const [g, m] of this.parts) {
       const n = g.attributes.position.count; pos.set(g.attributes.position.array, v * 3); nor.set(g.attributes.normal.array, v * 3); if (g.attributes.uv) uv.set(g.attributes.uv.array, v * 2);
-      for (let i = 0; i < n; i++) { col.set([m.c[0], m.c[1], m.c[2], m.d ?? 0.3], (v + i) * 4); mat.set([m.r ?? 0.6, m.m ?? 0, m.l ?? LAYER_PLASTIC, m.s ?? 1], (v + i) * 4); }
+      const c = m.c, { d = 0.3, r: rough = 0.6, m: metal = 0, l = LAYER_PLASTIC, s = 1 } = m;
+      for (let i = v * 4; i < (v + n) * 4; i += 4) { col[i] = c[0]; col[i + 1] = c[1]; col[i + 2] = c[2]; col[i + 3] = d; mat[i] = rough; mat[i + 1] = metal; mat[i + 2] = l; mat[i + 3] = s; }
       const ix = g.index.array; for (let i = 0; i < ix.length; i++) idx[k + i] = ix[i] + v; k += ix.length; v += n;
     }
     const o = new THREE.BufferGeometry(); const set = (n, a, s) => o.setAttribute(n, new THREE.BufferAttribute(a, s));

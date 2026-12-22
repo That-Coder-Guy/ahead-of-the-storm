@@ -5,6 +5,7 @@ import * as THREE from 'three';
 export const FACE = { w: 0.402, h: 0.136 };            // metres
 const FONT = '"Helvetica Neue", Arial, "Liberation Sans", sans-serif';
 const RAD = Math.PI / 180;
+const CPU = { willReadFrequently: true };               // a canvas on the graphics card would wait until the driver is done compiling
 /** Gauge layout in face metres, angles in degrees anticlockwise from +x. value range → sweep. Shared with the needles. */
 export const GAUGES = {
   speed: { x: 0, y: -0.0015, R: 0.0635, a0: 214, a1: -34, lo: 0, hi: 100, len: 0.050 },
@@ -23,7 +24,7 @@ function texture(canvas, renderer, mips = true) {
 }
 /** 2-D context with metres as units, origin at the centre, +y up; text helper keeps glyphs upright. */
 function sheet(w, h, px) {
-  const c = document.createElement('canvas'); c.width = px; c.height = Math.round(px * h / w); const g = c.getContext('2d'), k = px / w; g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
+  const c = document.createElement('canvas'); c.width = px; c.height = Math.round(px * h / w); const g = c.getContext('2d', CPU), k = px / w; g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
   const X = x => (x + w / 2) * k, Y = y => (h / 2 - y) * k; g.lineCap = 'butt';
   const p = {
     c, g, k, X, Y,
@@ -86,7 +87,7 @@ export function drawFace(renderer, metric, canvas) {
 /** Telltale atlas: one row of square cells. R = glyph. */
 export const TELL = ['left', 'right', 'high', 'cruise', 'engine', 'battery', 'oil', 'brake', 'belt'];
 export function drawTelltales(renderer) {
-  const S = 128, n = TELL.length, c = document.createElement('canvas'); c.width = S * n; c.height = S; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, S); g.fillStyle = g.strokeStyle = '#f00'; g.lineJoin = 'round';
+  const S = 128, n = TELL.length, c = document.createElement('canvas'); c.width = S * n; c.height = S; const g = c.getContext('2d', CPU); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, S); g.fillStyle = g.strokeStyle = '#f00'; g.lineJoin = 'round';
   const cell = (i, f) => { g.save(); g.translate(S * i + S / 2, S / 2); g.lineWidth = 8; g.beginPath(); f(); g.restore(); };
   const P = pts => { pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
   const arrow = s => () => { P([[-50 * s, 0], [-4 * s, -40], [-4 * s, -17], [44 * s, -17], [44 * s, 17], [-4 * s, 17], [-4 * s, 40]]); g.fill(); };
@@ -101,7 +102,7 @@ export function drawTelltales(renderer) {
 }
 /** Digits 0-9 stacked bottom to top (v = digit/10). */
 export function drawDigits(renderer) {
-  const W = 64, H = 100, c = document.createElement('canvas'); c.width = W; c.height = H * 10; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W, H * 10); g.fillStyle = '#f00'; g.font = `600 78px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const W = 64, H = 100, c = document.createElement('canvas'); c.width = W; c.height = H * 10; const g = c.getContext('2d', CPU); g.fillStyle = '#000'; g.fillRect(0, 0, W, H * 10); g.fillStyle = '#f00'; g.font = `600 78px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (let i = 0; i < 10; i++) g.fillText(String(i), W / 2, H * (9 - i) + H * 0.54); const t = texture(c, renderer); t.wrapT = THREE.RepeatWrapping; return t;
 }
 
@@ -124,7 +125,7 @@ export function drawHvac(renderer) {
 
 /** Vacuum-fluorescent radio display, redrawn when its text changes. */
 export function createDisplay(renderer) {
-  const c = document.createElement('canvas'); c.width = 768; c.height = 144; const g = c.getContext('2d'), t = texture(c, renderer); let last = '';
+  const c = document.createElement('canvas'); c.width = 768; c.height = 144; const g = c.getContext('2d', CPU), t = texture(c, renderer); let last = '';
   const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g', ' ': '' };
   const seg = (ch, x, y, w, h) => { // slanted seven-segment digit; unlit segments stay faintly visible
     const q = 11, S = { a: [0, 0, 1, 0], b: [1, 0, 1, 0.5], c: [1, 0.5, 1, 1], d: [0, 1, 1, 1], e: [0, 0.5, 0, 1], f: [0, 0, 0, 0.5], g: [0, 0.5, 1, 0.5] };
@@ -142,7 +143,7 @@ export function createDisplay(renderer) {
 
 /** The road map on the dash: invented county roads on cream paper. sRGB canvas. */
 export function drawMap(renderer) {
-  const W = 1024, H = 480, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const W = 1024, H = 480, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', CPU); let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   g.fillStyle = '#ddd5bd'; g.fillRect(0, 0, W, H); g.fillStyle = '#d3d8b8'; for (let i = 0; i < 9; i++) { g.beginPath(); g.ellipse(r() * W, r() * H, 60 + r() * 120, 30 + r() * 70, r() * 3, 0, 7); g.fill(); }
   g.strokeStyle = '#8fb4cf'; g.lineWidth = 4; for (let j = 0; j < 3; j++) { g.beginPath(); let y = 80 + j * 160; g.moveTo(0, y); for (let x = 0; x < W; x += 16) { y += (r() - 0.5) * 16; g.lineTo(x, y); } g.stroke(); }
   g.strokeStyle = '#b9b2a0'; g.lineWidth = 1.5; for (let x = 30; x < W; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); } for (let y = 20; y < H; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }

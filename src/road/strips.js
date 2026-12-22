@@ -1,5 +1,5 @@
 // The 32 m long pieces of road: tar snakes, cracks, patches and dips, painted with the 2-D canvas. Runs as a worker so that
-// the page stays alive meanwhile (textures.js), or on the page itself where workers cannot paint. No imports: workers have no import map.
+// the page stays alive meanwhile (props/aside.js), or on the page itself where workers cannot paint. No imports: workers have no import map.
 export const STRIP_LEN = 32;      // metres along the road per strip piece (divides 512, so it survives rebases)
 export const STRIP_WIDTH = 12.8;  // metres across, centred on the road
 export const STRIP_LAYERS = 4;

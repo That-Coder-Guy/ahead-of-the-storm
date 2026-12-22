@@ -13,12 +13,16 @@ import { createGravelRoads } from './gravel.js';
 import { createSigns } from './signs.js';
 import { createTraffic, trafficUniforms } from './traffic.js';
 
+let tex;
+export function begin(ctx) { tex = createRoadTextures(ctx); }
+
 export async function create(ctx) {
-  const tex = await createRoadTextures(ctx), uniforms = trafficUniforms(), shared = { uniforms };
+  if (!tex) begin(ctx); const uniforms = trafficUniforms(), shared = { uniforms };
   const highway = createHighway(ctx, tex, shared), gravel = createGravelRoads(ctx, tex, shared); await breathe();
   const signs = createSigns(ctx, tex, shared); await breathe();
   const traffic = await createTraffic(ctx, uniforms);
   return {
+    prewarm: () => tex.ready,
     highway, gravel, signs, traffic, spawn: traffic.spawn,
     update(dt) { highway.update(); gravel.update(); signs.update(); traffic.extra.items = signs.items; traffic.update(dt); },
   };

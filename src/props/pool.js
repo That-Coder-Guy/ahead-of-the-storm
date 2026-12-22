@@ -2,6 +2,12 @@
 // only moves the mesh. Pools are refilled whenever the truck has travelled some distance, not every frame.
 import * as THREE from 'three';
 
+/** What a worker made, as a geometry: { name: Float32Array, …, index } */
+export function geometryOf({ index, ...attributes }) {
+  const g = new THREE.BufferGeometry(); for (const k in attributes) g.setAttribute(k, new THREE.BufferAttribute(attributes[k], k === 'uv' || k === 'aMat' ? 2 : k === 'aT' ? 4 : 3));
+  g.setIndex(new THREE.BufferAttribute(index, 1)); g.computeBoundingSphere(); g.computeBoundingBox(); return g;
+}
+
 export class Pool {
   /** opt: near/far (shadow cascades), radius (instance bounding radius), layer, order */
   constructor(ctx, geometry, material, cap, opt = {}) {

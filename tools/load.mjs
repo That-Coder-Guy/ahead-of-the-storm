@@ -2,6 +2,7 @@
 //   node tools/load.mjs [--gpu intel] [--quality high] [--q "…"] [--runs 1] [--root dir] [--brief]
 //        [--programs 15]   compile every shader program again in browsers without a shader cache, one at a time and all at once; list the slowest
 //        [--repeat 1]      visits after the first          [--calls]  WebGL calls that blocked the page for more than 8 ms
+//        [--timeline]      every program: asked for, ready
 //        [--profile file]  also save a CPU profile of the last visit (open it in DevTools)
 //        [--dump dir]      save the source of every program
 //        [--eval "js"]     run in the page when it is ready
@@ -19,7 +20,7 @@ function watch() {
   new PerformanceObserver(l => { for (const e of l.getEntries()) L.long.push([e.startTime, e.duration]); }).observe({ entryTypes: ['longtask'] });
   document.addEventListener('readystatechange', () => { if (document.readyState !== 'interactive') return; const t = document.getElementById('load-text'); L.phases.push([now(), t.textContent]); new MutationObserver(() => { if (L.phases.at(-1)?.[1] !== t.textContent) L.phases.push([now(), t.textContent]); }).observe(t, { childList: true, characterData: true, subtree: true }); });
   const wrap = (n, f) => { const o = P[n]; P[n] = function (...a) { const t = now(), r = o.apply(this, a), d = now() - t; f?.call(this, a, r, t); if (d > 8) L.calls.push([t, d, n, of.get(a[0])?.name || '']); return r; }; };
-  for (const n of ['readPixels', 'texImage2D', 'texSubImage2D', 'texStorage2D', 'texImage3D', 'drawArrays', 'drawElements', 'drawElementsInstanced', 'drawArraysInstanced', 'getProgramInfoLog', 'getShaderInfoLog', 'getActiveUniform', 'getUniformLocation', 'getParameter', 'finish', 'generateMipmap', 'getProgramParameter', 'compileShader', 'useProgram', 'bufferData', 'clientWaitSync', 'getActiveAttrib', 'getAttribLocation', 'checkFramebufferStatus', 'getError', 'blitFramebuffer', 'clear', 'getExtension']) wrap(n);
+  for (const n of Object.getOwnPropertyNames(P)) if (typeof Object.getOwnPropertyDescriptor(P, n).value === 'function' && !['constructor', 'shaderSource', 'attachShader', 'linkProgram', 'deleteProgram'].includes(n)) wrap(n);
   wrap('shaderSource', ([s, text]) => src.set(s, text));
   wrap('attachShader', ([p, s]) => { if (!of.has(p)) of.set(p, { sh: [] }); of.get(p).sh.push(src.get(s)); });
   const open = new Set(); let ext;
@@ -27,7 +28,8 @@ function watch() {
   const forget = p => { for (const e of open) if (e.p === p) { e.done = now(); open.delete(e); } };
   const del = P.deleteProgram; P.deleteProgram = function (p) { forget(p); return del.call(this, p); };
   setInterval(() => { for (const e of open) if (ext && e.gl.getProgramParameter(e.p, ext.COMPLETION_STATUS_KHR)) { e.done = now(); open.delete(e); } }, 8);
-  const raf = n => { L.frames.push(n); requestAnimationFrame(raf); }; requestAnimationFrame(raf);
+  // not before the game is ready: a page that asks for frames waits for the graphics process, which would make loading look slower than it is
+  const raf = n => { L.frames.push(n); requestAnimationFrame(raf); }, wait = setInterval(() => { if (document.body?.classList.contains('ready')) { clearInterval(wait); requestAnimationFrame(raf); } }, 20);
 }
 
 /** Runs in an empty page: every program compiled and linked by itself, or all requested at once. */
@@ -57,6 +59,7 @@ try {
         console.log(`\n■ ${visit} (${r.quality}): ready after ${Math.round(end)} ms, files in after ${Math.round(r.res)} ms, ${r.programs.length} programs (${new Set(r.programs.map(p => p.sh.join('\0'))).size} different), last one compiled at ${Math.round(Math.max(...r.programs.map(p => p.done || 0)))} ms`);
         if (!args.brief) r.phases.forEach(([t, text], i) => { const to = r.phases[i + 1]?.[0] ?? t; if (to > t) console.log(`  ${ms(t)} ${ms(to - t)} ms  ${text.padEnd(28)} blocked ${ms(r.long.reduce((s, [a, d]) => s + Math.max(0, Math.min(a + d, to) - Math.max(a, t)), 0))} ms, longest ${ms(Math.max(0, ...r.long.filter(l => l[0] >= t - 1 && l[0] < to).map(l => l[1])))}`); });
         const late = r.programs.filter(p => p.done - p.at > 250); if (visit !== 'first visit' && !args.brief) console.log(`  slow programs: ${late.map(p => `${p.name} ${Math.round(p.done - p.at)}`).join(', ')}`);
+        if (args.timeline) for (const p of r.programs.filter(p => p.done).sort((a, b) => a.done - b.done || a.at - b.at)) console.log(`    ${ms(p.at)} to ${ms(p.done)} = ${ms(p.done - p.at)} ms  ${p.name}`);
         const twins = new Map(); for (const p of r.programs) { const k = p.sh.join('\0').replace(/#define SHADER_NAME .*/g, ''); twins.set(k, [...(twins.get(k) || []), p.name]); } for (const t of twins.values()) if (!args.brief && t.length > 1) console.log(`  compiled ${t.length} times: ${t.join(', ')}`);
         const f = r.frames.filter(t => t > end), p = f.slice(1).map((t, i) => t - f[i]).sort((a, b) => a - b), at = k => p[Math.floor((p.length - 1) * k)]?.toFixed(1);
         console.log(`  first 5 s after ready: ${p.length} frames, p50 ${at(0.5)}, p95 ${at(0.95)}, worst ${p.slice(-4).map(v => v.toFixed(0)).join(' ')} ms`);

@@ -3,7 +3,7 @@
 // Space: "storm space" q = (world x, height, s) in metres, s = distance behind the gust front (+s = −Z = west).
 // Everything drifts with the storm, so nothing here jumps on a rebase and clouds stay put between frames.
 //
-// Clouds are described as displaced distance fields: smooth large shapes (baked storm map, analytic shelf, fair-weather
+// Clouds are described as displaced distance fields: smooth large shapes (baked storm map and shelf, fair-weather
 // cumulus, tornado) from which billowy noise is subtracted. `dist` is a conservative distance to the next cloud, which
 // lets rays leap through clear air and land precisely on hard cauliflower edges.
 import { STORMMAP_GLSL } from './stormmap.js';
@@ -14,7 +14,7 @@ uniform sampler3D tVol;
 uniform float uFair;       /* how much fair-weather cumulus the time of day supports, 0..1 */
 uniform vec4 uTornado;     /* world x, s, strength, age */
 
-const float ANVIL_Y = 11500.0, CU_BASE = 1650.0, CU_LOW = 1500.0, CU_HIGH = 4000.0;   /* the last two: fair-weather cumulus stays between them */
+const float ANVIL_Y = 11500.0, CU_BASE = 1650.0, CU_LOW = CU_BASE - 700.0, CU_HIGH = 4000.0;   /* the last two: fair-weather cumulus stays well between them */
 const mat3 TILT = mat3(0.80, 0.36, -0.48, -0.60, 0.48, -0.64, 0.0, 0.80, 0.60);
 
 /* what the last call to cloudSigma found, for shading */
@@ -24,43 +24,16 @@ float gThin;               /* 1 in anvil and other icy, translucent cloud */
 float gDust;               /* tornado debris */
 float gCover;              /* metres of storm tower above the point */
 float gAnvil;              /* metres of anvil above the point */
+float gLeap;
 float gSkipAnvil = 0.0;    /* set by callers that account for the anvil themselves */
 
 float anvilSigma(float hA){ return mix(0.003, 0.018, smoothstep(150.0, 1100.0, hA)); }
 
-/* Metres behind the nose of the shelf cloud. The outflow bulges out along the road and trails to the sides. */
-float shelfU(vec2 xs){
-  float w = textureLod(tNoise, vec2(xs.x + uStorm.y, 500.0)/52000.0, 3.0).r - 0.5;
-  return xs.y + 900.0 - frontLag(xs.x) - w*1300.0;
-}
-/* Shelf cloud (arcus): one heavy lip rolled forward over the outflow, a few wind-smoothed tiers climbing back into the
-   storm above it, hollow behind ("whale's mouth"). Tiers differ in thickness and reach, run into each other and die out. */
-float shelfDist(vec3 q, float u, out float plate){
-  float X = q.x + uStorm.y;
-  vec2 w1 = textureLod(tNoise, vec2(X/21000.0, q.y/9000.0 + 0.1), 1.0).rg - 0.5;
-  float w2 = textureLod(tNoise, vec2(X/7300.0 + 0.4, q.y/5200.0), 0.0).g - 0.5;          /* leaning ribs, smeared upward */
-  float bottom = 480.0 + 150.0*w1.x + 40.0*w2;
-  float y = q.y - bottom, t = max(y, 0.0)/1000.0;
-  float face = 900.0*t*sqrt(t) + 260.0*(w2 + w1.y)*smoothstep(0.0, 0.5, t);
-  /* the lip: a rounded nose about 500 m deep */
-  float n = clamp(y/620.0, -0.3, 1.6) - 0.42; face -= 620.0*exp(-n*n*5.5)*(0.75 + 0.9*w1.y);
-  /* fine irregular laminations, a hundred metres or so, that merge and break */
-  float lam = textureLod(tNoise, vec2(X/11500.0 + 0.3, (y + 0.05*X)/1250.0), 0.0).g - 0.5; face -= 260.0*lam*smoothstep(-0.1, 0.25, t);
-  /* tiers above it */
-  float k = max((y - 560.0)/(430.0 + 260.0*w1.y) + w1.x*2.6 + w2*0.35, 0.0), i = floor(k), f = k - i;
-  float reach = smoothstep(0.42, 0.66, textureLod(tNoise, vec2(X/26000.0 + i*0.371, i*0.23 + 0.2), 2.0).r)*smoothstep(480.0, 760.0, y);
-  face -= reach*300.0*f*f*(3.0 - 2.0*f)*(1.0 - smoothstep(0.80, 1.0, f))*1.5/(1.0 + 0.7*t);
-  plate = clamp(mix(0.52, 0.22 + 0.62*f, reach) + lam*0.95, 0.0, 1.0);
-  float under = bottom + 700.0*smoothstep(150.0, 1700.0, u);                              /* the mouth */
-  float end = (SOUTH_X - 1500.0 - q.x)*0.7;                                             /* it peters out at the southern end */
-  return max(max((face - u)*0.66, under - q.y), max(q.y - 3000.0, end));
-}
-
 /**
  * Extinction (1/m) at q. lod: mip level for the 3D noise. oct: 0 smooth shape only, 1 large lumps, 2 + small lumps, 3 + detail.
- * dist: safe-ish distance to cloud, negative inside. Outside CU_LOW…CU_HIGH it knows nothing of the fair-weather cumulus: whoever
- * leaps by it from below must stop at CU_LOW.
- * oct −1: only dist, and this time a lower bound that counts rain as cloud (lead.js).
+ * dist: safe-ish distance to cloud, negative inside.
+ * oct −1, for lead.js: dist is a lower bound that counts rain as cloud but leaves out the fair-weather cumulus outside
+ * CU_LOW…CU_HIGH, and gLeap is the dist that oct 3 would give in clear air.
  */
 float cloudSigma(vec3 q, float lod, int oct, out float dist){
   vec4 m = stormMap(q.xz); float y = q.y, s = q.z; gThin = 0.0; gDust = 0.0; gLump = 0.6;
@@ -73,11 +46,12 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
   /* fair-weather cumulus: flat bases, tops from the peaks of a smooth noise field, grouped by a slower one */
   float cu = 1.0e5, fair = uFair*(1.0 - smoothstep(-19000.0, -9000.0, s) + smoothstep(30000.0, 42000.0, s));
   fair *= 1.0 - 0.8*smoothstep(-300.0, 700.0, m.z);                          /* they die in the shade of the anvil */
-  if (fair > 0.0 && y > CU_LOW && y < CU_HIGH) {
+  if (fair > 0.0 && (y < CU_LOW || y > CU_HIGH)) cu = y > CU_HIGH ? y - 3500.0 : CU_BASE - y;     /* clear of the layer: no lookups needed */
+  else if (fair > 0.0) {
     float up = y - CU_BASE; vec2 c = vec2(q.x + uStorm.y, s) + vec2(0.05, -0.16)*up + 45.0*sin(vec2(up*0.0105 + 1.0, up*0.0083));   /* leaning with the wind, bulging */
     float cell = textureLod(tNoise, c/15500.0, 0.0).g*0.7 + textureLod(tNoise, c/9100.0 + 0.37, 0.0).g*0.3;
     float e = cell + 0.55*(textureLod(tNoise, c/97000.0, 1.0).r - 0.5) - 0.70 - 0.2*(1.0 - fair);
-    float tur = textureLod(tNoise, c/5300.0 + 0.71, 0.0).g + 0.5*(textureLod(tNoise, c/2300.0 + 0.2, 0.0).g - 0.5);
+    float tur = 0.5; if (e > -0.16) tur = textureLod(tNoise, c/5300.0 + 0.71, 0.0).g + 0.5*(textureLod(tNoise, c/2300.0 + 0.2, 0.0).g - 0.5);   /* only matters near a cloud */
     e += (tur - 0.5)*0.03;
     /* a wide level base, steep shoulders, several turrets of different height on top; growth follows the width of the cloud */
     float h = e > 0.0 ? sqrt(e)*(1050.0 + 1500.0*smoothstep(0.30, 0.74, tur)) : e*9000.0;
@@ -87,9 +61,12 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
   float d = min(min(body, anvil), cu);
   float u = -1.0e5, plate = 0.0, shelf = 1.0e5;
   if (y < 4200.0 && abs(s) < 9000.0) {
-    u = shelfU(q.xz);
+    vec4 k = shelfMap(q.x, y); u = s - k.a; plate = k.g;                    /* metres behind the nose of the shelf */
     if (u < -2600.0) shelf = -1200.0 - u; else if (u > 4600.0) shelf = u - 4200.0;
-    else shelf = max(shelfDist(q, u, plate), u - 4200.0);
+    else {
+      float under = k.b + 700.0*smoothstep(150.0, 1700.0, u);               /* the mouth */
+      shelf = max(max(max((k.r - u)*0.66, under - y), max(y - 3000.0, (SOUTH_X - 1500.0 - q.x)*0.7)), u - 4200.0);   /* it peters out at the southern end */
+    }
     shelf += (1.0 - uStorm.z)*3000.0;
   }
   /* rotating wall cloud and funnel */
@@ -106,6 +83,7 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
   }
   d = min(min(d, shelf), fun);
   if (oct < 0) { /* less the most that displacement can add to each */
+    gLeap = d > 1500.0 ? d - 900.0 : d; if (y < CU_LOW || y > CU_HIGH) cu = 1.0e5;
     dist = min(min(body - 430.0 - mix(300.0, 1050.0, smoothstep(300.0, 2600.0, y - m.y)), anvil - 600.0), min(min(shelf - 430.0, fun - 500.0), (cu - 450.0)*0.4));
     dist = min(dist, max(max(-900.0 - s, s - 25000.0), max(SOUTH_X + 1200.0 - q.x, y - m.y))); if (y < 1000.0 && u > 0.0 && u < 5000.0) dist = min(dist, 0.0); return 0.0;
   }
@@ -124,10 +102,13 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
   A1 *= 1.0 - 0.96*wFun; /* cumulus bases are level */ float flat_ = mix(1.0, mix(0.22, 1.0, smoothstep(0.0, 420.0, gBase)), wCu); A1 *= flat_;
   bool scud = oct >= 2 && y < 1000.0 && u > 100.0 && u < 5000.0;
   /* no lump reaches this far out */
-  if (!scud && d > A1 + (oct < 2 ? 0.0 : mix(mix(mix(mix(610.0, 360.0, low), 405.0, wAnv), 345.0, wShelf), 405.0, wCu))) { dist = d - 0.6*A1; return 0.0; }
+  bool far = d > A1 + (oct < 2 ? 0.0 : mix(mix(mix(mix(610.0, 360.0, low), 405.0, wAnv), 345.0, wShelf), 405.0, wCu));
+  if (far && !scud) { dist = d; return 0.0; }
+  float disp = 0.0;
+  if (!far) {
   vec4 n1 = textureLod(tVol, b*vec3(1.0, 1.25, 1.0)/9500.0, lod - 7.2);
   float lump1 = mix(n1.g, n1.r*0.6 + 0.2, 0.25);
-  float disp = (lump1 - 0.52)*2.0*A1;
+  disp = (lump1 - 0.52)*2.0*A1;
   gLump = lump1;
   /* mammatus: pouches hanging in fields from the underside of the anvil near the towers. Elsewhere the ice is smooth */
   float mam = wAnv*step(y, ANVIL_Y)*smoothstep(-15000.0, -5000.0, s)*(1.0 - smoothstep(3000.0, 8000.0, s))*smoothstep(500.0, 900.0, m.z);
@@ -148,6 +129,7 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
     }
     /* shading follows the shape: where the surface is smooth there are no creases to darken */
     gLump = mix(mix(0.52, gLump, mix(0.55, 1.0, rough)), 0.50 + (gLump - 0.5)*mix(0.08, 0.9, mam), wAnv);
+  }
   }
   if (wShelf > 0.0) { gLump = mix(gLump, clamp(plate + (gLump - 0.5)*1.15, 0.0, 1.0), wShelf*0.8*smoothstep(1300.0, 500.0, u)); }
   d -= disp > 0.0 ? disp*mix(0.72, 1.0, wAnv) : disp; gThin = wAnv;        /* crowns are held back, or they break off as floating balls */

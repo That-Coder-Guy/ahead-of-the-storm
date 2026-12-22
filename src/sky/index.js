@@ -27,7 +27,7 @@ export async function create(ctx) {
   const { renderer, pipeline } = ctx, q = ctx.quality.clouds;
   const map = createStormMap(ctx);
   const shared = {
-    tVol: { value: createCloudNoise(renderer, q < 0.5 ? 96 : 128) }, tStormMap: map.uniform,
+    tVol: { value: createCloudNoise(renderer, q < 0.5 ? 96 : 128) }, ...map.uniforms,
     uFair: { value: 1 }, uTornado: { value: new THREE.Vector4() }, uCloudKey: { value: new THREE.Vector3(0, 1, 0) }, uCloudE: { value: SUN_E0 }, uAirLit: { value: 1 },
   };
   const temporal = createTemporal(ctx);

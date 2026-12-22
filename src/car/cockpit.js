@@ -1,0 +1,98 @@
+// The truck around the driver. Builds the cab, bakes how much sky every surface sees, and animates wheel, needles, mirrors and antenna.
+import * as THREE from 'three';
+import { U } from '../core/uniforms.js';
+import { WHEEL } from '../core/dims.js';
+import { LAYER } from '../core/pipeline.js';
+import { Builder, at, clamp, lerp, setDetail } from './cockpit-geo.js';
+import { createDetailTexture } from './cockpit-detail.js';
+import { createCabinMaterial, createBodyMaterial, C, SECTORS } from './cockpit-mat.js';
+import { bakeWindows } from './cockpit-bake.js';
+import { buildDash, buildCup, mapGeometry } from './cockpit-dash.js';
+import { buildCab } from './cockpit-cab.js';
+import { buildBody, buildInteriorMirror, buildAntenna, buildShadowBody, buildBed, ANTENNA, MIRRORS } from './cockpit-body.js';
+import { buildWheel, buildColumn, buildShifter } from './cockpit-wheel.js';
+import { createGauges } from './cockpit-gauges.js';
+import { createMirrors } from './cockpit-mirror.js';
+import { PAL } from './cockpit-palette.js';
+import { drawMap } from './cockpit-print.js';
+
+export async function create(ctx) {
+  const { truck, truckExterior, renderer, car } = ctx, targets = [], casters = [];
+  C.tDetail.value = createDetailTexture(renderer); setDetail({ low: 0.5, medium: 0.7 }[ctx.quality.name] ?? 1);
+  const cabinMat = createCabinMaterial(), bodyMat = createBodyMaterial();
+  const make = (build, mat, parent, matrix) => {
+    const b = new Builder(); build(b); const m = new THREE.Mesh(b.build(), mat); m.frustumCulled = false; if (matrix) { m.matrixAutoUpdate = false; m.matrix.copy(matrix); } parent.add(m); return m;
+  };
+  const breathe = () => new Promise(r => setTimeout(r, 0)); // let the loading bar move
+
+  // ---- everything that never moves, in one mesh
+  const wheelM = at(...WHEEL.center, -WHEEL.tilt);
+  const parts = new Builder(); buildDash(parts); buildCab(parts); buildInteriorMirror(parts); buildCup(parts); { const k = new Builder(); buildColumn(k); for (const [g, m] of k.parts) parts.add(g, m, wheelM); }
+  const cabin = make(b => { b.parts = parts.parts; }, cabinMat, truck); await breathe();
+  // the sun only needs the larger pieces: skip trim, print, seat inserts and anything the roof skin already covers
+  const size = new THREE.Vector3(), solid = parts.parts.filter(([g, m]) => { g.computeBoundingBox(); g.boundingBox.getSize(size); return size.length() > 0.09 && ![PAL.cloth, PAL.headliner, PAL.padSeam, PAL.rubber, PAL.visor, PAL.black].includes(m); });
+  const cabinShade = make(b => { b.parts = solid; }, cabinMat, truck); cabinShade.layers.set(31);
+  const body = make(buildBody, bodyMat, truck);
+  const wheel = make(buildWheel, cabinMat, truck, wheelM), shifter = make(buildShifter, cabinMat, truck, wheelM);
+  const uWhip = { value: new THREE.Vector2() };
+  const antMat = createBodyMaterial({ transparent: true, uniforms: { uWhip }, vertexPars: 'uniform vec2 uWhip; varying float vThin;', fragmentPars: 'varying float vThin;', surface: 'alpha = vThin;', vertexLocal: /* glsl */`
+    /* a wire thinner than a pixel is drawn 1.4 pixels wide and see-through in proportion, so it neither dashes nor crawls */
+    float bk = max(pos.y, 0.0)/0.84; vThin = 1.0;
+    if (pos.y > 0.045 && pos.y < 0.8295) { float w = -(modelViewMatrix*vec4(0.0, pos.y, 0.0, 1.0)).z, r = max(length(pos.xz), 1e-5), need = 1.4*w/(projectionMatrix[1][1]*uRes.y); if (need > r) { vThin = max(r/need, 0.25); pos.xz *= need/r; } }
+    pos.xz += uWhip*bk*bk; pos.y -= dot(uWhip, uWhip)*bk*0.6;` }); antMat.depthWrite = true;
+  const antenna = make(buildAntenna, antMat, truck); antenna.position.set(...ANTENNA);
+  // paper map lying on the dash in front of the passenger
+  const mapMat = createCabinMaterial({ uniforms: { tPrint: { value: drawMap(renderer) } }, fragmentPars: 'uniform sampler2D tPrint;', side: THREE.DoubleSide, surface: 'vec3 pr = texture2D(tPrint, vUv*vec2(0.55, 0.52) + 0.2).rgb; pr *= pr*0.95; s.albedo = pr*0.62*mix(0.90, 1.0, smoothstep(0.0, 0.02, abs(vUv.x - 0.5)));' });
+  const map = make(b => mapGeometry().forEach(g => b.add(g, { c: [0.6, 0.6, 0.6], r: 0.72, l: 1, s: 0.35, d: 0 })), mapMat, truck, at(0.37, 1.1315, -0.775, 0.0, 0.22, 0));
+  await breathe();
+
+  targets.push({ geometry: cabin.geometry }, { geometry: wheel.geometry, matrix: wheelM }, { geometry: shifter.geometry, matrix: wheelM }, { geometry: map.geometry, matrix: map.matrix.clone() });
+  const gauges = createGauges(ctx, targets), mirrors = createMirrors(ctx); mirrors.meshes.forEach(m => truck.add(m)); await breathe();
+
+  // ---- sun shadows inside the cab
+  for (const m of [cabinShade, body, wheel, shifter, map]) { ctx.shadows.add(m, { near: false, far: false, cabin: true }); casters.push({ geometry: m.geometry, matrix: m.matrixAutoUpdate ? undefined : m.matrix.clone() }); }
+  C.uSecAvg.value.set(bakeWindows(renderer, targets, casters, { directions: ctx.quality.name === 'low' ? 256 : 448 }));
+
+  // ---- outside: shadow body (seen by the shadow maps only) and the bed (seen by the rear-view camera only)
+  const outMat = createBodyMaterial({ cabin: false });
+  const shadowBody = make(buildShadowBody, outMat, truckExterior); shadowBody.layers.set(31); ctx.shadows.add(shadowBody, { near: true, far: true });
+  const bed = make(buildBed, outMat, truckExterior); bed.layers.set(LAYER.MIRROR_ONLY); ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
+
+  // ---------------------------------------------------------------- per frame
+  const q = new THREE.Matrix4(), q3 = new THREE.Matrix3(), sun = new THREE.Vector3(), whip = { x: 0, z: 0, vx: 0, vz: 0 }; let shift = 0, wet = -1, vib = 0, jump = ctx.state.skyJump, stormWet = 0, rainy = false;
+  // points on the seat, dash, doors and floor that stand for "how sunny is it in here"
+  const probes = [[-0.4, 1.0, 0.1], [0.4, 1.0, 0.1], [0, 0.85, 0], [-0.4, 1.13, -0.75], [0.4, 1.13, -0.75], [-0.74, 0.9, 0], [0.74, 0.9, 0], [0, 1.2, 0.3], [-0.3, 0.7, -0.4], [0.3, 0.7, -0.4]];
+  const through = (p, d) => { // does the ray from p toward the sun leave through a window?
+    let t = -((p[2] + 0.98) * 0.66 - (p[1] - 1.115) * 0.60) / (d.z * 0.66 - d.y * 0.60); if (t > 0) { const y = p[1] + d.y * t, x = p[0] + d.x * t; if (y > 1.12 && y < 1.75 && Math.abs(x) < 0.72) return 1; }
+    t = (Math.sign(d.x) * 0.74 - p[0]) / d.x; { const y = p[1] + d.y * t, z = p[2] + d.z * t; if (y > 1.11 && y < 1.67 && z > lerp(-0.79, -0.305, (y - 1.1) / 0.58) && z < 0.41) return 1; }
+    if (d.z > 0) { t = (0.69 - p[2]) / d.z; const y = p[1] + d.y * t, x = p[0] + d.x * t; if (y > 1.20 && y < 1.69 && Math.abs(x) < 0.55) return 1; } return 0;
+  };
+
+  function update(dt) {
+    truck.updateMatrixWorld(true); q.copy(truck.matrixWorld).invert(); C.uTruckInv.value.copy(q); q3.setFromMatrix4(truck.matrixWorld);
+    SECTORS.forEach((d, i) => C.uSec.value[i].copy(d).applyMatrix3(q3)); C.tExpo.value = ctx.pipeline.post.exposureTexture;
+    sun.copy(U.uKeyDir.value).transformDirection(q); let n = 0; for (const p of probes) n += through(p, sun); C.uSunIn.value += (n / probes.length - C.uSunIn.value) * (dt ? 1 - Math.exp(-dt * 6) : 1);
+    const st = ctx.storm, v = Math.abs(car.speed);
+    // somebody else's headlights coming in through the glass: the brightest pair, weighted by their beam toward us
+    const lamp = C.uOncoming.value; let best = 0; for (const o of ctx.traffic || []) {
+      if (!(o.lights > 0.02)) continue; const f = o.length / 2, sx = -Math.sin(o.yaw), sz = -Math.cos(o.yaw), dx = car.x - (o.x + sx * f), dz = car.z - (o.z + sz * f), r2 = dx * dx + dz * dz; if (r2 > 90000 || r2 < 1) continue;
+      const beam = Math.max(0, (dx * sx + dz * sz) / Math.sqrt(r2)) ** 6, high = o.type === 'semi' ? 1.6 : o.type === 'pickup' ? 1.2 : 0.9, E = 11 * o.lights * high * beam; if (E / r2 > best) { best = E / r2; lamp.set(o.x + sx * f - ctx.origin.x, o.y + (o.type === 'semi' ? 1.15 : 0.8), o.z + sz * f - ctx.origin.z, E); }
+    } if (!best) lamp.w = 0;
+    if (ctx.state.skyJump !== jump) { jump = ctx.state.skyJump; if (Math.abs((st.wet || 0) - stormWet) > 0.35 || (st.rain || 0) > 0.02 !== rainy) wet = -1; } stormWet = st.wet || 0; rainy = (st.rain || 0) > 0.02; // the storm was moved: the hood is as wet as it would be there
+    // water on the paint: wets fast, dries slowly, quicker at speed
+    const rain = clamp((st.rain || 0) * 2.5); if (wet < 0) wet = clamp((st.wet || 0) * (rain > 0.02 ? 1 : 0.3)); wet += rain > wet ? (rain - wet) * (1 - Math.exp(-dt * 0.35)) : (rain - wet) * (1 - Math.exp(-dt * (0.008 + v * 0.0012)));
+    C.uWetBody.value = wet; C.uDropT.value += dt * ((st.rain || 0) * 3 + v * 0.05); C.uAir.value = v;
+    // wheel and shifter
+    vib += dt * (18 + car.rpm / 60 * 6.2832 * 0.5); const shake = (0.00012 + 0.00035 * clamp((900 - car.rpm) / 300)) * Math.sin(vib) + car.bump * 0.0006 * Math.sin(vib * 0.37);
+    wheel.matrix.copy(wheelM).multiply(q.makeRotationZ(car.steeringWheel)); wheel.matrix.elements[13] += shake;
+    const gear = car.gearName === 'R' ? 0.50 : ctx.state.mode === 'menu' ? 0.66 : 0.24; shift += (gear - shift) * (dt ? 1 - Math.exp(-dt * 9) : 1); shifter.matrix.copy(wheelM).multiply(q.makeRotationZ(shift + shake * 6));
+    // antenna: a damped rod pushed by the apparent wind and shaken by the road
+    const c = Math.cos(car.yaw), s = Math.sin(car.yaw), wx = (st.wind?.[0] ?? 0) - car.vx, wz = (st.wind?.[1] ?? 0) - car.vz, ax = wx * c - wz * s, az = wx * s + wz * c, sp = Math.hypot(ax, az), gust = 1 + (st.gust || 0) * 0.5 * Math.sin(ctx.time * 1.3) * Math.sin(ctx.time * 0.41 + 1);
+    const tx = ax * sp * 0.00006 * gust, tz = az * sp * 0.00006 * gust, flutter = sp * 0.04; const steps = 4, h = Math.min(dt, 0.05) / steps;
+    for (let i = 0; i < steps; i++) { const tt = ctx.time + i * h; whip.vx += ((tx - whip.x) * 900 - whip.vx * 5 + flutter * Math.sin(tt * 31.0) - car.accel[0] * 0.6) * h; whip.vz += ((tz - whip.z) * 900 - whip.vz * 5 + flutter * Math.sin(tt * 27.3 + 1) + car.accel[1] * 0.8) * h; whip.x += whip.vx * h; whip.z += whip.vz * h; }
+    uWhip.value.set(clamp(whip.x, -0.4, 0.4), clamp(whip.z, -0.4, 0.4));
+    gauges.update(dt); mirrors.update(dt, vib);
+  }
+  ctx.bus.on('start', () => { wet = -1; gauges.resync(); });
+  return { update, mirrors: MIRRORS };
+}

@@ -1,0 +1,205 @@
+// Boot, module loading and the main loop.
+import * as THREE from 'three';
+import { U } from './core/uniforms.js';
+import { REBASE } from './core/world.js';
+import { SUNRISE, SUNSET } from './core/astro.js';
+import { createStorm } from './core/storm.js';
+import { createVehicle } from './core/vehicle.js';
+import { createInput } from './core/input.js';
+import { createView } from './core/view.js';
+import { createAtmosphere } from './core/atmosphere.js';
+import { createPipeline } from './core/pipeline.js';
+import { createDefaultGround } from './core/ground-default.js';
+import { createAdaptive } from './core/adaptive.js';
+import { QUALITY, guessQuality } from './core/quality.js';
+import { Pass } from './core/pass.js';
+export { QUALITY };
+
+// ---------------------------------------------------------------- settings
+const DEFAULTS = {
+  timeOfDay: 20.7,        // hours, CDT: the last sun shows as a strip of gold under the storm
+  stormKm: 9.656,         // distance to the gust front when a drive starts (6 miles)
+  timeFlow: 1,            // sim clock multiplier: 0 frozen, 1 real, 30, 120
+  quality: 'high', autoQuality: true, // autoQuality: nobody has picked a level yet, so guess one from the device
+  units: 'mph', volume: 0.8, fov: 62, sensitivity: 1,
+  tornado: false, reduceFlashes: false, adaptive: true,
+  version: 2, driven: false, // driven: false until the first drive, which gets the best-looking storm
+};
+const FIRST_STORM = 0;      // noise offset of that storm: gold-rimmed towers on both sides of the road
+const KEY = 'plains-storm-settings-v1';
+const params = Object.fromEntries(new URLSearchParams(location.search)); const test = !!params.test;
+const num = k => (params[k] !== undefined ? +params[k] : undefined);
+const settings = { ...DEFAULTS };
+if (!test) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    if (saved.version !== 2) { delete saved.timeOfDay; delete saved.stormKm; if (saved.quality && saved.quality !== 'high') saved.autoQuality = false; } // older defaults were saved as if chosen
+    Object.assign(settings, saved, { version: 2 });
+  } catch { /* storage unavailable */ }
+  // a reload where storage is blocked can carry the settings in the address: ?settings=<JSON>
+  try { const s = JSON.parse(params.settings || '{}'); for (const k in s) if (k in DEFAULTS && typeof s[k] === typeof DEFAULTS[k]) settings[k] = s[k]; } catch { /* malformed */ }
+}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* ignore */ } };
+if (params.tod) settings.timeOfDay = num('tod'); if (params.storm) settings.stormKm = num('storm'); if (params.q) { settings.quality = params.q; settings.autoQuality = false; } if (params.tornado) settings.tornado = params.tornado === '1'; if (params.fov) settings.fov = num('fov'); if (test && !params.flow) settings.timeFlow = 0;
+if (!QUALITY[settings.quality]) { settings.quality = 'high'; settings.autoQuality = true; }
+
+// ---------------------------------------------------------------- event bus
+const handlers = {};
+const bus = {
+  on(n, f) { (handlers[n] ||= []).push(f); return () => { handlers[n] = handlers[n].filter(g => g !== f); }; },
+  emit(n, d) { for (const f of handlers[n] || []) { try { f(d); } catch (e) { console.error(`handler for "${n}"`, e); } } },
+};
+
+const progress = (t, f) => { bus.emit('progress', { text: t, fraction: f }); const a = document.getElementById('load-text'), b = document.getElementById('load-bar'); if (a) a.textContent = t; if (b) b.style.transform = `scaleX(${f})`; };
+
+const MODULES = { // name → path; each exports async create(ctx) → { update(dt)?, prewarm?() }
+  sky: './sky/index.js', ground: './ground/index.js', road: './road/index.js', props: './props/index.js',
+  cockpit: './car/cockpit.js', glass: './car/glass.js', fx: './fx/index.js', audio: './audio/index.js', ui: './ui/index.js',
+};
+
+/** Full-window panel for the one thing the game cannot recover from by itself. */
+function graphicsLost(ctx) {
+  const reload = low => {
+    if (low) { settings.quality = 'low'; settings.autoQuality = false; } save();
+    try { const u = new URL(location.href); if (low) u.searchParams.set('q', 'low'); location.replace(u); if (!low) location.reload(); } catch { location.reload(); }
+  };
+  save(); ctx.stopped = true; if (ctx.state.mode === 'drive') ctx.setMode('paused'); if (document.pointerLockElement) document.exitPointerLock?.();
+  try { ctx.modules.audio?.update?.(0, 1 / 60); } catch { /* silent already */ }
+  const el = document.createElement('div'); el.id = 'lost'; el.setAttribute('role', 'alertdialog'); el.setAttribute('aria-labelledby', 'lost-title');
+  el.innerHTML = '<div><h2 id="lost-title">The graphics driver reset</h2><p>The picture is gone, but your settings are saved. Reload to start a new drive.</p><button type="button">Reload</button><button type="button">Reload at low quality</button></div>';
+  const [a, b] = el.querySelectorAll('button'); a.onclick = () => reload(false); b.onclick = () => reload(true); if (settings.quality === 'low') b.remove();
+  document.body.append(el); a.focus();
+}
+
+async function boot() {
+  const canvas = document.getElementById('view'); if (test) document.getElementById('loading').remove();
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = false; renderer.info.autoReset = false; renderer.debug.checkShaderErrors = test; // the check forces a slow synchronous link
+  if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) throw new Error('This graphics card cannot draw HDR images (EXT_color_buffer_float is missing).');
+  renderer.extensions.has('OES_texture_float_linear');
+  if (settings.autoQuality && !test) settings.quality = guessQuality(renderer.getContext());
+  const quality = { ...QUALITY[settings.quality] }; if (params.msaa) quality.msaa = num('msaa');
+  const ctx = {
+    THREE, renderer, U, bus, settings, quality, params: { yaw: num('yaw'), pitch: num('pitch'), cam: params.cam ? params.cam.split(',').map(Number) : null }, test,
+    scene: new THREE.Scene(), cockpit: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, 16 / 9, 0.6, 45000),
+    truck: new THREE.Group(), truckExterior: new THREE.Group(), // truck: child of the cockpit scene; truckExterior: child of the outside scene (shadow proxy, things seen in mirrors)
+    origin: { x: 0, z: 0 },          // world position of render-space zero (multiples of REBASE)
+    state: { mode: 'menu', time: settings.timeOfDay, skyJump: 0 }, // mode: menu | drive | paused
+    time: 0, dt: 1 / 60, frame: 0, modules: {}, SUNRISE, SUNSET,
+  };
+  window.__game = ctx;
+  ctx.cockpit.add(ctx.truck); ctx.scene.add(ctx.truckExterior);
+  ctx.storm = { rain: 0, wet: 0, wind: [0, 0], gust: 0 };
+  ctx.car = createVehicle(ctx); ctx.car.reset(num('z') ?? 400);
+  ctx.storm = createStorm(ctx);
+  ctx.input = createInput(ctx);
+  const rebase = () => { const o = ctx.origin, nx = Math.round(ctx.car.x / REBASE) * REBASE, nz = Math.round(ctx.car.z / REBASE) * REBASE; if (Math.abs(ctx.car.x - o.x) > REBASE * 0.75 || Math.abs(ctx.car.z - o.z) > REBASE * 0.75) { const d = { dx: nx - o.x, dz: nz - o.z }; o.x = nx; o.z = nz; bus.emit('rebase', d); } };
+  rebase();
+  progress('Mixing the atmosphere', 0.05);
+  const applySize = () => { const w = Math.max(1, innerWidth), h = Math.max(1, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio || 1, quality.dpr, Math.sqrt(quality.maxPixels / (w * h)))); renderer.setSize(w, h, false); ctx.pipeline?.resize(); ctx.adaptive?.reset(); };
+  applySize();
+  ctx.atmosphere = createAtmosphere(ctx);
+  ctx.pipeline = createPipeline(ctx); ctx.pipeline.resize();
+  ctx.view = createView(ctx);
+  addEventListener('resize', applySize);
+
+  ctx.applySettings = (patch = {}) => { // called by the UI whenever a setting changes; takes effect immediately
+    const old = { ...settings }; Object.assign(settings, patch);
+    if ('timeOfDay' in patch) { ctx.state.time = settings.timeOfDay; ctx.state.skyJump++; }
+    if ('stormKm' in patch) ctx.storm.place(settings.stormKm * 1000);
+    if ('quality' in patch) { settings.autoQuality = false; if (patch.quality !== old.quality) bus.emit('needsReload', { quality: patch.quality }); }
+    save();
+    bus.emit('settings', { patch, settings });
+  };
+  /** Start a fresh drive with the current settings. From the title screen the truck is already rolling and keeps rolling: the
+      autopilot holds the lane for a few seconds unless the driver takes over sooner. 'start' carries { rolling }. */
+  let handOver = 0;
+  ctx.startDrive = () => {
+    const car = ctx.car, v = ctx.state.mode === 'menu' && Math.cos(car.yaw) > 0.9 ? car.speed : 0, rolling = v > 5;
+    ctx.storm.place(settings.stormKm * 1000); ctx.state.time = settings.timeOfDay;
+    car.cruise = 0; car.holdSpeed = rolling ? v : 0; car.autopilot = rolling; handOver = rolling ? 4 : 0; if (!rolling) car.reset(car.z, 1);
+    if (!settings.driven) { settings.driven = true; save(); }
+    ctx.setMode('drive'); bus.emit('start', { rolling });
+  };
+  const taken = () => { handOver = 0; ctx.car.holdSpeed = 0; }; bus.on('autopilot', taken); bus.on('reset', taken); bus.on('cruise', () => { if (handOver > 0) ctx.car.autopilot = false; taken(); });
+  ctx.setMode = m => { const from = ctx.state.mode; if (m === from) return; ctx.state.mode = m; bus.emit('mode', { mode: m, from }); };
+
+  const only = params.only !== undefined ? params.only.split(',') : null, skip = (params.skip || '').split(',');
+  const names = Object.keys(MODULES).filter(n => (!only || only.includes(n)) && !skip.includes(n) && !(params.ui === '0' && n === 'ui'));
+  const labels = { sky: 'Building thunderheads', ground: 'Sowing grass', road: 'Paving the highway', props: 'Stringing fence wire', cockpit: 'Assembling the truck', glass: 'Fitting the windshield', fx: 'Seeding the rain', audio: 'Tuning the engine', ui: 'Almost there' };
+  // ask for every file at once and build in order: one round trip to the server instead of one per module
+  const loading = Object.fromEntries(names.map(n => [n, import(MODULES[n])])); for (const n of names) loading[n].catch(() => {});
+  let i = 0;
+  for (const n of names) {
+    progress(labels[n], 0.1 + 0.55 * i++ / names.length); await new Promise(r => setTimeout(r, 0));
+    try { const mod = await loading[n]; ctx.modules[n] = await mod.create(ctx) || {}; if (!test) { renderer.compile(ctx.scene, ctx.camera); renderer.compile(ctx.cockpit, ctx.camera); } } // the driver compiles while the next module builds
+    catch (e) { console.error(`module "${n}" failed:`, e); }
+  }
+  if (!ctx.modules.ground) { ctx.modules.ground = createDefaultGround(ctx); if (!names.includes('ground')) names.unshift('ground'); }
+  ctx.storm.place(settings.stormKm * 1000, true); if (!test && !settings.driven) { ctx.storm.noiseX = FIRST_STORM; ctx.storm.sample(); }
+  if (params.speed) ctx.car.setSpeed(num('speed')); if (params.auto) { ctx.car.autopilot = true; ctx.car.cruise = num('speed') || 27; }
+  if (test && params.mode !== 'menu') ctx.state.mode = params.mode || 'drive';
+
+  // ---------------------------------------------------------------- one frame
+  const tick = (dt, render = true) => {
+    ctx.dt = dt; const run = ctx.state.mode !== 'paused';
+    if (run) {
+      ctx.time += dt; ctx.state.time = (ctx.state.time + dt * settings.timeFlow / 3600 + 24) % 24;
+      ctx.input.update(dt);
+      if (handOver > 0 && ctx.state.mode === 'drive') { const p = ctx.input; if (p.throttle > 0.05 || (handOver -= dt) <= 0) { taken(); ctx.car.autopilot = false; } }
+      ctx.car.step(dt, ctx.input); rebase(); ctx.storm.step(dt); autoControls(dt);
+    } else ctx.input.update(dt);
+    ctx.storm.writeUniforms(); ctx.view.update(run ? dt : 1e-4, dt);
+    for (const n of names) { const m = ctx.modules[n]; if (m?.update) { try { m.update(run ? dt : 0, dt); } catch (e) { if (!m._err) { m._err = true; console.error(`${n}.update`, e); } } } }
+    if (render) { renderer.info.reset(); ctx.pipeline.render(); ctx.frame++; }
+  };
+  const autoControls = dt => {
+    const c = ctx.car, s = ctx.storm; const y = U.uSunDir.value.y, dark = y < 0.11 || s.rain > 0.12 || (s.s > -500 && s.s < 14000 && y < 0.6) || (s.s > -10000 && s.s < 14000 && y < 0.22);
+    c.lights = c.lightMode === 'auto' ? (dark ? 1 : 0) : { off: 0, low: 1, high: 2 }[c.lightMode];
+    U.uHeadlight.value += (c.lights - U.uHeadlight.value) * (1 - Math.exp(-dt * 14));
+    U.uCabinLight.value += ((c.lights ? 1 : 0) - U.uCabinLight.value) * (1 - Math.exp(-dt * 5));
+    c.wiperSpeed = c.wiperMode === 'auto' ? (s.rain > 0.45 ? 2 : s.rain > 0.12 ? 1 : s.rain > 0.015 ? 0.5 : 0) : { off: 0, low: 1, high: 2 }[c.wiperMode];
+  };
+  ctx.tick = tick;
+
+  progress('Compiling shaders', 0.7); await new Promise(r => setTimeout(r, 30));
+  ctx.view.update(1 / 60); ctx.storm.writeUniforms(); ctx.atmosphere.update();
+  // every program the first frames need: surfaces, their shadow twins, and all fullscreen passes
+  const passes = new THREE.Scene(); for (const p of Pass.all) { const m = p.mesh.clone(); passes.add(m); }
+  const bar = setInterval(() => { const l = renderer.info.programs, k = l.filter(p => p.isReady()).length; progress('Compiling shaders', 0.7 + 0.24 * k / Math.max(1, l.length)); }, 120);
+  try { await Promise.all([renderer.compileAsync(ctx.scene, ctx.camera), renderer.compileAsync(ctx.cockpit, ctx.camera), renderer.compileAsync(passes, ctx.camera), ...ctx.shadows.compile()]); } catch (e) { console.warn('compileAsync', e); }
+  clearInterval(bar);
+  for (const n of names) { try { await ctx.modules[n]?.prewarm?.(); } catch (e) { console.error(`${n}.prewarm`, e); } }
+  // wait for the graphics process without blocking the page: it works through everything the modules have queued up
+  const gl = renderer.getContext(), drained = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); for (let k = 0; k < 600; k++) { await new Promise(r => setTimeout(r, k < 4 ? 0 : 12)); const s = gl.clientWaitSync(f, 0, 0); if (s !== gl.TIMEOUT_EXPIRED) break; } gl.deleteSync(f); };
+  if (!test) { try { await drained(); await ctx.pipeline.warm(drained, f => progress('Rolling out', 0.94 + 0.05 * f)); } catch (e) { console.warn('warm-up', e); } }
+  progress('Rolling out', 0.99); await new Promise(r => setTimeout(r, 0));
+  tick(1 / 60); tick(1 / 60); bus.emit('snapExposure'); progress('Ready', 1);
+  document.body.classList.add('ready'); bus.emit('ready');
+
+  if (test) {
+    window.__frames = async n => { for (let k = 0; k < n; k++) { tick(1 / 60); if (k % 20 === 19) await new Promise(r => setTimeout(r, 0)); } await new Promise(r => requestAnimationFrame(r)); tick(1 / 60); };
+    window.__perf = async n => { const gl = renderer.getContext(), px = new Uint8Array(4), t = []; for (let k = 0; k < n; k++) { const a = performance.now(); tick(1 / 60); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); t.push(performance.now() - a); if (k % 10 === 9) await new Promise(r => setTimeout(r, 0)); } t.sort((a, b) => a - b); return { median: +t[n >> 1].toFixed(2), p95: +t[n * 0.95 | 0].toFixed(2), max: +t[n - 1].toFixed(2), calls: renderer.info.render.calls, tris: renderer.info.render.triangles, size: [ctx.pipeline.width, ctx.pipeline.height] }; };
+    window.__ready = true; return;
+  }
+  // ---------------------------------------------------------------- live loop with adaptive resolution
+  const pipe = ctx.pipeline; let last = performance.now();
+  ctx.adaptive = createAdaptive({
+    getScale: () => pipe.scale, setScale: s => { pipe.scale = s; pipe.resize(); const g = ctx.modules.ground?.grass; if (g && 'detail' in g) g.detail = Math.max(0.35, 1 - (1 - s) * 1.3); }, enabled: () => settings.adaptive,
+    onStruggle: ms => bus.emit('struggling', { fps: 1000 / ms, quality: quality.name }), // even the smallest picture is slow: the UI can offer a lower quality
+  });
+  bus.on('settings', ({ patch }) => { if ('adaptive' in patch && !patch.adaptive && pipe.scale !== 1) { pipe.scale = 1; pipe.resize(); } });
+  document.addEventListener('visibilitychange', () => ctx.adaptive.reset());
+  canvas.addEventListener('webglcontextlost', () => { if (!ctx.stopped) graphicsLost(ctx); });
+  const loop = now => {
+    if (ctx.stopped) return; requestAnimationFrame(loop);
+    const ms = now - last; last = now; if (!document.hidden) ctx.adaptive.frame(ms);
+    ctx.fps = ctx.adaptive.fps; tick(Math.min(Math.max(ms / 1000, 0.001), 0.1));
+  };
+  requestAnimationFrame(loop); window.__ready = true;
+}
+
+boot().catch(e => {
+  console.error(e); window.__failed = String(e && e.stack || e);
+  const t = document.getElementById('load-text'); if (t) t.textContent = 'The game could not start: ' + (e.message || e) + ' Try a current desktop browser with hardware acceleration turned on.';
+});

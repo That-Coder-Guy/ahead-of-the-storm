@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ahead of the storm</title>
+<meta name="claude:search" content="A first-person driving game set on the empty grass plains of Nebraska as a thunderstorm rolls in. You drive a pickup down a two-lane highway toward or away from the storm, with rain on the windshield, wipers, lightning and thunder. Settings control the time of day and the distance to the storm. A realistic 3D storm-chasing driving simulator.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js"}}</script>
+<!-- preload -->
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.core.js" crossorigin>
+<link rel="modulepreload" href="src/main.js">
+<link rel="modulepreload" href="src/core/uniforms.js">
+<link rel="modulepreload" href="src/core/world.js">
+<link rel="modulepreload" href="src/core/astro.js">
+<link rel="modulepreload" href="src/core/storm.js">
+<link rel="modulepreload" href="src/core/storm-consts.js">
+<link rel="modulepreload" href="src/core/vehicle.js">
+<link rel="modulepreload" href="src/core/input.js">
+<link rel="modulepreload" href="src/core/view.js">
+<link rel="modulepreload" href="src/core/dims.js">
+<link rel="modulepreload" href="src/core/atmosphere.js">
+<link rel="modulepreload" href="src/core/glsl.js">
+<link rel="modulepreload" href="src/core/pass.js">
+<link rel="modulepreload" href="src/core/pipeline.js">
+<link rel="modulepreload" href="src/core/sky-default.js">
+<link rel="modulepreload" href="src/core/post.js">
+<link rel="modulepreload" href="src/core/ground-default.js">
+<link rel="modulepreload" href="src/core/material.js">
+<link rel="modulepreload" href="src/core/adaptive.js">
+<link rel="modulepreload" href="src/core/quality.js">
+<link rel="modulepreload" href="src/sky/index.js">
+<link rel="modulepreload" href="src/sky/noise.js">
+<link rel="modulepreload" href="src/sky/stormmap.js">
+<link rel="modulepreload" href="src/sky/march.js">
+<link rel="modulepreload" href="src/sky/density.js">
+<link rel="modulepreload" href="src/sky/temporal.js">
+<link rel="modulepreload" href="src/sky/shadow.js">
+<link rel="modulepreload" href="src/sky/background.js">
+<link rel="modulepreload" href="src/sky/stars.js">
+<link rel="modulepreload" href="src/ground/index.js">
+<link rel="modulepreload" href="src/ground/wind.js">
+<link rel="modulepreload" href="src/ground/land.js">
+<link rel="modulepreload" href="src/ground/terrain.js">
+<link rel="modulepreload" href="src/ground/turf.js">
+<link rel="modulepreload" href="src/ground/grass.js">
+<link rel="modulepreload" href="src/ground/tiles.js">
+<link rel="modulepreload" href="src/ground/shared.js">
+<link rel="modulepreload" href="src/ground/forbs.js">
+<link rel="modulepreload" href="src/road/index.js">
+<link rel="modulepreload" href="src/road/textures.js">
+<link rel="modulepreload" href="src/road/highway.js">
+<link rel="modulepreload" href="src/road/shared.glsl.js">
+<link rel="modulepreload" href="src/road/gravel.js">
+<link rel="modulepreload" href="src/road/signs.js">
+<link rel="modulepreload" href="src/road/signart.js">
+<link rel="modulepreload" href="src/road/lettering.js">
+<link rel="modulepreload" href="src/road/traffic.js">
+<link rel="modulepreload" href="src/road/vehicles.js">
+<link rel="modulepreload" href="src/road/builder.js">
+<link rel="modulepreload" href="src/road/semi.js">
+<link rel="modulepreload" href="src/road/vehicle-shader.js">
+<link rel="modulepreload" href="src/props/index.js">
+<link rel="modulepreload" href="src/props/material.js">
+<link rel="modulepreload" href="src/props/shader.js">
+<link rel="modulepreload" href="src/props/pool.js">
+<link rel="modulepreload" href="src/props/lines.js">
+<link rel="modulepreload" href="src/props/lights.js">
+<link rel="modulepreload" href="src/props/trees.js">
+<link rel="modulepreload" href="src/props/roadside.js">
+<link rel="modulepreload" href="src/props/buildings.js">
+<link rel="modulepreload" href="src/props/geo.js">
+<link rel="modulepreload" href="src/props/birds.js">
+<link rel="modulepreload" href="src/props/cattle.js">
+<link rel="modulepreload" href="src/props/machinery.js">
+<link rel="modulepreload" href="src/props/layout.js">
+<link rel="modulepreload" href="src/props/debug.js">
+<link rel="modulepreload" href="src/car/cockpit.js">
+<link rel="modulepreload" href="src/car/cockpit-geo.js">
+<link rel="modulepreload" href="src/car/cockpit-detail.js">
+<link rel="modulepreload" href="src/car/cockpit-mat.js">
+<link rel="modulepreload" href="src/car/cockpit-bake.js">
+<link rel="modulepreload" href="src/car/cockpit-dash.js">
+<link rel="modulepreload" href="src/car/cockpit-palette.js">
+<link rel="modulepreload" href="src/car/cockpit-cab.js">
+<link rel="modulepreload" href="src/car/cockpit-body.js">
+<link rel="modulepreload" href="src/car/cockpit-wheel.js">
+<link rel="modulepreload" href="src/car/cockpit-gauges.js">
+<link rel="modulepreload" href="src/car/cockpit-print.js">
+<link rel="modulepreload" href="src/car/cockpit-mirror.js">
+<link rel="modulepreload" href="src/car/glass.js">
+<link rel="modulepreload" href="src/car/glass-geometry.js">
+<link rel="modulepreload" href="src/car/glass-water.js">
+<link rel="modulepreload" href="src/car/glass-runners.js">
+<link rel="modulepreload" href="src/car/glass-wipers.js">
+<link rel="modulepreload" href="src/car/glass-dirt.js">
+<link rel="modulepreload" href="src/car/glass-shade.js">
+<link rel="modulepreload" href="src/fx/index.js">
+<link rel="modulepreload" href="src/fx/common.js">
+<link rel="modulepreload" href="src/fx/volume.js">
+<link rel="modulepreload" href="src/fx/rain.js">
+<link rel="modulepreload" href="src/fx/ground.js">
+<link rel="modulepreload" href="src/fx/puffs.js">
+<link rel="modulepreload" href="src/fx/hail.js">
+<link rel="modulepreload" href="src/fx/debris.js">
+<link rel="modulepreload" href="src/fx/lightning.js">
+<link rel="modulepreload" href="src/fx/night.js">
+<link rel="modulepreload" href="src/audio/index.js">
+<link rel="modulepreload" href="src/audio/library.js">
+<link rel="modulepreload" href="src/audio/foley.js">
+<link rel="modulepreload" href="src/audio/kernels.js">
+<link rel="modulepreload" href="src/audio/nature.js">
+<link rel="modulepreload" href="src/audio/radio.js">
+<link rel="modulepreload" href="src/audio/rig.js">
+<link rel="modulepreload" href="src/audio/thunder.js">
+<link rel="modulepreload" href="src/ui/index.js">
+<link rel="modulepreload" href="src/ui/dom.js">
+<link rel="modulepreload" href="src/ui/sky-slider.js">
+<link rel="modulepreload" href="src/ui/picture-slider.js">
+<link rel="modulepreload" href="src/ui/format.js">
+<link rel="modulepreload" href="src/ui/storm-slider.js">
+<link rel="modulepreload" href="src/ui/settings-panel.js">
+<link rel="modulepreload" href="src/ui/controls-list.js">
+<link rel="modulepreload" href="src/ui/hud.js">
+<link rel="modulepreload" href="src/ui/touch.js">
+<!-- /preload -->
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="src/ui/style.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #0c0f10; color: #e9e4d6; overflow: hidden; color-scheme: dark; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #loading { position: fixed; inset: 0; display: grid; align-content: end; padding: 6vmin; background: #0c0f10; transition: opacity .9s; z-index: 50; font: 500 15px/1.4 system-ui, sans-serif; }
+  #loading i { display: block; height: 2px; background: #2a2f30; margin-top: 14px; overflow: hidden; }
+  #load-bar { display: block; height: 100%; background: #e8b64c; transform-origin: 0 0; transform: scaleX(0); transition: transform .3s; }
+  .ready #loading { opacity: 0; pointer-events: none; }
+  #lost { position: fixed; inset: 0; display: grid; align-content: end; padding: 6vmin; background: #0c0f10; z-index: 60; font: 500 16px/1.5 Overpass, system-ui, sans-serif; }
+  #lost div { max-width: 34em; } #lost h2 { margin: 0 0 .3em; font-size: 28px; line-height: 1.15; } #lost p { margin: 0 0 1.2em; }
+  #lost button { font: inherit; font-weight: 700; min-height: 44px; padding: 0 18px; margin: 0 10px 10px 0; border: 0; border-radius: 3px; background: #e8b64c; color: #14181a; cursor: pointer; }
+  #lost button + button { background: #2a2f30; color: inherit; } #lost button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="ui"></div>
+<div id="loading" role="status"><span id="load-text">Loading</span><i><b id="load-bar"></b></i></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

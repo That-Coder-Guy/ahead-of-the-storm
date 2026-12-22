@@ -1,0 +1,159 @@
+// The view march. One program serves both the screen (low resolution, jittered every frame, accumulated in temporal.js)
+// and the tiles of the environment dome.
+// Outputs  0: rgb in-scattered radiance (premultiplied), a: transmittance
+//          1: r mean cloud distance in km, g sunlit rain along the ray (for the rainbow)
+//          2: response to a unit flash on each of the four lightning channels, so the flicker itself is never smeared in time
+import * as THREE from 'three';
+import { U } from '../core/uniforms.js';
+import { SKY_LIB } from '../core/glsl.js';
+import { ATMOS_GLSL } from '../core/atmosphere.js';
+import { Pass } from '../core/pass.js';
+import { DENSITY_GLSL } from './density.js';
+
+/** Direction and strength of the light that reaches cloud height: the sun until even the highest tops have lost it. */
+export const CLOUD_LIGHT_GLSL = /* glsl */`
+uniform vec3 uCloudKey; uniform float uCloudE;     /* direction to sun or moon, irradiance above the atmosphere */
+uniform float uAirLit;                             /* how far the air near the ground is lit by it, rather than by a glow beyond the horizon */
+float hg(float c, float g){ float g2 = g*g; return (1.0 - g2)/(4.0*PI*pow(max(1.0 + g2 - 2.0*g*c, 1e-4), 1.5)); }
+vec3 skyView(vec3 d){ return textureLod(tSkyView, dirToUV(d), 0.0).rgb; }
+`;
+
+const FRAG = SKY_LIB + ATMOS_GLSL + DENSITY_GLSL + CLOUD_LIGHT_GLSL + /* glsl */`
+layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oAux; layout(location = 2) out vec4 oFlash;
+uniform float uDomePass, uPix, uFrame; uniform int uSteps; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
+
+const float HAZE_H = 1500.0;                       /* scale height of the haze */
+vec3 aerial(float t, float y){ float k = max(y, 1.0)/HAZE_H; return exp(-uHaze*vec3(0.50, 0.47, 0.43)*t*(1.0 - exp(-k))/k); }
+
+/* optical depth toward the light. Short steps first (they carve the lumps), then long ones for the bulk of the storm */
+float lightTau(vec3 q, vec3 L, float lod, float jit, float anv){
+  float tau = 0.0, at = 0.0, seg = 70.0, dd; bool below = q.y < ANVIL_Y - 0.5*anv - 120.0;
+  gSkipAnvil = below ? 1.0 : 0.0;
+  for (int j = 0; j < 5; j++) {
+    vec3 p = q + L*(at + seg*(j < 2 ? 0.6 : 0.35 + 0.5*jit));   /* long steps are jittered, or their ends show as contours */
+    if (p.y > 15500.0 || p.y < 0.0) break;
+    tau += cloudSigma(p, max(lod, float(j) + 5.0), j < 1 ? 2 : j < 4 ? 1 : 0, dd)*seg;
+    at += seg; seg *= 2.75; if (tau > 60.0) break;
+  }
+  gSkipAnvil = 0.0;
+  /* the anvil is thin compared with the last steps, which would hit or miss it at random: they leave it out and it is added (and any tower poking through) where the light crosses it */
+  if (below) {
+    float k = (ANVIL_Y - q.y)/max(L.y, 0.02);
+    if (k < 90000.0) {
+      /* light diffuses through a kilometre or two of ice: its shadow has a wide soft edge and is never black */
+      for (int j = 0; j < 3; j++) {
+        float a = (float(j) + jit)*2.0944; vec4 m = stormMap(q.xz + L.xz*k + vec2(cos(a), sin(a))*1300.0); float ta = 2.0*max(m.z, 0.0)*anvilSigma(m.z)/max(L.y, 0.25);
+        tau += (max(m.x - q.y - 2500.0, 0.0)*0.016 + 15.0*(1.0 - exp(-ta/15.0)))*uStorm.z*0.333;
+      }
+    }
+  }
+  return tau;
+}
+
+/* daylight reaching under the storm from its open front and rear edges */
+float daylight(float s, float x, float front, float reach){ return max(max(exp(-max(s - front, 0.0)/reach), exp(-max(23500.0 - s, 0.0)/(reach*1.6))), exp(-max(x - SOUTH_X, 0.0)/(reach*1.2))); }
+
+void main(){
+  vec3 d;
+  if (uDomePass > 0.5) d = uvToDir(vec2(vUv.x, 0.5 + 0.5*vUv.y));
+  else { vec2 ndc = (gl_FragCoord.xy + uJit)/uRayRes*2.0 - 1.0; d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); }
+  oCol = vec4(0.0, 0.0, 0.0, 1.0); oAux = vec4(200.0, 0.0, 0.0, 0.0); oFlash = vec4(0.0);
+  if (d.y < -0.06) return;                          /* always behind the ground */
+  d.y = max(d.y, 0.0015); d = normalize(d);
+
+  vec3 ro = vec3(uCamPos.x + uOrigin.x, uCamPos.y, uStorm.x - uCamPos.z), rd = vec3(d.x, d.y, -d.z);
+  vec3 L = vec3(uCloudKey.x, uCloudKey.y, -uCloudKey.z); float mu = dot(rd, L);
+  /* dual-lobe phase for three orders of scattering, each flatter and less attenuated than the last */
+  vec3 ph = vec3(mix(hg(mu, 0.80), hg(mu, -0.20), 0.42), mix(hg(mu, 0.45), hg(mu, -0.12), 0.45), mix(hg(mu, 0.2), hg(mu, -0.05), 0.5));
+  vec3 sky = skyView(d);
+  vec3 top = skyView(vec3(0.0, 1.0, 0.0))*0.5 + (skyView(normalize(vec3(0.0, 0.5, 1.0))) + skyView(normalize(vec3(0.0, 0.5, -1.0))))*0.25;
+  /* faces we can see look back at us, so they are lit by the part of the sky behind the camera */
+  vec3 side = domeRadiance(normalize(vec3(-d.x, 0.30, -d.z)), 5.5), ground = domeRadiance(vec3(0.0, -1.0, 0.0), 5.0);
+  side = mix(side, vec3(lum(side)), 0.72); top = mix(top, vec3(lum(top)), 0.30);
+  vec3 rainNear = precipColor(d);
+  /* the little daylight that soaks through ten kilometres of storm, slightly green */
+  vec3 deep = (uCloudE*lightAt(9.0, uCloudKey)*max(uCloudKey.y, 0.0)/PI + top)*0.021*vec3(0.89, 1.03, 0.99) + vec3(0.00020, 0.00025, 0.00030);
+  rainNear = max(rainNear, deep*1.25);              /* rain scatters what little there is; without this the feedback through the dome dies out */
+
+  /* haze under the storm is not sunlit */
+  float jit = ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.0));
+  float lit = 0.0; for (int i = 0; i < 6; i++) { vec3 P = uCamPos + d*(2700.0*(float(i) + jit) + 200.0); P.y = min(P.y, 2500.0); lit += cloudShadow(P)*0.5; }
+  vec3 shade = ambient(vec3(0.0, 1.0, 0.0)); shade = min(mix(shade, vec3(lum(shade)), 0.45)*0.75, sky);
+  /* a twilight sky glows far beyond the storm, not in the air in front of it: only haze that sees the sun takes its colour */
+  vec3 hazeC = mix(shade, mix(sky, vec3(lum(sky)), 0.5), lit/3.0*uAirLit);
+  /* blue air in front of the dark underside would read as open sky: slate grey there, as the eye sees it */
+  vec3 hazeU = mix(hazeC, vec3(lum(hazeC)), 0.70)*vec3(0.52, 0.56, 0.585);
+
+  vec4 fxA = vec4(uFlashPos[0].x, uFlashPos[1].x, uFlashPos[2].x, uFlashPos[3].x) + uOrigin.x, fyA = vec4(uFlashPos[0].y, uFlashPos[1].y, uFlashPos[2].y, uFlashPos[3].y),
+    fzA = uStorm.x - vec4(uFlashPos[0].z, uFlashPos[1].z, uFlashPos[2].z, uFlashPos[3].z);
+
+  float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), t = 60.0*jit, T = 1.0, wT = 0.0, wS = 0.0, bow = 0.0, last = 0.0; vec3 C = vec3(0.0);
+  for (int i = 0; i < 160; i++) {
+    if (i >= uSteps || t > tEnd || T < 0.012) break;
+    vec3 q = ro + rd*t; q.y += t*t*7.85e-8;         /* the earth curves away */
+    float lod = log2(max(t*uPix, 1.0)), dist;
+    float sig = cloudSigma(q, lod, 3, dist);
+    float fine = (30.0 + t*0.0035)*(1.0 + max(float(i) - 90.0, 0.0)*0.05);
+    float dt = dist > 0.0 ? max(dist*0.72, fine*1.4) : fine;
+    /* came in on a long step: back up, so that the surface is found at the same depth whatever the path to it */
+    if (dist < 0.0 && last > fine*1.5) { t -= last*0.65; last = 0.0; continue; }
+    last = dist > 0.0 ? dt : 0.0;
+    float base = gBase, lump = gLump, thin = gThin, dust = gDust, cover = gCover, anv = gAnvil;
+
+    float rain = 0.0, strand = 1.0;
+    if (base < -60.0 && q.z > -900.0 && q.z < 25000.0) {
+      dt = min(dt, 700.0 + t*0.01); vec2 pr = vec2(q.x - uOrigin.x, uStorm.x - q.z - q.y*0.35);
+      rain = stormRain(pr)*(1.0 - smoothstep(-450.0, -60.0, base))*smoothstep(SOUTH_X + 1200.0, SOUTH_X + 5200.0, q.x);
+      /* shafts: denser and thinner strands, leaning with the outflow */
+      if (rain > 0.0) { float n = textureLod(tNoise, vec2(q.x + uStorm.y - q.y*0.10, q.z*0.35)/6100.0, 0.0).r; rain *= 0.45 + 1.1*n; strand = 1.18 - 0.36*n; }
+    }
+    if (sig > 0.0 || rain > 0.001) {
+      /* rain near us is the colour the ground fog has; far rain is lit by its own surroundings */
+      vec3 rainC = mix((deep*0.95 + side*0.070*daylight(q.z, q.x, 200.0, 2300.0) + ground*0.03)*vec3(0.80, 1.0, 1.05), rainNear*0.85, 1.0 - smoothstep(700.0, 3600.0, t))*strand;
+      float sr = rain*PRECIP_EXT, st = sig + sr, a = 1.0 - exp(-st*dt), w = T*a;
+      vec3 Ta = aerial(t, q.y), S = vec3(0.0);
+      if (sr > 0.0) {                               /* sun shining into the rain from behind us or beside it */
+        float sunny = cloudShadow(vec3(q.x - uOrigin.x, q.y, uStorm.x - q.z));
+        rainC = mix(rainC, vec3(lum(rainC)), 0.4) + uKeyColor*sunny*(0.045 + 0.35*ph.y);
+        bow += T*(1.0 - exp(-sr*dt))*sunny;
+      }
+      if (sig > 0.0) {
+        float tau = lightTau(q, L, lod, fract(jit + float(i)*0.618), anv);
+        vec3 E = uCloudE*lightAt(clamp(q.y*0.001, 0.05, 15.0), uCloudKey);
+        vec3 bt = exp(-tau*vec3(1.0, 0.30, 0.085));
+        float powder = 1.0 - 0.55*exp(-tau*1.6 - lump*1.2);
+        float ms = (bt.x*ph.x + bt.y*ph.y*0.8 + bt.z*ph.z*0.7)*powder*mix(1.75, 2.55, smoothstep(0.25, 0.7, lump));
+        float openTop = exp(-cover/1500.0)*exp(-anv/900.0), under = 1.0 - smoothstep(-200.0, 2400.0, base);
+        /* daylight dies away under the storm */
+        float reach = mix(1.0, daylight(q.z, q.x, 300.0, 2600.0)*0.92 + 0.08, under*step(1.0, cover));
+        float ao = mix(mix(0.40, 1.15, lump), 0.20 + 1.45*lump*lump + 0.25*lump, under*step(1.0, cover));
+        /* does this bit of cloud face up or down? */
+        float du, ho = 110.0 + t*0.010; cloudSigma(q + vec3(0.0, ho, 0.0), lod + 1.0, 2, du); float up = smoothstep(-1.0, 0.9, du/ho);
+        up = mix(0.35, up, mix(0.55, 1.0, openTop));                    /* light under the anvil comes from everywhere */
+        vec3 amb = (top*max(openTop, 0.22*exp(-cover/3500.0))*mix(0.15, 0.8, up) + (side*mix(0.13, 0.55, up) + ground*mix(0.45, 0.05, up))*reach)*ao;
+        amb *= mix(1.0, mix(0.22, 0.95, smoothstep(-900.0, 7500.0, base)), 1.0 - openTop);   /* darkest at the base */
+        S = (E*ms + amb*mix(vec3(1.0), vec3(0.90, 1.01, 0.98), under*(1.0 - openTop))) + deep*(1.0 - openTop)*mix(0.5, 1.7, lump);
+        S *= mix(1.0, mix(0.28, 1.0, smoothstep(-500.0, 0.0, base))*mix(0.75, 1.25, lump), step(1.0, cover));   /* the hollow underside of the shelf */
+        if (dust > 0.0) S *= mix(vec3(1.0), vec3(0.62, 0.48, 0.34), dust);
+      }
+      S = (S*sig + rainC*sr)/st;
+      C += w*(S*Ta + mix(hazeC, hazeU*(sig > 0.0 ? 1.0 : 0.78), mix(0.55, 1.0, 1.0 - smoothstep(200.0, 3500.0, base))*smoothstep(500.0, 3000.0, cover + rain*3000.0))*(1.0 - Ta));
+      /* lightning inside the cloud: diffusion falls off fast, crevices let more out than crowns */
+      vec4 r2 = (fxA - q.x)*(fxA - q.x) + (fyA - q.y)*(fyA - q.y)*1.3 + (fzA - q.z)*(fzA - q.z);
+      vec4 fc = exp(-sqrt(r2)/2600.0)/(1.0 + r2/1.6e6)*mix(1.6, 0.7, lump)*2.6 + 0.004/(1.0 + r2/6.0e7);
+      vec4 fr = 0.24/(1.0 + r2/6.0e6);
+      oFlash += w*lum(Ta)*(fc*sig + fr*sr)/st;
+      wT += w*t; wS += w; T *= 1.0 - a;
+    }
+    t += dt*(0.9 + 0.2*jit);
+  }
+  if (T < 0.02) { C /= 1.0 - T; T = 0.0; }
+  oCol = vec4(min(C, 500.0), T); oAux = vec4((wS > 1e-3 ? wT/wS : 200000.0)*0.001, bow, 0.0, 0.0);
+}`;
+
+export function createMarcher(ctx, shared) {
+  const local = { uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
+  const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local }, { mrt: true });
+  pass.material.name = 'sky-march';
+  return { pass, uniforms: local };
+}

@@ -1,0 +1,63 @@
+# Ahead of the storm: architecture
+
+First-person drive in an old pickup down a two-lane highway across the near-empty grass plains of central Nebraska in mid June, while a squall line / supercell rolls in from the west. The bar is **photographic realism**: every choice is judged against a photo taken from the driver's seat, not against other browser games. Mostly empty land; restraint matters.
+
+Plain ES modules, three.js r180 (`import * as THREE from 'three'`), WebGL2, no build step, no external assets (everything procedural), no other libraries.
+
+## Coordinates
+- −Z = west = the direction the drive starts. +X = north (right side). +Y up. Metres. The storm comes from −Z and moves toward +Z.
+- `ctx.car.x/z`, storm and all persistent placement are **world** coordinates (JS doubles). GPU/scene objects live in **render space = world − ctx.origin**. `ctx.origin` is a multiple of 512 m and jumps as the truck travels; `ctx.bus.on('rebase', ({dx,dz}) => …)` fires (subtract dx,dz from your render-space positions), or simply recompute `mesh.position = world − origin` in every update().
+- In GLSL, `P` / `wp` are render space. `P.xz + uOrigin.xy` is stable for tiling patterns whose period along z divides 16384 (z is modulo 16384) and along x divides 512. Never use raw render-space positions for patterns: they would jump on rebase.
+- `src/core/world.js` defines the land (JS and identical GLSL): `terrainHeight, groundHeight, groundNormal, roadX, roadY, roadSlope, roadYaw, crossDist, surfaceAt, hash, ROAD, MILE, PERIOD`. Lateral road coordinate `u = x − roadX(z)`; right lane when driving west is u ∈ [0, 3.6]. Profile: asphalt |u|<4.3, gravel shoulder to 5.6, ditch bottom 9.5 (1.15 m deep), natural land from 18. Gravel section roads cross at every world z = n·1609.344 (half width 3.4). Fences at |u|=19.5, power poles at u=+15.
+
+## Frame (src/core/pipeline.js)
+atmosphere LUT → `sky.render()` (clouds, dome, cloud-shadow map) → irradiance → shadow maps (near ±48 m, far ±380 m, cabin ±2.1 m) → rear view → **exterior scene** (`ctx.scene`, HDR + MSAA, camera 0.6 m–45 km) → **cockpit scene** (`ctx.cockpit`, drawn over a copy of the exterior, camera 0.03–12 m) → post (`src/core/post.js`): bloom, eye adaptation, white balance, sun glare, scene contrast, AgX, FXAA, grain.
+- Exposure: `post.exposureTexture` is 1×1, r = adapted ln(average luminance), g = spread of ln luminance through the windshield, b and a = ln(R/G) and ln(B/G) of the light on the scene. A view darker than a clear sky at the same hour is only partly compensated, so storms look dark. Flat scenes get more contrast. The sun's glare comes from how much of the disc is visible in the finished picture, so roof, pillars, wires and clouds block it.
+- When a new storm replaces an old one (`newstorm`), the pipeline dissolves the old sky into the new one over ten seconds.
+- `pipeline.warm` and `shadows.compile` do the first draws and compiles behind the loading bar.
+- Layers: `LAYER.MAIN` 0; `NO_MIRROR` 1 (`mesh.layers.set(1)`: hidden in the rear view, use for dense near detail); `MIRROR_ONLY` 2.
+- Shadow casters: `ctx.shadows.add(object3D, {near, far, cabin})`; materials must come from createWorldMaterial.
+- Do not add three.js lights, fog, or MeshStandardMaterial. Light comes only from the shared model.
+
+## Materials
+`createWorldMaterial(options)` in `src/core/material.js` (read it: ~100 lines). You write small GLSL hooks that fill a `Surface`; light, shadows, cloud shadow, wetness-friendly speculars, lightning, headlights, haze and rain fog are applied for you. `src/core/glsl.js` holds the shared functions (read it too): `stormS, stormRain, stormWet, stormWind, ambient, domeRadiance, dirToUV, flashIrradiance, headlightAt, applyFog, cloudShadow, hash12, …`. `src/core/uniforms.js` documents every shared uniform `U` and `tNoise` (256² tiling: r fbm, g gradient noise, b worley, a white). For own ShaderMaterials spread `{...U, mine}` and include `SKY_LIB` or `WORLD_LIB`.
+- Albedos are linear and physically plausible (dry asphalt 0.07–0.12, wet ×0.5, green grass ≈ (0.05,0.09,0.02), dry grass ≈ (0.22,0.17,0.08), white paint 0.65, nothing above 0.85).
+- Radiometric scale: noon sun irradiance ≈ 17, day sky radiance ≈ 1, under a storm ≈ 0.05–0.2, moonlight 0.02.
+
+## Storm (src/core/storm.js, `ctx.storm`)
+`s` = metres behind the gust front (negative while it is still ahead). It moves at 19 m/s. s∈(−12000,−4000) the inflow strengthens and gusts, −1800…−350 a few fat drops, −320…−60 the gust front hits: wind swings from a light inflow toward the storm to 24 m/s in your face, dust. 500–1900 rain begins; 2000–5500 core (hail around 2200–4600); 7600 a lull; 9000–18000 showers with gaps between them; >20500 dry. From 29000 to 36000 `strength` falls to 0, then the front is moved 72 km ahead (`newstorm`, no `skyJump`) and a new storm builds for four minutes. Fields `rain, wet, hail, wind[x,z], gust, dust, flashes[], distance, frontZ, strength, tornado`. `place(metres, fresh=false)` moves the same storm; `fresh` makes another. `rainAt, wetAt, windAt` are mirrored in GLSL (`stormRain, stormWet, stormWind`): change both. `bus` event `'lightning'` {id,type 'CG'|'IC',x,z,y0,strokes[{t,amp}],energy,distance,seed}; `ctx.storm.flashLevel(ev)` = brightness now; with `settings.reduceFlashes` only one event at a time lights the scene, as one soft swell; `ctx.storm.strike({type,x,z,s,energy})` forces one (use it in tests; automatic lightning is off in test mode).
+
+## Truck
+`ctx.car` (src/core/vehicle.js top comments list all fields; the autopilot keeps its distance and overtakes, reading `ctx.traffic`), `ctx.truck` = Group in the cockpit scene (truck space: origin on the ground under the centre, −Z forward), `ctx.truckExterior` = Group in the outside scene at the same pose. `src/core/dims.js` fixes eye point, wheel, dash, hood, roof, mirrors, windshield surface `windshieldPoint(u,v)` and wipers. Shared by cockpit, glass and camera: do not deviate.
+
+## Modules
+Each exports `async function create(ctx)` returning `{ update(simDt, realDt)?, prewarm?() }`. simDt is 0 when paused. `ctx.quality` (see QUALITY in main.js) has per-feature multipliers; honour yours. `ctx.settings`, `ctx.state.time` (hours), `ctx.state.mode` 'menu'|'drive'|'paused', `ctx.state.skyJump` (increments when time/storm jump: reset temporal history), `ctx.bus`.
+
+| module | files |
+|---|---|
+| sky | src/sky/* |
+| ground | src/ground/* |
+| road | src/road/* |
+| props | src/props/* |
+| cockpit | src/car/cockpit*.js |
+| glass | src/car/glass*.js |
+| fx | src/fx/* |
+| audio | src/audio/* |
+| ui | src/ui/* |
+
+Modules can be loaded alone with `only=<name>`; a fallback sky and ground are supplied automatically. A module that fails to load is logged and skipped, so the rest of the game still runs.
+
+## Seeing your work
+`node tools/shot.mjs --out shots/<module>-x.png --q "only=ground&tod=18.5&storm=12" --settle 60 --perf` renders headlessly on the real GPU and prints console errors. Params: `tod` hour, `storm` km to the front (negative = inside it, e.g. −3), `speed` m/s start speed, `auto=1` autopilot, `yaw`,`pitch` radians look offset (yaw + = left), `cam=x,y,z` camera offset from the truck in world axes, `z` start world z, `q` low|medium|high|ultra, `fov`, `mode=menu`, `ui=0`, `tornado=1`, `flow`. `--eval "<js>"` runs in the page (`window.__game` = ctx) then `--after N` frames; `--seq "q1;;q2"` several shots in one browser; `python tools/sheet.py out.png a.png b.png …` makes a contact sheet. Test mode is deterministic at 60 steps/s. `shots/` is ignored by git.
+
+Bus events from the core: `start {rolling}`, `mode {mode, from}`, `settings {patch, settings}`, `needsReload`, `reset`, `cruise`, `autopilot`, `control`, `impact`, `crash {speed, x, z, stalled}` (a hit above 6 m/s; above 12 m/s the engine stalls for a few seconds, `car.engineOn` false), `newstorm`, `rebase`, `resize`, `struggling {fps, quality}` (slow even at half resolution), `gamepad:menu {kind, handled}` (Start or A in a menu; set `handled` to take over).
+
+Settings live in localStorage under one key with a `version`; `?settings=<JSON>` in the address overrides them where storage is blocked. `autoQuality` stays true until the player picks a level (src/core/quality.js guesses one). Adaptive resolution is src/core/adaptive.js.
+
+After adding or removing a source file run `node tools/preload.mjs`, which refreshes the modulepreload list in index.html.
+
+## Shader rules (ANGLE/D3D)
+Use `textureLod`/`texelFetch` inside loops and branches, never implicit-derivative `texture2D` there. Keep loops bounded by constants. No `inverse()`-heavy per-pixel work. Zero console errors or warnings that you cause. No Math.random at runtime for placement: use `hash()`.
+
+## Budget
+Reference: RTX 4070 Ti at 1600×900 'high'; whole frame ≤ 8 ms, many players have a quarter of that GPU, so scale well with `ctx.quality`. CPU per module update ≤ 0.5 ms average, no per-frame allocation storms, no hitches when new tiles stream in (spread work over frames).

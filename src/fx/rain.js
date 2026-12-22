@@ -58,9 +58,11 @@ void main(){
 const FRAG = /* glsl */`
 varying vec4 vCol; varying vec2 vQ;
 void main(){
-  float e = 1.0 - vQ.x*vQ.x; if (min(e, min(vQ.y, 1.0 - vQ.y)) <= 0.0) discard;
 #ifdef COVERAGE
   vec2 h = 1.0/max(vec2(length(vec2(dFdx(vQ.x), dFdy(vQ.x))), 2.0*length(vec2(dFdx(vQ.y), dFdy(vQ.y)))), 1e-4), c = vec2(vQ.x, vQ.y*2.0 - 1.0)*h;  /* half size and place in pixels */
+#endif
+  float e = 1.0 - vQ.x*vQ.x; if (min(e, min(vQ.y, 1.0 - vQ.y)) <= 0.0) discard;
+#ifdef COVERAGE
   vec2 k = clamp(min(c + 0.5, h) - max(c - 0.5, -h), 0.0, 1.0); e *= k.x*k.y;
 #endif
   gl_FragColor = vCol*(e*smoothstep(0.0, 0.3, vQ.y)*smoothstep(1.0, 0.7, vQ.y)*1.35);

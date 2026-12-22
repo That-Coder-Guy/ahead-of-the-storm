@@ -10,22 +10,26 @@ const HIDE = [0.016, 0.0145, 0.0135], HOOF = [0.05, 0.042, 0.035], MUZZLE = [0.0
 /** pose: 'stand' | 'graze' | 'lie' */
 function cowField(pose) {
   const lie = pose === 'lie', dy = lie ? -0.62 : 0; const graze = pose === 'graze';
-  const neckA = [0, 1.12 + dy, -0.62], head = graze ? [0, 0.46, -1.42] : [0, 1.30 + dy, -1.32], nose = graze ? [0, 0.12, -1.62] : [0, 1.08 + dy, -1.64];
+  const ny = 1.12 + dy, hy = graze ? 0.46 : 1.30 + dy, hz = graze ? -1.42 : -1.32, my = graze ? 0.12 : 1.08 + dy, mz = graze ? -1.62 : -1.64; // neck, head, muzzle
+  const ey = hy + (graze ? 0.10 : 0.07), ez = hz + (graze ? 0.12 : 0.05);
   return (x, y, z) => {
     const ax = Math.abs(x);
     // barrel, deep chest, hips, belly
     let d = ellipsoid(x, y, z, 0, 0.95 + dy, 0.05, 0.40, 0.46, 0.90); d = smin(d, ellipsoid(x, y, z, 0, 0.95 + dy, -0.55, 0.32, 0.46, 0.42), 0.22); d = smin(d, ellipsoid(x, y, z, 0, 1.06 + dy, 0.68, 0.30, 0.36, 0.40), 0.2);
     d = smin(d, cone(x, y, z, 0, 1.31 + dy, -0.5, 0, 1.33 + dy, 0.78, 0.09, 0.08), 0.18); // topline: Angus are flat-backed
     d = smin(d, cone(ax, y, z, 0.17, 1.24 + dy, 0.72, 0.19, 1.0 + dy, 0.92, 0.1, 0.12), 0.14); // hooks and pins
-    d = smin(d, cone(x, y, z, ...neckA, ...head, 0.31, 0.17, 0.66), 0.2); d = smin(d, cone(x, y, z, 0, 0.78 + dy, -0.86, 0, graze ? 0.75 : 0.98 + dy, -1.05, 0.15, 0.10, 0.55), 0.2); // brisket
-    d = smin(d, cone(x, y, z, ...head, ...nose, 0.14, 0.098, 0.88), 0.07); d = smin(d, cone(x, y, z, head[0], head[1] + 0.06, head[2] + 0.05, head[0], head[1] - 0.05, head[2] - 0.12, 0.135, 0.11, 0.9), 0.06);
-    const ey = head[1] + (graze ? 0.10 : 0.07), ez = head[2] + (graze ? 0.12 : 0.05); d = smin(d, cone(ax, y, z, 0.11, ey, ez, 0.28, ey - 0.03, ez + 0.05, 0.045, 0.028), 0.03); // ears
-    if (!lie) for (const [lx, lz, f] of [[0.17, -0.55, 1], [0.18, 0.70, 0]]) {
-      const kz = f ? lz - 0.02 : lz + 0.16; const st = (x > 0) === !!f ? 0.05 : -0.05; // slightly staggered stance
+    // parts too far away to blend in are left out, which changes nothing: smin(d, e, k) = d where e > d + k
+    if ((z + 0.3) * 0.55 < d + 0.2) {
+      d = smin(d, cone(x, y, z, 0, ny, -0.62, 0, hy, hz, 0.31, 0.17, 0.66), 0.2); d = smin(d, cone(x, y, z, 0, 0.78 + dy, -0.86, 0, graze ? 0.75 : 0.98 + dy, -1.05, 0.15, 0.10, 0.55), 0.2); // brisket
+      d = smin(d, cone(x, y, z, 0, hy, hz, 0, my, mz, 0.14, 0.098, 0.88), 0.07); d = smin(d, cone(x, y, z, 0, hy + 0.06, hz + 0.05, 0, hy - 0.05, hz - 0.12, 0.135, 0.11, 0.9), 0.06);
+      d = smin(d, cone(ax, y, z, 0.11, ey, ez, 0.28, ey - 0.03, ez + 0.05, 0.045, 0.028), 0.03); // ears
+    }
+    if (!lie) { if (y - 1.08 < d + 0.1) for (let i = 0; i < 2; i++) {
+      const f = i === 0, lx = f ? 0.17 : 0.18, lz = f ? -0.55 : 0.70, kz = f ? lz - 0.02 : lz + 0.16; const st = (x > 0) === f ? 0.05 : -0.05; // slightly staggered stance
       d = smin(d, cone(ax, y, z, lx, f ? 0.78 : 0.88, lz, lx, 0.47, kz + st, f ? 0.15 : 0.20, 0.07), 0.1); d = smin(d, cone(ax, y, z, lx, 0.47, kz + st, lx, 0.10, (f ? lz : lz + 0.08) + st, 0.065, 0.052), 0.03); d = smin(d, cone(ax, y, z, lx, 0.08, (f ? lz : lz + 0.08) + st, lx, 0.03, (f ? lz : lz + 0.08) - 0.04 + st, 0.06, 0.07), 0.03);
-    } else { d = smin(d, cone(ax, y, z, 0.24, 0.16, -0.6, 0.27, 0.09, -0.95, 0.12, 0.07), 0.08); d = smin(d, cone(ax, y, z, 0.32, 0.2, 0.62, 0.42, 0.10, 0.2, 0.16, 0.07), 0.1); d = Math.max(d, 0.01 - y); }
+    } } else { d = smin(d, cone(ax, y, z, 0.24, 0.16, -0.6, 0.27, 0.09, -0.95, 0.12, 0.07), 0.08); d = smin(d, cone(ax, y, z, 0.32, 0.2, 0.62, 0.42, 0.10, 0.2, 0.16, 0.07), 0.1); d = Math.max(d, 0.01 - y); }
     if (!lie) d = smin(d, ellipsoid(x, y, z, 0, 0.62, 0.52, 0.13, 0.12, 0.17), 0.1);
-    d = smin(d, cone(x, y, z, 0, 1.27 + dy, 1.05, 0, lie ? 0.25 : 0.62, 1.16, 0.035, 0.022), 0.05); d = smin(d, cone(x, y, z, 0, lie ? 0.25 : 0.62, 1.16, 0, lie ? 0.12 : 0.40, 1.15, 0.03, 0.045), 0.02);
+    if (1 - z < d + 0.05) { d = smin(d, cone(x, y, z, 0, 1.27 + dy, 1.05, 0, lie ? 0.25 : 0.62, 1.16, 0.035, 0.022), 0.05); d = smin(d, cone(x, y, z, 0, lie ? 0.25 : 0.62, 1.16, 0, lie ? 0.12 : 0.40, 1.15, 0.03, 0.045), 0.02); }
     return d;
   };
 }
@@ -55,8 +59,9 @@ const blendAngle = (a, b, t) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a))
 const RANGE = 1700, DETAIL = 130; // m
 
 /** Position is a pure function of how close the gust front is, so herds are right after any time jump. */
-export function createHerds(ctx) {
-  const mat = cattleMaterial(), pools = ['stand', 'graze', 'lie'].map(p => [new Pool(ctx, cow(p, 0.036), mat, 70, { near: true, far: true, name: 'props:cow' }), new Pool(ctx, cow(p, 0.1), mat, 160, { name: 'props:cow-far' })]);
+export async function createHerds(ctx, pause) {
+  const mat = cattleMaterial(), pools = [];
+  for (const p of ['stand', 'graze', 'lie']) { await pause(); pools.push([new Pool(ctx, cow(p, 0.036), mat, 70, { near: true, far: true, name: 'props:cow' }), new Pool(ctx, cow(p, 0.1), mat, 160, { name: 'props:cow-far' })]); }
   function moveCow(c, s, calm, dt) {
     const k = -3600 + c.lag * 1300, a = ss(k, k + 2000, s) * calm, tail = ss(k + 1700, k + 2300, s) * calm; // walk to the fence, then turn tail to the storm
     const x = c.ax + (c.bx - c.ax) * a, z = c.az + (c.bz - c.az) * a, moved = Math.hypot(x - c.x, z - c.z), speed = dt > 0 && moved < 5 ? moved / dt : 0;

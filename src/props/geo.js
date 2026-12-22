@@ -97,36 +97,42 @@ export function cone(px, py, pz, ax, ay, az, bx, by, bz, ra, rb, sx = 1) {
   px /= sx; ax /= sx; bx /= sx;
   const dx = bx - ax, dy = by - ay, dz = bz - az, qx = px - ax, qy = py - ay, qz = pz - az;
   const t = Math.min(1, Math.max(0, (qx * dx + qy * dy + qz * dz) / (dx * dx + dy * dy + dz * dz)));
-  return (Math.hypot(qx - dx * t, qy - dy * t, qz - dz * t) - (ra + (rb - ra) * t)) * Math.min(1, sx);
+  const x = qx - dx * t, y = qy - dy * t, z = qz - dz * t; return (Math.sqrt(x * x + y * y + z * z) - (ra + (rb - ra) * t)) * Math.min(1, sx); // Math.hypot is ten times slower
 }
 export function ellipsoid(px, py, pz, cx, cy, cz, rx, ry, rz) {
-  const x = (px - cx) / rx, y = (py - cy) / ry, z = (pz - cz) / rz, k = Math.hypot(x, y, z);
-  return (k - 1) * Math.min(rx, ry, rz) * (k > 1 ? 1 : 1);
+  const x = (px - cx) / rx, y = (py - cy) / ry, z = (pz - cz) / rz, k = Math.sqrt(x * x + y * y + z * z);
+  return (k - 1) * Math.min(rx, ry, rz);
 }
-/** mesh the zero set of f inside [min,max] with cell size h. paint(x,y,z) → {mat,col} */
+/** mesh the zero set of f inside [min,max] with cell size h. paint(x,y,z) → {mat,col}. f must be close to a distance: blocks
+    of samples too far from the surface to touch it only get their sign. */
 export function surfaceNets(f, min, max, h, paint) {
   const nx = Math.ceil((max[0] - min[0]) / h) + 1, ny = Math.ceil((max[1] - min[1]) / h) + 1, nz = Math.ceil((max[2] - min[2]) / h) + 1;
   const F = new Float32Array(nx * ny * nz), id = (i, j, k) => i + nx * (j + ny * k);
-  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) F[id(i, j, k)] = f(min[0] + i * h, min[1] + j * h, min[2] + k * h);
+  const fill = (I, J, K, B) => { // B³ samples; tapering makes f a little steeper than a distance
+    const mid = (B - 1) / 2, d = f(min[0] + (I + mid) * h, min[1] + (J + mid) * h, min[2] + (K + mid) * h);
+    if (B > 1 && Math.abs(d) < h * (B + 1) / 2 * Math.sqrt(3) * 1.25) { for (let q = 0, b = B / 2; q < 8; q++) { const i = I + (q & 1) * b, j = J + (q >> 1 & 1) * b, k = K + (q >> 2) * b; if (i < nx && j < ny && k < nz) fill(i, j, k, b); } return; }
+    for (let k = K; k < Math.min(K + B, nz); k++) for (let j = J; j < Math.min(J + B, ny); j++) for (let i = I; i < Math.min(I + B, nx); i++) F[id(i, j, k)] = d;
+  };
+  for (let k = 0; k < nz; k += 8) for (let j = 0; j < ny; j += 8) for (let i = 0; i < nx; i += 8) fill(i, j, k, 8);
   const V = new Int32Array(nx * ny * nz).fill(-1), g = new Geo();
   const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
-  const c = new Float32Array(8);
-  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
-    let mask = 0; for (let q = 0; q < 8; q++) { c[q] = F[id(i + (q & 1), j + (q >> 1 & 1), k + (q >> 2))]; if (c[q] < 0) mask |= 1 << q; }
-    if (mask === 0 || mask === 255) continue;
+  const c = new Float32Array(8), O = [0, 1, 2, 3, 4, 5, 6, 7].map(q => id(q & 1, q >> 1 & 1, q >> 2));
+  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0, o = id(0, j, k); i < nx - 1; i++, o++) {
+    let mask = 0; for (let q = 0; q < 8; q++) if (F[o + O[q]] < 0) mask |= 1 << q;
+    if (mask === 0 || mask === 255) continue; for (let q = 0; q < 8; q++) c[q] = F[o + O[q]];
     let x = 0, y = 0, z = 0, n = 0;
     for (const [a, b] of E) { if ((c[a] < 0) === (c[b] < 0)) continue; const t = c[a] / (c[a] - c[b]); x += (a & 1) + ((b & 1) - (a & 1)) * t; y += (a >> 1 & 1) + ((b >> 1 & 1) - (a >> 1 & 1)) * t; z += (a >> 2) + ((b >> 2) - (a >> 2)) * t; n++; }
     x = min[0] + (i + x / n) * h; y = min[1] + (j + y / n) * h; z = min[2] + (k + z / n) * h;
     const e = h * 0.35; const gx = f(x + e, y, z) - f(x - e, y, z), gy = f(x, y + e, z) - f(x, y - e, z), gz = f(x, y, z + e) - f(x, y, z - e);
     const s = paint(x, y, z); g.use(s.mat, s.col, s.part || 0);
-    V[id(i, j, k)] = g.vert(x, y, z, gx, gy, gz, z, y);
+    V[o] = g.vert(x, y, z, gx, gy, gz, z, y);
   }
   const quad = (a, b, d, e, flip) => { if (a < 0 || b < 0 || d < 0 || e < 0) return; if (flip) g.i.push(a, d, b, b, d, e); else g.i.push(a, b, d, b, e, d); };
-  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
-    const s = F[id(i, j, k)] < 0;
-    if (s !== F[id(i + 1, j, k)] < 0) quad(V[id(i, j - 1, k - 1)], V[id(i, j, k - 1)], V[id(i, j - 1, k)], V[id(i, j, k)], !s);
-    if (s !== F[id(i, j + 1, k)] < 0) quad(V[id(i - 1, j, k - 1)], V[id(i, j, k - 1)], V[id(i - 1, j, k)], V[id(i, j, k)], s);
-    if (s !== F[id(i, j, k + 1)] < 0) quad(V[id(i - 1, j - 1, k)], V[id(i, j - 1, k)], V[id(i - 1, j, k)], V[id(i, j, k)], !s);
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1, o = id(1, j, k), X = 1, Y = nx, Z = nx * ny; i < nx - 1; i++, o++) {
+    const s = F[o] < 0;
+    if (s !== F[o + X] < 0) quad(V[o - Y - Z], V[o - Z], V[o - Y], V[o], !s);
+    if (s !== F[o + Y] < 0) quad(V[o - X - Z], V[o - Z], V[o - X], V[o], s);
+    if (s !== F[o + Z] < 0) quad(V[o - X - Y], V[o - Y], V[o - X], V[o], !s);
   }
   return g;
 }

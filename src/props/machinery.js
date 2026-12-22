@@ -27,11 +27,11 @@ const PUMP_VERT = /* glsl */`{
 export function createMachinery(ctx) {
   const mills = new Pool(ctx, B.windmillHead(), propMaterial({ name: 'props:windmill', vertexLocal: MILL_VERT }), 12, { near: true, far: true });
   const pumps = new Pool(ctx, B.pumpjack(), propMaterial({ name: 'props:pumpjack', vertexPars: 'vec2 rotYZ(vec2 v, float c, float s){ return vec2(v.x*c + v.y*s, v.y*c - v.x*s); }', vertexLocal: PUMP_VERT }), 10, { near: true, far: true });
-  const blades = new LineBatch(ctx, 420, 1, 'props:turbines', 0); let time = 0;
+  const blades = new LineBatch(ctx, 420, 1, 'props:turbines', 0); let time = 0; const air = [0, 0];
   const WHITE = [0.62, 0.63, 0.63], FAR = 40000;
 
   function turbine(t, dt) {
-    const [wx, wz] = ctx.storm.windAt(t.z), want = Math.atan2(wx, wz); if (t.yaw === null) t.yaw = want;
+    const [wx, wz] = ctx.storm.windAt(t.z, air), want = Math.atan2(wx, wz); if (t.yaw === null) t.yaw = want;
     t.yaw += Math.max(-0.03 * dt, Math.min(0.03 * dt, turn(t.yaw, want))); t.ph += dt * t.rpm * TAU / 60; // nacelles slew slowly
     const sx = Math.sin(t.yaw), cz = Math.cos(t.yaw), hy = t.y + t.H, hx = t.x - sx * 4.5, hz = t.z - cz * 4.5; // rotor upwind of the tower
     blades.add(t.x, t.y, t.z, t.x, hy, t.z, 2.2, 1.35, WHITE, 0.5, FAR);
@@ -47,7 +47,7 @@ export function createMachinery(ctx) {
       time += dt; const { x: cx, z: cz } = ctx.car; mills.begin(); pumps.begin(); blades.begin();
       for (const S of sections.values()) {
         for (const m of S.mills) {
-          if (Math.hypot(m.x - cx, m.z - cz) > 2500) continue; const [wx, wz] = ctx.storm.windAt(m.z), v = Math.hypot(wx, wz);
+          if (Math.hypot(m.x - cx, m.z - cz) > 2500) continue; const [wx, wz] = ctx.storm.windAt(m.z, air), v = Math.hypot(wx, wz);
           const want = Math.atan2(-wx, -wz) + Math.sin(time * 0.31 + m.seed * 9) * 0.12; if (!m.set) { m.set = true; m.yaw = want; }
           m.yaw += turn(m.yaw, want) * Math.min(1, dt * (0.2 + v * 0.05)); m.spin += dt * Math.min(v * 0.62, 9.5) * (0.85 + 0.15 * Math.sin(time * 0.7 + m.seed * 5));
           mills.add(m.x, m.y, m.z, basis(m.yaw, m.s), m.seed, m.wear, 0, m.spin % TAU);

@@ -126,7 +126,7 @@ vec3 shadeCabin(Surface s, vec3 P, vec3 V){
   vec3 N = s.normal, c = s.albedo*(1.0 - s.metalness), F0 = mix(vec3(0.04*s.specular), s.albedo, s.metalness); float NoV = max(abs(dot(N, V)), 1e-3);
   vec3 eb = envBRDF(F0, s.roughness, NoV); vec3 col = c*ambientDiffuse(P, N);
   if (gSpec > 0.0) col += ambientSpecular(P, reflect(-V, N), s.roughness)*eb*gSpec;
-  if (dot(N, uKeyDir) > 0.0) { float sh = shadowMaps(P, N)*vCloud; if (sh > 0.0) col += directLight(s, V, uKeyDir, uKeyColor*sh); }
+  if (dot(N, uKeyDir) > 0.0) { float sh = vCloud > 0.0 ? vCloud*shadowMaps(P, N) : 0.0; if (sh > 0.0) col += directLight(s, V, uKeyDir, uKeyColor*sh); }
   if (dot(uFlashI, vec4(1.0)) > 0.0) col += (c/PI + eb*0.25)*flashInCab(P, N)*s.ao;
   return col;
 }

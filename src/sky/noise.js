@@ -43,11 +43,13 @@ export function createCloudNoise(renderer, size = 128) {
   const t = rt.texture;
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = false;
   const uZ = { value: 0 }, pass = new Pass(FRAG, { uZ });
-  for (let z = 0; z < size; z++) {
-    uZ.value = (z + 0.5) / size;
-    if (z === size - 1) t.generateMipmaps = true;    // build the mip chain once, after the last slice
-    pass.render(renderer, rt, z);
-  }
-  pass.material.dispose();
+  Pass.later.push(() => {
+    for (let z = 0; z < size; z++) {
+      uZ.value = (z + 0.5) / size;
+      if (z === size - 1) t.generateMipmaps = true;    // build the mip chain once, after the last slice
+      pass.render(renderer, rt, z);
+    }
+    pass.material.dispose();
+  });
   return t;
 }

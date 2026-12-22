@@ -52,7 +52,7 @@ const WORLD = /* glsl */`
   vec3 alb = part < 0.5 ? stem : part < 1.5 ? leaf : fl*mix(0.75, 1.1, tint);
   float wet = stormWet(p); alb *= mix(1.0, 0.72, wet);
   float over = smoothstep(0.5, 1.0, v.y/max(l.h, 0.1));
-  float Ly = max(uKeyDir.y, 0.0) + 0.16, sun = exp(-0.62*(1.0 - over)/Ly)*shadowMaps(P, vec3(0.0, 1.0, 0.0))*cloudShadow(P);
+  float Ly = max(uKeyDir.y, 0.0) + 0.16, sun = exp(-0.62*(1.0 - over)/Ly)*cloudShadow(P); if (sun > 0.0) sun *= shadowMaps(P, vec3(0.0, 1.0, 0.0));
   vCol = applyFog(grassShade(alb, normalize(vec3(ld.x*sin(ang), 1.0, ld.y*sin(ang))), N, 0.55, 0.8, sun, mix(0.35, 1.0, over), 0.6 + wet, flashIrradiance(P, vec3(0.0, 1.0, 0.0)), P, Vv), P);
 `;
 

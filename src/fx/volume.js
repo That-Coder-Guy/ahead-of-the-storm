@@ -235,7 +235,8 @@ export function createVolume(ctx, noise3) {
     return { texture: whole.soft.texture, tiles: main.un.uTiles.value, rect: main.un.uRect.value, count };
   };
   const sky = ctx.pipeline.sky, drawSky = sky.render; sky.render = (...a) => { drawSky.apply(sky, a); render(main, U.tExterior.value.renderTarget); };
-  ctx.scene.onBeforeRender = (r, scene, camera, target) => { if (camera !== ctx.pipeline.rearCam || !rear.mesh.visible) return; render(rear, target); r.setRenderTarget(target); };
+  const before = ctx.scene.onBeforeRender; // the grass has work here too
+  ctx.scene.onBeforeRender = (r, scene, camera, target) => { before.call(scene, r, scene, camera, target); if (camera !== ctx.pipeline.rearCam || !rear.mesh.visible) return; render(rear, target); r.setRenderTarget(target); };
 
   // ---- per-view setup
   function aim(v, cam, tanY, aspect, pitch, moist) {

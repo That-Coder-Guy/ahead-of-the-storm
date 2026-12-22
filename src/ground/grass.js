@@ -180,7 +180,7 @@ ${ARC}
     alb = mix(alb, stand, melt*0.92); T = normalize(mix(T, normalize(vec3(wind.x, 1.35 + cos(length(wind))*0.4, wind.y)), melt));
     sun = mix(sun, mix(Sy/(Sy + Vy), 1.0, 0.6*down)*lift, melt); ao = mix(ao, mix(0.92, 0.55, sat(Vy*1.4))*(1.0 + clump*0.3)*lift, melt); thru = mix(thru, 0.75*e_.w, melt);
   }
-  sun *= shadowMaps(at, vec3(0.0, 1.0, 0.0))*e_.y;
+  sun *= e_.y; if (sun > 0.0) sun *= shadowMaps(at, vec3(0.0, 1.0, 0.0));
   float gloss = mix((dry ? 0.5 : 1.0) + 1.2*wet, 0.7 + wet, melt);
   vCol = grassShade(alb, T, N, mean, thru, sun, ao, gloss, d_.y*vec3(0.74, 0.84, 1.0), at, Vv)*exp(-uHaze*d3 - d_.x) + unpackColour(C.w);
 `,

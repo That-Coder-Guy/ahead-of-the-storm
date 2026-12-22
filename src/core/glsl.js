@@ -199,7 +199,7 @@ vec3 gBeam0 = vec3(0.0), gBeam1 = vec3(0.0), gLamp0 = vec3(0.0), gLamp1 = vec3(0
 /* Everything that lights a surface. V points to the camera. Returns radiance, no fog. */
 vec3 shadeSurface(Surface s, vec3 P, vec3 V){
   vec3 c = vec3(0.0);
-  if (s.sss > 0.0 || dot(s.normal, uKeyDir) > 0.0) c = directLight(s, V, uKeyDir, uKeyColor*(shadowMaps(P, s.normal)*cloudShadow(P)));
+  if (s.sss > 0.0 || dot(s.normal, uKeyDir) > 0.0) { float sh = cloudShadow(P); if (sh > 0.0) c = directLight(s, V, uKeyDir, uKeyColor*(sh*shadowMaps(P, s.normal))); }
   vec3 F0 = mix(vec3(0.04*s.specular), s.albedo, s.metalness); float NoV = max(abs(dot(s.normal, V)), 1e-3);
   vec3 diff = s.albedo*(1.0 - s.metalness);
   c += diff*ambientDiffuse(P, s.normal)*s.ao;

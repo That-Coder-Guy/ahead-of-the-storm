@@ -149,13 +149,13 @@ export class TileLayer {
     for (let j = j0; j <= j1; j++) {
       const mz = (j + 0.5) * S, rx = roadX(mz);
       for (let i = i0; i <= i1; i++) {
-        const mx = (i + 0.5) * S, d = Math.hypot(mx - cx, mz - cz), u = Math.abs(mx - rx), verge = this.vergeReach > 1 && u < 13, k = verge ? this.vergeReach : 1;
+        const mx = (i + 0.5) * S, dx = mx - cx, dz = mz - cz, d = Math.sqrt(dx * dx + dz * dz), u = Math.abs(mx - rx), verge = this.vergeReach > 1 && u < 13, k = verge ? this.vergeReach : 1;
         if (d - half > out1 * k || d + half < in0 || u + half < ROAD.shoulderHalf - 0.6) continue;
         const v = 1.3 + 0.02 * d; if (out(mx - origin.x, mz - origin.z, S / 2 + LEAN, v)) continue;
         const turn = Math.floor(hash(i, j, 77) * 8), seed = hash(i, j, 78), at = centres[turn], x0 = i * S - cx, z0 = j * S - cz, tx = i * S - origin.x, tz = j * S - origin.z, w = turn + (verge ? 8 : 0);
         for (let c = 0; c < C; c++) {
           const x = at[c * 2], z = at[c * 2 + 1], ax = Math.abs(x0 + x), az = Math.abs(z0 + z);
-          const near = Math.hypot(Math.max(ax - e, 0), Math.max(az - e, 0)), far = Math.hypot(ax + e, az + e);
+          const nx = Math.max(ax - e, 0), nz = Math.max(az - e, 0), near = Math.sqrt(nx * nx + nz * nz), far = Math.sqrt((ax + e) * (ax + e) + (az + e) * (az + e));
           const want = ss(in0, in1, far) * (1 - ss(out0 * k, out1 * k, near)) * 1.15 * detail; if (want <= 0) continue;
           const m = need[c][Math.min(64, Math.ceil(want * 64))]; if (!m || Math.abs(x0 + x + cx - rx) + e < ROAD.pavedHalf || (C > 1 && out(tx + x, tz + z, e + LEAN, v))) continue;
           for (let q = 0, f = ranks[c].first; q < m && n < max; q++) { const b = n++ * 4; a[b] = tx; a[b + 1] = tz; a[b + 2] = (f + q) * chunk * 16 + w; a[b + 3] = seed; }

@@ -102,8 +102,8 @@ export function createAtmosphere(ctx) {
   const lut = { tTrans: { value: trans.texture }, tMulti: { value: multi.texture } };
   const head = SKY_LIB + ATMOS_GLSL;
   const uE = { value: new THREE.Vector2(SUN_E0, 0) };
-  new Pass(head + transFrag, { tTrans: { value: null }, tMulti: { value: null }, ...U }).render(ctx.renderer, trans);
-  new Pass(head + multiFrag, { ...U, tTrans: lut.tTrans, tMulti: { value: null } }).render(ctx.renderer, multi);
+  const transPass = new Pass(head + transFrag, { tTrans: { value: null }, tMulti: { value: null }, ...U }), multiPass = new Pass(head + multiFrag, { ...U, tTrans: lut.tTrans, tMulti: { value: null } });
+  Pass.later.push(() => { transPass.render(ctx.renderer, trans); multiPass.render(ctx.renderer, multi); at[0] = 9; }); // whatever was drawn from the empty tables is void
   const viewPass = new Pass(head + viewFrag, { ...U, ...lut, uE }, { name: 'atmosphere' });
   U.tSkyView.value = view.texture;
 

@@ -141,10 +141,9 @@ export function createPipeline(ctx) {
       if (p == clamp(p, 0.0, 1.0)) for (int i = uSlices - 1; i >= 0; i--) { vec2 cell = vec2(mod(float(i), uTilesM.x), floor(float(i)/uTilesM.x + 0.001)); vec4 v = textureLod(tMain, clamp((cell + p)/uTilesM, cell/uTilesM + px, (cell + 1.0)/uTilesM - px), 0.0); c = v.rgb + c*(1.0 - v.a); }
       gl_FragColor = vec4(c, 1.0); }`,
     { ...U, tMain: { value: BLACK }, uRectM: { value: new THREE.Vector4(-1, -1, 1, 1) }, uTilesM: { value: new THREE.Vector2(1, 1) }, uSlices: { value: 0 }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-fill' });
-  const fillRT = makeRT(96, 54); let weather = null;
+  const fillRT = makeRT(96, 54);
   function paintFill() {
-    if (!weather) { weather = { visible: false }; scene.traverse(o => { if (o.material?.name === 'fx:volume') weather = o; }); }
-    const F = fill.uniforms, v = weather.visible && weather.material.uniforms; F.uSlices.value = v ? v.uCounts.value.x : 0; if (v) { F.tMain.value = v.tMain.value; F.uRectM.value = v.uRectM.value; F.uTilesM.value = v.uTilesM.value; }
+    const F = fill.uniforms, v = pipe.weather?.(); F.uSlices.value = v ? v.count : 0; if (v) { F.tMain.value = v.texture; F.uRectM.value = v.rect; F.uTilesM.value = v.tiles; } // rain and dust, from fx/volume.js
     fill.render(renderer, fillRT);
   }
   const stamp = new Pass(/* glsl */`uniform sampler2D tHidden, tFill; void main(){ if (textureLod(tHidden, vUv, 0.0).r < 0.5) discard; gl_FragColor = vec4(textureLod(tFill, vUv, 0.0).rgb, 1.0); }`, { tHidden: U.tHidden, tFill: { value: fillRT.texture } }, { name: 'occluder-stamp' });
@@ -171,7 +170,7 @@ export function createPipeline(ctx) {
 
   // ---------------------------------------------------------------- targets
   let ext, main, W = 1, H = 1;
-  const rw = ctx.quality.mirror ? 1024 : 512, rearRaw = makeRT(rw, rw / 4, { depth: true, samples: 2 }), rear = makeRT(rw, rw / 4, { mips: true });
+  const rw = ctx.quality.mirror ? 1024 : 512, rearRaw = makeRT(rw, rw / 4, { depth: true, stencil: true, samples: 2 }), rear = makeRT(rw, rw / 4, { mips: true });
   U.tRear.value = rear.texture;
   const flip = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vec2(1.0 - vUv.x, vUv.y), 0.0).rgb, 1.0); }', { tSrc: { value: rearRaw.texture } }, { name: 'mirror-flip' });
   const rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 30000); rearCam.layers.enable(LAYER.MIRROR_ONLY);
@@ -197,7 +196,7 @@ export function createPipeline(ctx) {
       const w = Math.max(2, Math.round(s.x * pipe.scale)), h = Math.max(2, Math.round(s.y * pipe.scale));
       if (w === W && h === H && ext) return;
       W = w; H = h; ext?.dispose(); main?.dispose();
-      ext = makeRT(W, H, { depth: true, samples: ctx.quality.msaa, mips: true }); main = makeRT(W, H, { depth: true, samples: ctx.quality.msaa });
+      ext = makeRT(W, H, { depth: true, stencil: true, samples: ctx.quality.msaa, mips: true }); main = makeRT(W, H, { depth: true, samples: ctx.quality.msaa });
       U.tExterior.value = ext.texture; outline?.dispose(); hidden?.dispose(); const small = { type: THREE.UnsignedByteType, format: THREE.RedFormat }; outline = makeRT(W >> 1, H >> 1, small); hidden = makeRT(W >> 1, H >> 1, { ...small, min: THREE.NearestFilter, mag: THREE.NearestFilter }); U.tHidden.value = hidden.texture; post.resize(W, H, s.x, s.y);
       ctx.bus.emit('resize', { width: W, height: H });
     },
@@ -221,7 +220,7 @@ export function createPipeline(ctx) {
       } looked = looking;
       // the sky and the copy fill whatever is left open, so colours need no clearing. With samples it costs nothing and keeps the target compressed
       const wipe = ctx.quality.msaa > 0;
-      renderer.setRenderTarget(ext); renderer.clear(wipe, true, false);
+      renderer.setRenderTarget(ext); renderer.clear(wipe, true, true);
       renderer.render(scene, camera);
       renderer.setRenderTarget(main); renderer.clear(wipe, true, false);
       camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix();

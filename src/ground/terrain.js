@@ -40,7 +40,7 @@ const SURFACE = /* glsl */`
   }
   Stand st = standAt(l, w, N, V, dist, alb, (${MOTTLE} + (t2.r - 0.5)*0.40)*(1.0 + clump*CLUMP_TONE), tuft + clump*0.6);
   alb = st.alb; vec3 T = st.T; float low = st.low, seen = st.seen, ao = st.ao;
-  float geo = shadowMaps(P, N)*cloudShadow(P);
+  float geo = cloudShadow(P); if (geo > 0.0) geo *= shadowMaps(P, N);
   /* near the truck modelled blades stand on this surface: show the thatch between them instead */
   float under = uMirror > 0.5 ? 0.0 : (1.0 - smoothstep(uGrassFar*0.07, uGrassFar*0.30, dist))*smoothstep(0.08, 0.34, l.h);
   vec3 col0 = vec3(0.0);

@@ -14,8 +14,6 @@ import { createAdaptive, createGpuTimer, createPacer } from './core/adaptive.js'
 import { QUALITY, createLearner, gpuName, guessQuality } from './core/quality.js';
 import { Pass } from './core/pass.js';
 export { QUALITY };
-Pass.later = [];                         // jobs that draw a texture once: module hands them over instead of waiting for the driver (main draws them when their programs are ready)
-Pass.done = new WeakSet(); Pass.all.push = (push => function (p) { p.material.addEventListener('dispose', () => Pass.done.add(p.material)); return push.call(this, p); })(Pass.all.push); // passes whose work is over
 
 // ---------------------------------------------------------------- settings
 const DEFAULTS = {
@@ -188,7 +186,7 @@ async function boot() {
   compile();
   const bar = setInterval(() => { const l = renderer.info.programs, k = l.filter(p => p.isReady()).length; progress('Compiling shaders', 0.7 + 0.24 * k / Math.max(1, l.length)); }, 120);
   try { await Promise.all([ctx.scene, ctx.cockpit, passes].map(s => renderer.compileAsync(s, ctx.camera)).concat(waiting)); } catch (e) { console.warn('compileAsync', e); }
-  clearInterval(bar); for (const job of Pass.later) job();
+  clearInterval(bar); for (const job of Pass.later) job(); ctx.state.skyJump++; // a sky drawn before its tables existed starts over
   for (const n of names) { try { await ctx.modules[n]?.prewarm?.(); } catch (e) { console.error(`${n}.prewarm`, e); } }
   // wait for the graphics process without blocking the page: it works through everything the modules have queued up
   const gl = renderer.getContext(), drained = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); for (let k = 0; k < 1500; k++) { await (k < 40 ? turn() : new Promise(r => setTimeout(r, 4))); if (gl.clientWaitSync(f, 0, 0) !== gl.TIMEOUT_EXPIRED) break; } gl.deleteSync(f); };

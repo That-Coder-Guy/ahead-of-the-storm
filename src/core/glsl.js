@@ -21,10 +21,8 @@ vec2 hash22(vec2 p){ vec3 q = fract(vec3(p.xyx)*vec3(0.1031,0.1030,0.0973)); q +
 float ign(vec2 px){ return fract(52.9829189*fract(dot(px, vec2(0.06711056, 0.00583715)))); }
 
 /* Direction → uv for tDome, tIrr and tSkyView. Equirect, with v stretched so the horizon gets most of the texels. */
-vec2 dirToUV(vec3 d){
-  float e = asin(clamp(d.y, -1.0, 1.0))/(0.5*PI);
-  return vec2(atan(d.z, d.x)/(2.0*PI) + 0.5, 0.5 + 0.5*sign(e)*sqrt(abs(e)));
-}
+float riseToV(float y){ float e = asin(clamp(y, -1.0, 1.0))/(0.5*PI); return 0.5 + 0.5*sign(e)*sqrt(abs(e)); }
+vec2 dirToUV(vec3 d){ return vec2(atan(d.z, d.x)/(2.0*PI) + 0.5, riseToV(d.y)); }
 vec3 uvToDir(vec2 uv){
   float s = uv.y*2.0 - 1.0; float e = sign(s)*s*s*0.5*PI; float a = (uv.x - 0.5)*2.0*PI;
   return vec3(cos(e)*cos(a), sin(e), cos(e)*sin(a));

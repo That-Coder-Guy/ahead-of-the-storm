@@ -90,7 +90,7 @@ export function createForbs(q, uDetail) {
   const k = Math.min(1, 0.42 + 0.58 * q), fade = [FADE[0], FADE[1], FADE[2] * k, FADE[3] * k], { geometry, texture, plants } = build(Math.round(PER_TILE * Math.min(q, 1.2) * (q < 0.5 ? 0.5 : 1)));
   const material = vertexLit({ name: 'forbs', uniforms: { ...G, uDetail, tPlants: { value: texture }, uFade: { value: new THREE.Vector4(...fade) } }, pars: PARS, vertex: WORLD });
   const R = fade[3], max = 4096, attr = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage); geometry.setAttribute('aPlant', attr);
-  const mesh = new THREE.Mesh(geometry, material); mesh.frustumCulled = false; mesh.layers.set(LAYER.NO_MIRROR); mesh.renderOrder = 0;
+  const mesh = new THREE.Mesh(geometry, material); mesh.frustumCulled = false; mesh.layers.set(LAYER.NO_MIRROR); mesh.renderOrder = 0; geometry.instanceCount = 0;
   /** What can grow in a tile, remembered: x, z in the tile, 8·row + orientation, 1 − rank/bloom at best. Most tiles have no clover at all */
   const known = new Map(), growing = (i, j) => {
     const key = i * 100003 + j; let list = known.get(key); if (list) return list;

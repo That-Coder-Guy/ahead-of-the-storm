@@ -182,8 +182,9 @@ vec4 grassWind(vec2 p){
   vec2 W = stormWind(p); float v = length(W);
   /* waves are long across the wind, short along it, and ride on a slower, larger envelope */
   vec2 qa = q - uGustOff.xy, qb = q - uGustOff.zw;
-  float ga = LN(${uv(290, 12, 2.3, 'qa')}).r*0.62 + LN(${uv(1130, -20, 1, 'qa')} + 0.3).g*0.38;
-  float gb = LN(${uv(270, -9, 2.4, 'qb')}).r*0.45 + LN(${uv(118, 14, 3.4, 'qb')} + 0.7).r*0.27 + LN(${uv(1010, 25, 1, 'qb')}).g*0.28;
+  float ga = 0.0, gb = 0.0;
+  ${vertex ? 'if (g < 1.0)' : ''} ga = LN(${uv(290, 12, 2.3, 'qa')}).r*0.62 + LN(${uv(1130, -20, 1, 'qa')} + 0.3).g*0.38;
+  ${vertex ? 'if (g > 0.0)' : ''} gb = LN(${uv(270, -9, 2.4, 'qb')}).r*0.45 + LN(${uv(118, 14, 3.4, 'qb')} + 0.7).r*0.27 + LN(${uv(1010, 25, 1, 'qb')}).g*0.28;
   float n = mix(ga, gb, g); float wave = smoothstep(0.42, 0.62, n);
   float edge = exp(-pow((s + 150.0)/110.0, 2.0))*sat(uStorm.z*1.5);   /* the front itself: one hard shove */
   float vg = v*(0.45 + 0.95*wave) + 10.0*edge;

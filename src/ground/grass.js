@@ -100,7 +100,7 @@ ${TRUCK_GAP}
   vec2 bend = own*droop*(1.0 - 0.45*w.z) + w.xy*stiff*(0.75 + 0.5*rA) + shake*sin(uTime*(5.0 + 5.0*rB) + ph)*0.7;
   if (gap < 0.6) { vec2 away = normalize(p - uCarPos.xz + 1e-4); bend += away*0.9*(1.0 - smoothstep(0.0, 0.6, gap)); }
   vec3 root = vec3(p.x, groundHeight(p) - 0.015, p.y); float natural = wid*uBand.z*inversesqrt(uDetail), phase = mod(ph*1.7 + uTime*(11.0 + 6.0*rC), 6.2831853);
-  { vec3 to[3]; for (int i = 0; i < 3; i++) { vec3 T; float hy; to[i] = bladeAt(root, len, bend, shake, phase, length(w.xy)*stiff, float(i + 1)/3.0, T, hy); }
+  if (!visible(root)) { vec3 to[3]; for (int i = 0; i < 3; i++) { vec3 T; float hy; to[i] = bladeAt(root, len, bend, shake, phase, length(w.xy)*stiff, float(i + 1)/3.0, T, hy); }
     if (unseen(root, to[0], to[1], to[2], 1.5*max(natural*3.0, uPx*uBand.y*2.0*dist))) DROP }
 
   /* ---- colour */
@@ -217,25 +217,16 @@ export function createGrass(ctx) {
     return new TileLayer({ name: b.name, size: b.size, cells: b.cells, chunk, ranks, fade, order: i, vergeReach: i === 0 ? VERGE_REACH : 1, mask: b.name === 'rear' ? LAYER.MIRROR_ONLY : LAYER.NO_MIRROR, layer: attr => nursery.layer(b.name, segs, chunk, uniforms, BLADE, VERTEX, attr) }).addTo(group);
   };
   const blades = (lean ? BANDS.slice(0, 4) : BANDS).map(makeBand), bands = [...blades, createForbs(q, uDetail).addTo(group)];
-  // the rear-view camera of pipeline.js, posed here too because it is only moved while rendering
-  const rear = ctx.quality.mirror ? makeBand(REAR_BAND, 5) : null, rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 1000);
-  if (rear) ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
-  // just before the outside is drawn, when the shadows and the sky of this frame are ready
-  ctx.scene.onBeforeRender = (r, s, camera) => { if (camera === ctx.camera) nursery.sow(blades, camera); else if (rear && camera === ctx.pipeline.rearCam) nursery.sow([rear], camera); };
+  const rear = ctx.quality.mirror ? makeBand(REAR_BAND, 5) : null; if (rear) ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
+  const look = (camera, layers, x, z) => { frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse.copy(camera.matrixWorld).invert())); for (const b of layers) b.select(ctx.origin, x, z, frustum, uDetail.value); };
 
   return {
     bands, group, nursery,
     /** Share of the modelled blades that is drawn, 0.2..1. Cheap enough to change every frame; the remaining blades widen a little. */
     get detail() { return uDetail.value; }, set detail(v) { uDetail.value = Math.min(1, Math.max(0.2, v)); },
-    update(camera) {
-      const o = ctx.origin; camera.updateMatrixWorld();
-      frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-      for (const b of bands) b.select(o, camera.position.x + o.x, camera.position.z + o.z, frustum, uDetail.value);
-      if (rear) {
-        const c = ctx.car; rearCam.position.set(c.x - o.x, c.y + 1.62, c.z - o.z); rearCam.rotation.set(-0.02 - c.pitch, c.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld();
-        frustum.setFromProjectionMatrix(pv.multiplyMatrices(rearCam.projectionMatrix, rearCam.matrixWorldInverse.copy(rearCam.matrixWorld).invert()));
-        rear.select(o, c.x, c.z, frustum, uDetail.value);
-      }
-    },
+    update(camera) { camera.updateMatrixWorld(); look(camera, bands, camera.position.x + ctx.origin.x, camera.position.z + ctx.origin.z); },
+    /** just before the outside is drawn, when the shadows and the sky of this frame are ready */
+    sow(camera) { nursery.sow(blades, camera); },
+    lookBack(camera) { if (rear) { look(camera, [rear], ctx.car.x, ctx.car.z); nursery.sow([rear], camera); } },
   };
 }

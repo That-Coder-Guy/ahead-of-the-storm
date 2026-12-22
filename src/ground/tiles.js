@@ -40,6 +40,8 @@ bool offScreen(vec3 c, float reach){
 }
 uniform sampler2D tHidden;
 bool covered(vec2 q){ return all(lessThan(abs(q), vec2(1.0))) && textureLod(tHidden, q*0.5 + 0.5, 0.0).r > 0.5; }
+/* a point that is certainly in the picture */
+bool visible(vec3 c){ vec4 q = projectionMatrix*(viewMatrix*vec4(c, 1.0)); return q.w > 0.5 && all(lessThan(abs(q.xy), q.ww)) && (uMirror > 0.5 || textureLod(tHidden, q.xy/q.w*0.5 + 0.5, 0.0).r < 0.5); }
 /* no part of a stem can show that is \`wide\` metres across and passes through four points: all are beyond one edge of the picture or behind the solid cab */
 bool unseen(vec3 s0, vec3 s1, vec3 s2, vec3 s3, float wide){
   mat4 M = projectionMatrix*viewMatrix, q = mat4(M*vec4(s0, 1.0), M*vec4(s1, 1.0), M*vec4(s2, 1.0), M*vec4(s3, 1.0)); vec4 e = vec4(wide*projectionMatrix[1][1] + 0.02);
@@ -52,7 +54,7 @@ bool unseen(vec3 s0, vec3 s1, vec3 s2, vec3 s3, float wide){
 `;
 
 /** A chunk takes a block of 4 × plants/4 texels, ACROSS blocks stand side by side. BATCH chunks are one instance of the drawn mesh */
-const ACROSS = 504, BATCH = 16;
+const ACROSS = 512, BATCH = 16;
 export const PACK_GLSL = /* glsl */`
 uint packColour(vec3 c){ c = clamp(c, 0.0, 65000.0); float e = max(floor(log2(max(max(c.r, c.g), max(c.b, 1e-6)))) + 1.0, -15.0); uvec3 m = min(uvec3(c*exp2(9.0 - e) + 0.5), 511u); return m.r | m.g << 9u | m.b << 18u | uint(e + 15.0) << 27u; }
 vec3 unpackColour(uint v){ return vec3(uvec3(v, v >> 9u, v >> 18u) & 511u)*exp2(float(v >> 27u) - 24.0); }
@@ -91,16 +93,17 @@ ${plant.main}
     const sower = new THREE.Mesh(blocks, sow); sower.frustumCulled = false; this.scene.add(sower); Pass.all.push({ mesh: sower });
     const draw = new THREE.ShaderMaterial({
       name: 'grass-' + name, side: THREE.DoubleSide, fragmentShader: LIT_FRAGMENT,
-      uniforms: { ...own, uShape: { value: new THREE.Vector4(verts, segs, chunk, 0) }, tSown: { value: this.target.textures } },
+      uniforms: { ...own, uShape: { value: new THREE.Vector4(verts, segs, chunk, high) }, tSown: { value: this.target.textures } },
       vertexShader: `${WORLD_PARS}${PACK_GLSL}uniform highp usampler2D tSown[4]; uniform int uRow, uChunks; uniform vec4 uShape; centroid varying vec3 vCol;
 ${vertex.pars}
 void main(){
   vCol = vec3(0.0); gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-  int each = int(uShape.x), whole = int(uShape.z), plant = gl_VertexID/each, corner = gl_VertexID - plant*each, chunk = plant/whole; plant -= chunk*whole; chunk += gl_InstanceID*${BATCH};
+  /* whole divisions in floating point: integer ones are slow */
+  float id = float(gl_VertexID) + 0.5, of = floor(id/uShape.x), box = floor((of + 0.5)/uShape.z); int plant = int(of - box*uShape.z), corner = int(id - of*uShape.x), chunk = int(box) + gl_InstanceID*${BATCH};
   if (chunk >= uChunks) return;
-  ivec2 texel = ivec2(chunk % ${ACROSS}*4 + (plant & 3), uRow + chunk/${ACROSS}*(whole/4) + plant/4); uvec4 A = texelFetch(tSown[0], texel, 0); if (A.w == 0u) return;
+  ivec2 texel = ivec2((chunk & ${ACROSS - 1})*4 + (plant & 3), uRow + (chunk >> ${Math.log2(ACROSS)})*int(uShape.w) + (plant >> 2)); uvec4 A = texelFetch(tSown[0], texel, 0); if (A.w == 0u) return;
   uvec4 B = texelFetch(tSown[1], texel, 0), C = texelFetch(tSown[2], texel, 0), D = texelFetch(tSown[3], texel, 0);
-  bool tipmost = corner == each - 1; float t = tipmost ? 1.0 : pow(float(corner/2)/uShape.y, 0.9), side = tipmost ? 0.0 : (corner & 1) == 0 ? -1.0 : 1.0; vec3 at;
+  bool tipmost = corner == int(uShape.y)*2; float t = tipmost ? 1.0 : pow(float(corner >> 1)/uShape.y, 0.9), side = tipmost ? 0.0 : (corner & 1) == 0 ? -1.0 : 1.0; vec3 at;
 ${vertex.main}
   gl_Position = projectionMatrix*(viewMatrix*vec4(at, 1.0));
 }`,
@@ -127,7 +130,7 @@ export class TileLayer {
     Object.assign(this, o); this.vergeReach ||= 1; const C = o.cells, n = Math.PI * (o.fade[3] * this.vergeReach + o.size) ** 2 / (o.size * o.size);
     this.max = Math.ceil(n * o.ranks.reduce((s, c) => s + Math.ceil(c.ranks.length / o.chunk), 0));
     this.attr = new THREE.InstancedBufferAttribute(new Float32Array(this.max * 4), 4).setUsage(THREE.DynamicDrawUsage);
-    Object.assign(this, o.layer(this.attr)); this.mesh.frustumCulled = false; this.mesh.layers.set(o.mask ?? LAYER.NO_MIRROR); this.mesh.renderOrder = o.order; this.count = 0;
+    Object.assign(this, o.layer(this.attr)); this.mesh.frustumCulled = false; this.mesh.layers.set(o.mask ?? LAYER.NO_MIRROR); this.mesh.renderOrder = o.order; this.count = 0; this.show(0);
     this.centres = Array.from({ length: 8 }, (_, w) => Float32Array.from(o.ranks.flatMap((_, c) => { let x = (c % C + 0.5) / C, z = (Math.floor(c / C) + 0.5) / C; if (w >= 4) [x, z] = [z, x]; if (w & 2) x = 1 - x; if (w & 1) z = 1 - z; return [x * o.size, z * o.size]; })));
     // chunks needed for a wanted density in steps of 1/64
     this.need = o.ranks.map(c => Uint16Array.from({ length: 65 }, (_, k) => Math.ceil(c.ranks.filter(r => r < k / 64).length / o.chunk)));
@@ -138,10 +141,11 @@ export class TileLayer {
   /** Choose the visible cells. cx, cz: camera in world space */
   select(origin, cx, cz, frustum, detail = 1) {
     const S = this.size, [in0, in1, out0, out1] = this.fade, half = S * 0.7072, R = out1 * this.vergeReach, { chunk, ranks, centres, need, max } = this, a = this.attr.array;
-    const e = S / this.cells / 2, C = ranks.length, P = frustum.planes, y = groundHeight(cx, cz) + 0.4; let n = 0;   // the land is flat enough over a layer's reach to share one height
+    const e = S / this.cells / 2, C = ranks.length, P = this.side ||= new Float64Array(16), y = groundHeight(cx, cz) + 0.4; let n = 0;   // the land is flat enough over a layer's reach to share one height
     const i0 = Math.floor((cx - R) / S), i1 = Math.floor((cx + R) / S), j0 = Math.floor((cz - R) / S), j1 = Math.floor((cz + R) / S);
+    for (let k = 0; k < 4; k++) { const p = frustum.planes[k], q = p.normal; P[k * 4] = q.x; P[k * 4 + 1] = q.z; P[k * 4 + 2] = q.y * y + p.constant; P[k * 4 + 3] = Math.abs(q.y); }
     /** a box around x, z is outside one of the side planes */
-    const out = (x, z, h, v) => { for (let k = 0; k < 4; k++) { const p = P[k], q = p.normal; if (q.x * x + q.y * y + q.z * z + p.constant < -(Math.abs(q.x) + Math.abs(q.z)) * h - Math.abs(q.y) * v) return true; } return false; };
+    const out = (x, z, h, v) => { for (let k = 0; k < 16; k += 4) if (P[k] * x + P[k + 1] * z + P[k + 2] < -(Math.abs(P[k]) + Math.abs(P[k + 1])) * h - P[k + 3] * v) return true; return false; };
     for (let j = j0; j <= j1; j++) {
       const mz = (j + 0.5) * S, rx = roadX(mz);
       for (let i = i0; i <= i1; i++) {

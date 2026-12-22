@@ -28,7 +28,7 @@ void main(){
   vec2 ndc = gl_FragCoord.xy*uCells - 1.0; vec3 d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); float t = 0.0, n = 0.0;
   if (d.y > -0.06 - uSpread) {
     d.y = max(d.y, 0.0015); d = normalize(d); vec3 ro = vec3(uCamPos.x + uOrigin.x, uCamPos.y, uStorm.x - uCamPos.z), rd = vec3(d.x, d.y, -d.z);
-    float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), dy = max(d.y - uSpread, 0.0015), k = CU_LOW - ro.y, before = 0.0, tCu = k > 0.0 ? 2.0*k/(dy + sqrt(dy*dy + 3.14e-7*k)) : 0.0;
+    float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), before = 0.0, tCu = cuEntry(ro.y, max(d.y - uSpread, 0.0015));
     for (int i = 0; i < 80; i++) {
       vec3 q = ro + rd*t; q.y += t*t*7.85e-8; float dist; cloudSigma(q, 0.0, -1, dist); dist = min((dist - uSpread*t)*0.8, 6000.0);
       if (dist < 40.0 + t*0.004 || t > tEnd) break;

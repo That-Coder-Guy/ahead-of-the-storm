@@ -25,15 +25,19 @@ float gDust;               /* tornado debris */
 float gCover;              /* metres of storm tower above the point */
 float gAnvil;              /* metres of anvil above the point */
 float gLeap;
+/* how far away the fair-weather layer is held to be from outside. The march budgets its steps by this, see march.js */
+float cuLeap(float y){ float d = y > CU_HIGH ? y - 3500.0 : y < CU_LOW ? CU_BASE - y : 1.0e5; return d > 1500.0 ? d - 900.0 : d; }
+/* metres along a ray that starts at height y0 and climbs at dy, down to where it enters the layer */
+float cuEntry(float y0, float dy){ float k = CU_LOW - y0; return k > 0.0 ? 2.0*k/(dy + sqrt(dy*dy + 3.14e-7*k)) : 0.0; }
 float gSkipAnvil = 0.0;    /* set by callers that account for the anvil themselves */
 
 float anvilSigma(float hA){ return mix(0.003, 0.018, smoothstep(150.0, 1100.0, hA)); }
 
 /**
  * Extinction (1/m) at q. lod: mip level for the 3D noise. oct: 0 smooth shape only, 1 large lumps, 2 + small lumps, 3 + detail.
- * dist: safe-ish distance to cloud, negative inside.
- * oct −1, for lead.js: dist is a lower bound that counts rain as cloud but leaves out the fair-weather cumulus outside
- * CU_LOW…CU_HIGH, and gLeap is the dist that oct 3 would give in clear air.
+ * dist: safe-ish distance to cloud, negative inside. Below CU_LOW and above CU_HIGH the fair-weather cumulus is left out of it: a
+ * ray that leaps by it from below must stop at CU_LOW. gLeap is the same with their distance.
+ * oct −1, for lead.js: dist is a lower bound that counts rain as cloud.
  */
 float cloudSigma(vec3 q, float lod, int oct, out float dist){
   vec4 m = stormMap(q.xz); float y = q.y, s = q.z; gThin = 0.0; gDust = 0.0; gLump = 0.6;
@@ -46,8 +50,8 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
   /* fair-weather cumulus: flat bases, tops from the peaks of a smooth noise field, grouped by a slower one */
   float cu = 1.0e5, fair = uFair*(1.0 - smoothstep(-19000.0, -9000.0, s) + smoothstep(30000.0, 42000.0, s));
   fair *= 1.0 - 0.8*smoothstep(-300.0, 700.0, m.z);                          /* they die in the shade of the anvil */
-  if (fair > 0.0 && (y < CU_LOW || y > CU_HIGH)) cu = y > CU_HIGH ? y - 3500.0 : CU_BASE - y;     /* clear of the layer: no lookups needed */
-  else if (fair > 0.0) {
+  gLeap = fair > 0.0 ? cuLeap(y) : 1.0e5;
+  if (fair > 0.0 && y >= CU_LOW && y <= CU_HIGH) {
     float up = y - CU_BASE; vec2 c = vec2(q.x + uStorm.y, s) + vec2(0.05, -0.16)*up + 45.0*sin(vec2(up*0.0105 + 1.0, up*0.0083));   /* leaning with the wind, bulging */
     float cell = textureLod(tNoise, c/15500.0, 0.0).g*0.7 + textureLod(tNoise, c/9100.0 + 0.37, 0.0).g*0.3;
     float e = cell + 0.55*(textureLod(tNoise, c/97000.0, 1.0).r - 0.5) - 0.70 - 0.2*(1.0 - fair);
@@ -83,7 +87,7 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
   }
   d = min(min(d, shelf), fun);
   if (oct < 0) { /* less the most that displacement can add to each */
-    gLeap = d > 1500.0 ? d - 900.0 : d; if (y < CU_LOW || y > CU_HIGH) cu = 1.0e5;
+    gLeap = min(gLeap, d > 1500.0 ? d - 900.0 : d);
     dist = min(min(body - 430.0 - mix(300.0, 1050.0, smoothstep(300.0, 2600.0, y - m.y)), anvil - 600.0), min(min(shelf - 430.0, fun - 500.0), (cu - 450.0)*0.4));
     dist = min(dist, max(max(-900.0 - s, s - 25000.0), max(SOUTH_X + 1200.0 - q.x, y - m.y))); if (y < 1000.0 && u > 0.0 && u < 5000.0) dist = min(dist, 0.0); return 0.0;
   }

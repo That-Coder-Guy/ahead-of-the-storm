@@ -131,7 +131,7 @@ void main(){
   /* a twilight sky glows far beyond the storm, not in the air in front of it: only haze that sees the sun takes its colour */
   hazeC = mix(shade, mix(sky, vec3(lum(sky)), 0.5), lit/3.0*uAirLit);
 
-  float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), t = lead.x + 60.0*jit, n = lead.y, served = 1.0, tau = 0.0, du = 0.0, last = 0.0;
+  float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), t = lead.x + 60.0*jit, n = lead.y, served = 1.0, tau = 0.0, du = 0.0, last = 0.0, tCu = cuEntry(ro.y, d.y);
   for (int i = 0; i < 160; i++) {
     /* on to the next sample inside cloud. A loop of its own, so that neighbouring rays light theirs side by side */
     vec3 q; float lod, sig, dt, rain, strand; bool cloud = false;
@@ -143,11 +143,16 @@ void main(){
       dt = dist > 0.0 ? max(dist*0.72, fine*1.4) : fine;
       /* came in on a long step: back up, so that the surface is found at the same depth whatever the path to it */
       if (dist < 0.0 && last > fine*1.5) { t -= last*0.65; last = 0.0; continue; }
-      last = dist > 0.0 ? dt : 0.0;
+      /* the steps are budgeted as if the fair-weather layer had to be neared with care, also from above. That limits how far the
+         clouds on the horizon can be seen, and the picture is balanced for it */
+      if (dist > gLeap) {
+        float o = max(gLeap*0.72, fine*1.4); if (dt > o) { dt = min(dt, 6000.0); if (q.y < CU_LOW) dt = max(min(dt, tCu - t), o); n += 0.5*dt*(1.0/o + 1.0/max(min(dist, cuLeap(q.y + d.y*dt))*0.72, fine*1.4)) - 1.0; }
+      }
 
+      float hurry = T < 0.1 ? 2.0 : 1.0; dt *= hurry; last = dist > 0.0 ? dt : 0.0;      /* what little still comes through needs less care */
       rain = 0.0; strand = 1.0;
       if (gBase < -60.0 && q.z > -900.0 && q.z < 25000.0) {
-        dt = min(dt, 700.0 + t*0.01); vec2 pr = vec2(q.x - uOrigin.x, uStorm.x - q.z - q.y*0.35);
+        dt = min(dt, (700.0 + t*0.01)*hurry); vec2 pr = vec2(q.x - uOrigin.x, uStorm.x - q.z - q.y*0.35);
         rain = stormRain(pr)*(1.0 - smoothstep(-450.0, -60.0, gBase))*smoothstep(SOUTH_X + 1200.0, SOUTH_X + 5200.0, q.x);
         /* shafts: denser and thinner strands, leaning with the outflow */
         if (rain > 0.0) { float n = textureLod(tNoise, vec2(q.x + uStorm.y - q.y*0.10, q.z*0.35)/6100.0, 0.0).r; rain *= 0.45 + 1.1*n; strand = 1.18 - 0.36*n; }

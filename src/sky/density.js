@@ -110,30 +110,30 @@ float cloudSigma(vec3 q, float lod, int oct, out float dist){
   if (far && !scud) { dist = d; return 0.0; }
   float disp = 0.0;
   if (!far) {
-  vec4 n1 = textureLod(tVol, b*vec3(1.0, 1.25, 1.0)/9500.0, lod - 7.2);
-  float lump1 = mix(n1.g, n1.r*0.6 + 0.2, 0.25);
-  disp = (lump1 - 0.52)*2.0*A1;
-  gLump = lump1;
-  /* mammatus: pouches hanging in fields from the underside of the anvil near the towers. Elsewhere the ice is smooth */
-  float mam = wAnv*step(y, ANVIL_Y)*smoothstep(-15000.0, -5000.0, s)*(1.0 - smoothstep(3000.0, 8000.0, s))*smoothstep(500.0, 900.0, m.z);
-  if (mam > 0.0) mam *= smoothstep(0.47, 0.60, textureLod(tNoise, b.xz/43000.0 + 0.55, 1.0).r);
+    vec4 n1 = textureLod(tVol, b*vec3(1.0, 1.25, 1.0)/9500.0, lod - 7.2);
+    float lump1 = mix(n1.g, n1.r*0.6 + 0.2, 0.25);
+    disp = (lump1 - 0.52)*2.0*A1;
+    gLump = lump1;
+    /* mammatus: pouches hanging in fields from the underside of the anvil near the towers. Elsewhere the ice is smooth */
+    float mam = wAnv*step(y, ANVIL_Y)*smoothstep(-15000.0, -5000.0, s)*(1.0 - smoothstep(3000.0, 8000.0, s))*smoothstep(500.0, 900.0, m.z);
+    if (mam > 0.0) mam *= smoothstep(0.47, 0.60, textureLod(tNoise, b.xz/43000.0 + 0.55, 1.0).r);
 
-  if (oct >= 2 && d - disp < 700.0) {
-    /* some of the storm boils and some of it is worn smooth: without this the texture is a carpet */
-    float rough = smoothstep(0.36, 0.60, textureLod(tNoise, vec2(b.x + y*0.7, s + y*0.4)/17000.0, 1.0).r);
-    vec3 sq = mix(mix(vec3(1.0), vec3(0.62, 1.0, 0.80), low), vec3(0.42, 0.9, 0.55), wShelf); sq = mix(sq, vec3(1.0, 0.5, 0.35), wAnv*(1.0 - mam));
-    vec4 n2 = textureLod(tVol, (TILT*(b*sq + vec3(0.0, 1.5*uStorm.w, 0.0)))/2600.0 + n1.a*0.12, lod - 5.35);
-    float A2 = mix(430.0, 240.0, low)*mix(0.45, 1.12, rough); A2 = mix(A2, 18.0 + 330.0*mam, wAnv); A2 = mix(A2, 140.0*hem + 130.0*mouth, wShelf); A2 = mix(A2, 290.0*flat_, wCu);
-    A2 *= 1.0 - 0.90*wFun*(1.0 - gDust);
-    disp += (n2.g - 0.52)*2.0*A2; gLump = gLump*0.35 + n2.g*0.65;
-    if (oct >= 3 && d - disp < 160.0) {
-      vec3 n3 = textureLod(tVol, (b*sq + vec3(0.0, 3.0*uStorm.w, 0.0)).zxy/610.0 + n2.a*0.2, lod - 3.25).gba;
-      float A3 = mix(mix(115.0, 80.0, low)*mix(0.5, 1.1, rough), 75.0, wShelf); A3 = mix(A3, 12.0 + 45.0*mam, wAnv); A3 = mix(A3, 115.0*flat_, wCu); A3 *= 1.0 - 0.75*wFun;
-      disp += (n3.y*0.7 + n3.x*0.3 - 0.5)*2.0*A3; gLump = gLump*0.75 + n3.y*0.25;
+    if (oct >= 2 && d - disp < 700.0) {
+      /* some of the storm boils and some of it is worn smooth: without this the texture is a carpet */
+      float rough = smoothstep(0.36, 0.60, textureLod(tNoise, vec2(b.x + y*0.7, s + y*0.4)/17000.0, 1.0).r);
+      vec3 sq = mix(mix(vec3(1.0), vec3(0.62, 1.0, 0.80), low), vec3(0.42, 0.9, 0.55), wShelf); sq = mix(sq, vec3(1.0, 0.5, 0.35), wAnv*(1.0 - mam));
+      vec4 n2 = textureLod(tVol, (TILT*(b*sq + vec3(0.0, 1.5*uStorm.w, 0.0)))/2600.0 + n1.a*0.12, lod - 5.35);
+      float A2 = mix(430.0, 240.0, low)*mix(0.45, 1.12, rough); A2 = mix(A2, 18.0 + 330.0*mam, wAnv); A2 = mix(A2, 140.0*hem + 130.0*mouth, wShelf); A2 = mix(A2, 290.0*flat_, wCu);
+      A2 *= 1.0 - 0.90*wFun*(1.0 - gDust);
+      disp += (n2.g - 0.52)*2.0*A2; gLump = gLump*0.35 + n2.g*0.65;
+      if (oct >= 3 && d - disp < 160.0) {
+        vec3 n3 = textureLod(tVol, (b*sq + vec3(0.0, 3.0*uStorm.w, 0.0)).zxy/610.0 + n2.a*0.2, lod - 3.25).gba;
+        float A3 = mix(mix(115.0, 80.0, low)*mix(0.5, 1.1, rough), 75.0, wShelf); A3 = mix(A3, 12.0 + 45.0*mam, wAnv); A3 = mix(A3, 115.0*flat_, wCu); A3 *= 1.0 - 0.75*wFun;
+        disp += (n3.y*0.7 + n3.x*0.3 - 0.5)*2.0*A3; gLump = gLump*0.75 + n3.y*0.25;
+      }
+      /* shading follows the shape: where the surface is smooth there are no creases to darken */
+      gLump = mix(mix(0.52, gLump, mix(0.55, 1.0, rough)), 0.50 + (gLump - 0.5)*mix(0.08, 0.9, mam), wAnv);
     }
-    /* shading follows the shape: where the surface is smooth there are no creases to darken */
-    gLump = mix(mix(0.52, gLump, mix(0.55, 1.0, rough)), 0.50 + (gLump - 0.5)*mix(0.08, 0.9, mam), wAnv);
-  }
   }
   if (wShelf > 0.0) { gLump = mix(gLump, clamp(plate + (gLump - 0.5)*1.15, 0.0, 1.0), wShelf*0.8*smoothstep(1300.0, 500.0, u)); }
   d -= disp > 0.0 ? disp*mix(0.72, 1.0, wAnv) : disp; gThin = wAnv;        /* crowns are held back, or they break off as floating balls */

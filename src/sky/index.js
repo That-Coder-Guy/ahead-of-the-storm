@@ -59,8 +59,8 @@ export async function create(ctx) {
   // ---- per-frame state
   const viewInv = new THREE.Matrix4(), rot = new THREE.Matrix4(), was = new THREE.Vector3(), VP = new THREE.Matrix4();
   const last = { x: 0, y: 0, z: 0, ox: 0, front: 0 }, flashAt = [0, 1, 2, 3].map(() => new THREE.Vector3()), lit = [false, false, false, false];
-  let jump = -1, frame = 0, tile = 0, settle = 0;
-  const TILES = q < 0.5 ? 32 : 16;
+  let jump = -1, frame = 0, tile = 0, settle = 0, unrest = 0;
+  const TILES = 32;
 
   function lights() {
     const s = U.uSunDir.value;
@@ -109,7 +109,7 @@ export async function create(ctx) {
     if (tiles >= TILES) p.render(renderer, domeClouds);
     else for (let i = 0; i < tiles; i++) { domeClouds.scissor.set(tile * w, 0, w, DOME_H); tile = (tile + 5) % TILES; p.render(renderer, domeClouds); }
     p.mesh.material = m;
-    bg.dome.render(renderer, pipeline.domeRT);
+    if (tiles > 1 || frame % 2) bg.dome.render(renderer, pipeline.domeRT);
   }
 
   pipeline.setSky({
@@ -117,10 +117,10 @@ export async function create(ctx) {
     render() {
       const jumped = jump !== ctx.state.skyJump; jump = ctx.state.skyJump;
       map.update(); lights(); stars.update(); camera();
-      if (jumped) { temporal.local.uAge.value = 0; settle = 4; }
+      if (jumped) { temporal.local.uAge.value = 0; settle = 4; unrest = 120; }
       shadow.update(jumped);
       // the dome feeds back into cloud and rain colours, so let it converge over a few frames after a jump
-      if (settle > 0) { dome(TILES, settle === 4 ? 1 : 0.6); settle--; } else dome(1, 0.5);
+      if (settle > 0) { dome(TILES, settle === 4 ? 1 : 0.6); settle--; } else dome(--unrest > 0 || ctx.settings.timeFlow > 10 ? 2 : 1, 0.5);      // in time-lapse the light changes from second to second
       screen(jumped ? 3 : 1);
     },
   });

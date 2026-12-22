@@ -25,20 +25,22 @@ void main(){
   vec2 rp = vUv*uRayRes - uJit; ivec2 c = ivec2(floor(rp)), hi = ivec2(uRayRes) - 1;
   vec3 d = normalize(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp);
   if (d.y < uLow*2.0) { oCol = vec4(0.0, 0.0, 0.0, 1.0); oFlash = vec4(0.0); return; }     /* ground: the march leaves it empty too */
-  bool rest = idle(clamp(c, ivec2(0), hi), uRayRes); float near = 1e9, ws = 0.0, ww = 0.0, wn = 0.0, best = 0.0;
-  vec4 m1 = vec4(0.0), m2 = vec4(0.0), sharp = vec4(0.0), wide = vec4(0.0), fl = vec4(0.0), mn = vec4(1e9), mx = vec4(0.0); vec2 o0 = vec2(c) + 0.5 - rp;
-  vec3 ox = vec3(o0.x - 1.0, o0.x, o0.x + 1.0), oy = vec3(o0.y - 1.0, o0.y, o0.y + 1.0), ax = exp(-ox*ox*2.2), ay = exp(-oy*oy*2.2), bx = exp(-ox*ox*uDiv*uDiv*0.9), by = exp(-oy*oy*uDiv*uDiv*0.9);
-  for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) {
-    ivec2 k = clamp(c + ivec2(i, j) - 1, ivec2(0), hi); near = min(near, texelFetch(tAux, k, 0).r);
-    if (rest) continue; bool old = rests(k); if (old && uSwing) continue;     /* seen from where the camera was a frame ago */
-    vec4 v = texelFetch(tCur, k, 0); float a = ax[i]*ay[j], b = old ? 0.0 : bx[i]*by[j];
-    m1 += v; m2 += v*v; wn += 1.0; mn = min(mn, v); mx = max(mx, v); wide += v*a; ww += a; sharp += v*b; ws += b; best = max(best, b);
-    if (uFlashOn) fl += texelFetch(tFlash, k, 0)*a;
+  bool rest = idle(clamp(c, ivec2(0), hi), uRayRes); float near = 1e9, ws = 0.0, ww = 0.0, wn = 0.0, best = 0.0; int other = uRest ? 8 : 0; float swing = uSwing ? 0.0 : 1.0;
+  if (rest) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) near = min(near, texelFetch(tAux, clamp(c + ivec2(i, j), ivec2(0), hi), 0).r);
+  vec4 m1 = vec4(0.0), m2 = vec4(0.0), sharp = vec4(0.0), wide = vec4(0.0), fl = vec4(0.0), mn = vec4(1e9), mx = vec4(0.0);
+  if (!rest) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 k = clamp(c + ivec2(i, j), ivec2(0), hi); near = min(near, texelFetch(tAux, k, 0).r);
+    bool old = ((k.x ^ k.y ^ c.x ^ c.y) & other) != 0; float use = old ? swing : 1.0;     /* a resting neighbour was seen from where the camera was a frame ago */
+    vec4 v = texelFetch(tCur, k, 0); vec2 o = (vec2(c + ivec2(i, j)) + 0.5 - rp); float r2 = dot(o, o), a = use*exp(-r2*2.2), b = old ? 0.0 : exp(-r2*uDiv*uDiv*0.9);
+    m1 += v*use; m2 += v*v*use; wn += use; mn = min(mn, v + (1.0 - use)*1e9); mx = max(mx, v*use); wide += v*a; ww += a; sharp += v*b; ws += b; best = max(best, b);
+  }
+  if (uFlashOn && !rest) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 k = clamp(c + ivec2(i, j), ivec2(0), hi); vec2 o = vec2(c + ivec2(i, j)) + 0.5 - rp; fl += texelFetch(tFlash, k, 0)*(((k.x ^ k.y ^ c.x ^ c.y) & other) != 0 ? swing : 1.0)*exp(-dot(o, o)*2.2);
   }
   /* where was this bit of cloud on last frame's screen? */
   vec4 q = uPrevVP*vec4(d*min(near, 150.0)*1000.0 + uShift, 1.0); vec2 uv = q.xy/q.w*0.5 + 0.5;
-  bool ok = uAge > 0.5 && q.w > 0.0 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
   if (rest) { oCol = history(uv); oFlash = uFlashOn ? textureLod(tHistF, uv, 0.0) : vec4(0.0); return; }
+  bool ok = uAge > 0.5 && q.w > 0.0 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
   wide /= ww; fl /= ww; if (!ok) { oCol = wide; oFlash = fl; return; }
   vec4 cur = mix(wide, sharp/max(ws, 1e-6), smoothstep(0.02, 0.3, best)); m1 /= wn; vec4 sd = sqrt(max(m2/wn - m1*m1, 0.0));
   vec4 h = history(uv);

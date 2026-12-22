@@ -11,7 +11,7 @@ import { createAtmosphere } from './core/atmosphere.js';
 import { createPipeline } from './core/pipeline.js';
 import { createDefaultGround } from './core/ground-default.js';
 import { createAdaptive, createGpuTimer, createPacer } from './core/adaptive.js';
-import { QUALITY, guessQuality } from './core/quality.js';
+import { QUALITY, createLearner, gpuName, guessQuality } from './core/quality.js';
 import { Pass } from './core/pass.js';
 export { QUALITY };
 Pass.later = [];                         // jobs that draw a texture once: module hands them over instead of waiting for the driver (main draws them when their programs are ready)
@@ -84,7 +84,11 @@ async function boot() {
   renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = false; renderer.info.autoReset = false; renderer.debug.checkShaderErrors = test; // the check forces a slow synchronous link
   if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) throw new Error('This graphics card cannot draw HDR images (EXT_color_buffer_float is missing).');
   renderer.extensions.has('OES_texture_float_linear');
-  if (settings.autoQuality && !test) settings.quality = guessQuality(renderer.getContext());
+  const gpu = gpuName(renderer.getContext()); let learn = null;
+  if (settings.autoQuality && !test) {
+    const l = settings.learned; settings.quality = l?.gpu === gpu && QUALITY[l.quality] ? l.quality : guessQuality(renderer.getContext());
+    learn = createLearner(gpu, settings.quality, l, x => { settings.learned = x; save(); });
+  }
   const quality = { ...QUALITY[settings.quality] }; if (params.msaa) quality.msaa = num('msaa');
   const ctx = {
     THREE, renderer, U, bus, settings, quality, params: { yaw: num('yaw'), pitch: num('pitch'), cam: params.cam ? params.cam.split(',').map(Number) : null }, test,
@@ -219,7 +223,7 @@ async function boot() {
   const loop = now => {
     if (ctx.stopped) return; requestAnimationFrame(loop);
     const ms = now - last, dt = Math.min(Math.max(pace(ms) / 1000, 0.001), 0.1); last = now; if (resting(dt)) { ctx.adaptive.reset(); return; }
-    if (!document.hidden) ctx.adaptive.frame(ms); ctx.fps = ctx.adaptive.fps; looked[0] = ctx.input.lookX; looked[1] = ctx.input.lookY;
+    if (!document.hidden) { ctx.adaptive.frame(ms); if (settings.autoQuality && settings.adaptive && ctx.state.mode === 'drive') learn?.(ms / 1000, pipe.scale, ctx.adaptive.gpu); } ctx.fps = ctx.adaptive.fps; looked[0] = ctx.input.lookX; looked[1] = ctx.input.lookY;
     timer?.begin(); try { tick(dt); } finally { timer?.end(); }
   };
   requestAnimationFrame(loop); window.__ready = true;

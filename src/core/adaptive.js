@@ -28,7 +28,7 @@ export function createGpuTimer(gl) {
   };
 }
 
-const PACED = 18.6, BUSY = 13;          // ms: frames later than this on average are not a steady 60 a second; GPU time below which pixels are not to blame
+const PACED = 1.115, BUSY = 13;         // average frame, in refreshes of a 55 to 60 Hz screen, that is no longer steady; GPU ms below which pixels are not to blame
 const AIM = 14.2, CLIMB = 12.5;         // GPU ms a new size is meant to take, going down and going up (the browser needs the rest of the 16.7)
 const FLOOR = 0.5, STEP = 0.87, FIXED = 0.35, WINDOW = 90; // FIXED: share of the time that no picture size changes, until measured
 
@@ -65,7 +65,7 @@ export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer 
       if (!enabled()) return;
       const s = getScale(), g = api.gpu || (timer && clock - since < 2 ? 0 : median); if ((locked -= span) > 0 || !g) return;
       if (seen && Math.abs(seen.s - s) > 0.05) { const a = (seen.g * s * s - g * seen.s * seen.s) / (s * s - seen.s * seen.s); if (g > BUSY || api.gpu) fixed = Math.max(0.1 * g, Math.min(0.85 * g, a)); seen = null; } // two sizes measured: now the fixed part is known
-      const slow = mean > PACED && g > BUSY; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < PACED ? goodFor + span : 0;
+      const paced = Math.min(18.5, Math.max(16.7, at(0.1))) * PACED, slow = mean > paced && g > BUSY; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < paced ? goodFor + span : 0;
       if (slowFor > (mean > 34 ? 0.4 : 1.2)) {
         if (tried) { tried = false; wait = Math.min(wait * 2, 120); } // that step up was too much: stay away from it for longer
         if (s > FLOOR + 1e-3) { before ||= median; seen = { s, g }; change(Math.min(fit(g, s, AIM), s * 0.94)); return; }

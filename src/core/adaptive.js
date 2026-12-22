@@ -28,11 +28,11 @@ export function createGpuTimer(gl) {
   };
 }
 
-const PACED = 1.115;                    // average frame, in refreshes of a 55 to 60 Hz screen, that is no longer steady
-// GPU ms: a new size is meant to take aim (going down) or climb (going up), the browser needs the rest; below busy pixels are not to blame.
+// In refreshes of a 55 to 60 Hz screen: an average frame longer than late is not steady. GPU time a new size is meant to take: aim (going
+// down) or climb (going up), the browser needs the rest; below busy pixels are not to blame.
 // HALF is for cards that cannot draw 60 a second even at the floor: they would show every other refresh anyway, so spend that on pixels.
-const FULL = { aim: 14.2, climb: 12.5, busy: 13 }, HALF = { aim: 26.5, climb: 24, busy: 25.5 }, HOPELESS = 17.5;
-const FLOOR = 0.5, STEP = 0.87, FIXED = 0.3, WINDOW = 90; // FIXED: share of the time that no picture size changes, until measured
+const FULL = { aim: 0.87, climb: 0.75, busy: 0.78, late: 1.115 }, HALF = { aim: 1.6, climb: 1.44, busy: 1.53, late: 2.23 }, HOPELESS = 1.05;
+const FLOOR = 0.5, STEP = 0.87, FIXED = 0.3, WINDOW = 90; // FIXED: share of the time at full size that no picture size changes, until measured
 
 /**
  * Trades pixels for frame rate. Each change of size is a small jolt (the clouds gather anew), so there should be few: the first
@@ -41,13 +41,15 @@ const FLOOR = 0.5, STEP = 0.87, FIXED = 0.3, WINDOW = 90; // FIXED: share of the
  */
 export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer = null }) {
   const ring = new Float32Array(WINDOW), sorted = new Float32Array(WINDOW), cost = new Float32Array(9), costSorted = new Float32Array(9);
-  let n = 0, i = 0, skip = 10, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, since = 0, wait = 4, tried = false, before = 0, locked = 0, m = 0, j = 0, seen = null, fixed = 0, rate = FULL, lid = 9, lidUntil = 0, lidFor = 30; // lid: a size that was tried and too much
+  let n = 0, i = 0, skip = 10, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, since = 0, wait = 4, tried = false, before = 0, locked = 0, m = 0, j = 0, seen = null, share = FIXED, rate = FULL, lid = 9, lidUntil = 0, lidFor = 30, from = 0; // lid: a size that was tried from another one and too much
   const clear = (skipFrames = 3) => { n = i = m = j = 0; skip = skipFrames; slowFor = goodFor = 0; since = clock; nextLook = clock + 0.4; timer?.drop(); };
   const at = q => sorted[Math.min(n - 1, Math.floor(n * q))];
   const change = s => { setScale(s); clear(4); };
-  /** GPU ms at another scale, from the last measurement g at scale s: a fixed part and one that goes with the pixels */
-  const predict = (g, s, to) => { const f = fixed || FIXED * g; return f + (g - f) * (to * to) / (s * s); };
-  const fit = (g, s, ms) => { const f = Math.min(fixed || FIXED * g, g * 0.9); return Math.max(FLOOR, Math.min(1, s * Math.sqrt(Math.max(0.05, (ms - f) / (g - f))))); };
+  /** the part of g ms measured at scale s that does not go with the pixels */
+  const fixed = (g, s) => g * share / (share + (1 - share) * s * s);
+  /** GPU ms at another scale */
+  const predict = (g, s, to) => { const f = fixed(g, s); return f + (g - f) * (to * to) / (s * s); };
+  const fit = (g, s, ms) => { const f = fixed(g, s), to = s * Math.sqrt(Math.max(0.05, (ms - f) / (g - f))); return to > 0.96 ? 1 : Math.max(FLOOR, to); };
   const api = {
     fps: 60, struggling: false,
     /** settled for every other refresh, with more pixels in return */
@@ -68,23 +70,24 @@ export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer 
       costSorted.set(cost.subarray(0, m)); costSorted.subarray(0, m).sort(); api.gpu = m > 2 || (m && costSorted[0] > 30) ? costSorted[m >> 2] : 0; // a low one: a frame interrupted by others takes longer, never shorter
       if (!enabled()) return;
       const s = getScale(), g = api.gpu || (timer && clock - since < 2 ? 0 : median); if ((locked -= span) > 0 || !g) return;
-      if (seen && Math.abs(seen.s - s) > 0.05) { const a = (seen.g * s * s - g * seen.s * seen.s) / (s * s - seen.s * seen.s); if (g > rate.busy || api.gpu) fixed = Math.max(0.1 * g, Math.min(0.85 * g, a)); seen = null; } // two sizes measured: now the fixed part is known
-      const paced = Math.min(18.5, Math.max(16.7, at(0.1))) * PACED * (api.half ? 2 : 1), slow = mean > paced && g > rate.busy; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < paced ? goodFor + span : 0;
+      const quick = at(0.1), beat = quick / Math.round(quick / 17.3), screen = beat > 16 && beat < 18.6 ? Math.max(16.7, beat) : 16.7; // ms between refreshes, also when only every other one is met
+      if (seen && Math.abs(seen.s - s) > 0.05) { const b = (seen.g - g) / (seen.s * seen.s - s * s), f = g - b * s * s; if (b > 0 && (g > rate.busy * screen || api.gpu)) share = Math.max(0.1, Math.min(0.8, f / (f + b))); seen = null; } // two sizes measured: now the share is known
+      const slow = mean > rate.late * screen && g > rate.busy * screen; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < rate.late * screen ? goodFor + span : 0;
       if (slowFor > (mean > 34 ? 0.4 : 1.2)) {
-        if (tried) { tried = false; wait = Math.min(wait * 2, 120); lid = s; lidUntil = clock + lidFor; lidFor = Math.min(lidFor * 2, 600); } // that step up was too much: stay away from it for longer
+        let back = 0; if (tried) { tried = false; wait = Math.min(wait * 2, 120); back = from; lid = s; lidUntil = clock + lidFor; lidFor = Math.min(lidFor * 2, 600); } // that step up was too much: stay away from it for longer
         const down = to => { before ||= median; seen = { s, g }; change(to); };
-        if (rate === FULL && api.gpu && predict(g, s, FLOOR) > (s > FLOOR ? HOPELESS : FULL.aim) && fit(g, s, HALF.aim) > FLOOR && median > 24) { rate = HALF; down(fit(g, s, HALF.aim)); onStruggle?.(median); return; }
-        if (s > FLOOR + 1e-3) { down(Math.min(fit(g, s, rate.aim), s * 0.94)); return; }
+        if (rate === FULL && api.gpu && predict(g, s, FLOOR) > (s > FLOOR ? HOPELESS : FULL.aim) * screen && fit(g, s, HALF.aim * screen) > FLOOR && median > 24) { rate = HALF; down(fit(g, s, HALF.aim * screen)); onStruggle?.(median); return; }
+        if (s > FLOOR + 1e-3) { down(back && back < s ? back : Math.min(fit(g, s, rate.aim * screen), s * 0.94)); return; }
         // At the floor and still slow. If fewer pixels did not help, the pixels were not the problem (slow CPU, 30 Hz screen).
         if (slowFor >= 4) { const helped = before && median < before * 0.9; if (!api.struggling) { api.struggling = true; onStruggle?.(median); } if (!helped && before) { locked = 60; before = 0; change(1); } }
       } else if (goodFor >= (tried ? 6 : wait)) {
         api.struggling = false; if (tried) { tried = false; wait = Math.max(4, wait * 0.6); goodFor = 0; if (s >= 1) before = 0; return; }
-        if (api.half && predict(g, s, FLOOR) < FULL.climb) { rate = FULL; tried = true; seen = { s, g }; change(Math.min(s, fit(g, s, FULL.climb))); return; } // the load is gone
+        if (api.half && predict(g, s, FLOOR) < FULL.climb * screen) { rate = FULL; tried = true; from = 0; seen = { s, g }; change(Math.min(s, fit(g, s, FULL.climb * screen))); return; } // the load is gone
         if (s >= 1) return;
         // up: with a clock on the GPU to the size that will fit. Blindly, or when its time looks like the whole frame (it was waiting, not working), one careful step
-        const to = api.gpu ? fit(g, s, rate.climb) : 0, next = Math.min(1, s / STEP);
-        if (to > s * 1.05) { tried = true; seen = { s, g }; change(to); }
-        else if ((next < lid * 0.99 || clock > lidUntil) && (!api.gpu || (g > median * 0.93 && goodFor >= wait * 3))) { tried = true; seen = { s, g }; change(next); }
+        const to = api.gpu ? fit(g, s, rate.climb * screen) : 0, next = Math.min(1, s / STEP);
+        if (to > s * 1.05) { tried = true; from = s; seen = { s, g }; change(to); }
+        else if ((next < lid * 0.99 || clock > lidUntil) && (!api.gpu || (g > median * 0.96 && goodFor >= wait * 3))) { tried = true; from = s; seen = { s, g }; change(next); }
       }
     },
   };

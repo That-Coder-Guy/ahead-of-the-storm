@@ -5,10 +5,10 @@
 <title>Ahead of the storm</title>
 <meta name="claude:search" content="A first-person driving game set on the empty grass plains of Nebraska as a thunderstorm rolls in. You drive a pickup down a two-lane highway toward or away from the storm, with rain on the windshield, wipers, lightning and thunder. Settings control the time of day and the distance to the storm. A realistic 3D storm-chasing driving simulator.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
 <!-- preload -->
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js" crossorigin>
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.core.js" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.core.min.js" crossorigin>
 <link rel="modulepreload" href="src/main.js">
 <link rel="modulepreload" href="src/core/uniforms.js">
 <link rel="modulepreload" href="src/core/world.js">
@@ -29,11 +29,13 @@
 <link rel="modulepreload" href="src/core/material.js">
 <link rel="modulepreload" href="src/core/adaptive.js">
 <link rel="modulepreload" href="src/core/quality.js">
+<link rel="modulepreload" href="src/props/aside.js">
 <link rel="modulepreload" href="src/sky/index.js">
 <link rel="modulepreload" href="src/sky/noise.js">
 <link rel="modulepreload" href="src/sky/stormmap.js">
 <link rel="modulepreload" href="src/sky/march.js">
 <link rel="modulepreload" href="src/sky/density.js">
+<link rel="modulepreload" href="src/sky/lead.js">
 <link rel="modulepreload" href="src/sky/temporal.js">
 <link rel="modulepreload" href="src/sky/shadow.js">
 <link rel="modulepreload" href="src/sky/background.js">
@@ -49,6 +51,7 @@
 <link rel="modulepreload" href="src/ground/forbs.js">
 <link rel="modulepreload" href="src/road/index.js">
 <link rel="modulepreload" href="src/road/textures.js">
+<link rel="modulepreload" href="src/road/strips.js">
 <link rel="modulepreload" href="src/road/highway.js">
 <link rel="modulepreload" href="src/road/shared.glsl.js">
 <link rel="modulepreload" href="src/road/gravel.js">
@@ -78,7 +81,9 @@
 <link rel="modulepreload" href="src/car/cockpit.js">
 <link rel="modulepreload" href="src/car/cockpit-geo.js">
 <link rel="modulepreload" href="src/car/cockpit-detail.js">
+<link rel="modulepreload" href="src/car/cockpit-relief.js">
 <link rel="modulepreload" href="src/car/cockpit-mat.js">
+<link rel="modulepreload" href="src/car/cockpit-view.js">
 <link rel="modulepreload" href="src/car/cockpit-bake.js">
 <link rel="modulepreload" href="src/car/cockpit-dash.js">
 <link rel="modulepreload" href="src/car/cockpit-palette.js">
@@ -97,6 +102,7 @@
 <link rel="modulepreload" href="src/car/glass-shade.js">
 <link rel="modulepreload" href="src/fx/index.js">
 <link rel="modulepreload" href="src/fx/common.js">
+<link rel="modulepreload" href="src/fx/noise.js">
 <link rel="modulepreload" href="src/fx/volume.js">
 <link rel="modulepreload" href="src/fx/rain.js">
 <link rel="modulepreload" href="src/fx/ground.js">
@@ -106,13 +112,11 @@
 <link rel="modulepreload" href="src/fx/lightning.js">
 <link rel="modulepreload" href="src/fx/night.js">
 <link rel="modulepreload" href="src/audio/index.js">
-<link rel="modulepreload" href="src/audio/library.js">
-<link rel="modulepreload" href="src/audio/foley.js">
-<link rel="modulepreload" href="src/audio/kernels.js">
-<link rel="modulepreload" href="src/audio/nature.js">
-<link rel="modulepreload" href="src/audio/radio.js">
+<link rel="modulepreload" href="src/audio/studio.js">
 <link rel="modulepreload" href="src/audio/rig.js">
+<link rel="modulepreload" href="src/audio/kernels.js">
 <link rel="modulepreload" href="src/audio/thunder.js">
+<link rel="modulepreload" href="src/audio/radio.js">
 <link rel="modulepreload" href="src/ui/index.js">
 <link rel="modulepreload" href="src/ui/dom.js">
 <link rel="modulepreload" href="src/ui/sky-slider.js">

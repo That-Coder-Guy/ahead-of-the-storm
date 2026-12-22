@@ -18,10 +18,15 @@ float frontLag(float x){ float d = x - 1500.0, s = max(-3500.0 - x, 0.0); return
 `;
 export const MAP = { x: 150000, s0: -52000, s1: 58000 };
 
+/* The shelf cloud is the same function of x and height all along the front. Texels are 8 m apart by the road, more in the distance */
+const SHELF_Y = 3400, SHELF_W = 4096, SHELF_H = 512, SHELF_U = (1 / 1.09).toFixed(6), SHELF_V = (0.27 / 1.09).toFixed(6);
 export const STORMMAP_GLSL = /* glsl */`
 ${SLOPE}
 uniform sampler2D tStormMap;
+uniform sampler2D tShelfMap;
 vec4 stormMap(vec2 xs){ return textureLod(tStormMap, vec2(xs.x/${MAP.x}.0 + 0.5, (xs.y + ${-MAP.s0}.0)/${MAP.s1 - MAP.s0}.0), 0.0); }
+/* r how far the face of the shelf lies behind its nose, g which part of a tier (0 top edge … 1 crown), b height of the lip, a the nose, in s */
+vec4 shelfMap(float x, float y){ return textureLod(tShelfMap, vec2(x/(abs(x) + 30000.0)*${SHELF_U} + ${SHELF_V}, y/${SHELF_Y}.0), 0.0); }
 `;
 
 const FRAG = SLOPE + /* glsl */`
@@ -94,16 +99,40 @@ void main(){
   gl_FragColor = vec4(H, B, hA, st);
 }`;
 
+const SHELF = SLOPE + /* glsl */`
+/* Shelf cloud (arcus): one heavy lip rolled forward over the outflow, a few wind-smoothed tiers climbing back into the
+   storm above it, hollow behind ("whale's mouth"). Tiers differ in thickness and reach, run into each other and die out. */
+void main(){
+  float v = (vUv.x - ${SHELF_V})/${SHELF_U}, x = 30000.0*v/(1.0 - abs(v)), X = x + uStorm.y, h = vUv.y*${SHELF_Y}.0;
+  /* metres behind the nose: the outflow bulges out along the road and trails to the sides */
+  float nose = frontLag(x) + (textureLod(tNoise, vec2(X, 500.0)/52000.0, 3.0).r - 0.5)*1300.0 - 900.0;
+  vec2 w1 = textureLod(tNoise, vec2(X/21000.0, h/9000.0 + 0.1), 1.0).rg - 0.5;
+  float w2 = textureLod(tNoise, vec2(X/7300.0 + 0.4, h/5200.0), 0.0).g - 0.5;          /* leaning ribs, smeared upward */
+  float bottom = 480.0 + 150.0*w1.x + 40.0*w2;
+  float y = h - bottom, t = max(y, 0.0)/1000.0;
+  float face = 900.0*t*sqrt(t) + 260.0*(w2 + w1.y)*smoothstep(0.0, 0.5, t);
+  /* the lip: a rounded nose about 500 m deep */
+  float n = clamp(y/620.0, -0.3, 1.6) - 0.42; face -= 620.0*exp(-n*n*5.5)*(0.75 + 0.9*w1.y);
+  /* fine irregular laminations, a hundred metres or so, that merge and break */
+  float lam = textureLod(tNoise, vec2(X/11500.0 + 0.3, (y + 0.05*X)/1250.0), 0.0).g - 0.5; face -= 260.0*lam*smoothstep(-0.1, 0.25, t);
+  /* tiers above it */
+  float k = max((y - 560.0)/(430.0 + 260.0*w1.y) + w1.x*2.6 + w2*0.35, 0.0), i = floor(k), f = k - i;
+  float reach = smoothstep(0.42, 0.66, textureLod(tNoise, vec2(X/26000.0 + i*0.371, i*0.23 + 0.2), 2.0).r)*smoothstep(480.0, 760.0, y);
+  face -= reach*300.0*f*f*(3.0 - 2.0*f)*(1.0 - smoothstep(0.80, 1.0, f))*1.5/(1.0 + 0.7*t);
+  gl_FragColor = vec4(face, clamp(mix(0.52, 0.22 + 0.62*f, reach) + lam*0.95, 0.0, 1.0), bottom, nose);
+}`;
+
 export function createStormMap(ctx) {
   const float = ctx.renderer.extensions.has('OES_texture_float_linear') && ctx.renderer.extensions.has('EXT_color_buffer_float');
   const rt = makeRT(1024, 1024, { type: float ? THREE.FloatType : THREE.HalfFloatType });
   const uSeed = { value: -1 }, pass = new Pass(SKY_LIB + '\n' + FRAG, { ...U, uSeed });
+  const shelf = makeRT(SHELF_W, SHELF_H), shelfPass = new Pass(SKY_LIB + '\n' + SHELF, { ...U });
   return {
-    uniform: { value: rt.texture },
+    uniforms: { tStormMap: { value: rt.texture }, tShelfMap: { value: shelf.texture } },
     /** rebakes only when a different storm was placed */
     update() {
       const seed = U.uStorm.value.y; if (seed === uSeed.value) return;
-      uSeed.value = seed; pass.render(ctx.renderer, rt);
+      uSeed.value = seed; pass.render(ctx.renderer, rt); shelfPass.render(ctx.renderer, shelf);
     },
   };
 }

@@ -47,7 +47,7 @@ void main(){
     a += 0.8*exp(-dot(b, b)*(60.0 + 160.0*h.x));
   }
   a *= smoothstep(0.0, 0.12, y)*smoothstep(1.0, 0.7, y)*smoothstep(1.0, 0.6, abs(vQ.x));
-  a = min(a*vCol.a, 0.8); gl_FragColor = vec4(vCol.rgb*a, a);
+  a = min(a*vCol.a, 0.8); if (a < 0.001) discard; gl_FragColor = vec4(vCol.rgb*a, a);   /* blending costs more than this shader */
 }`;
 
 // ---------------------------------------------------------------- the driven sheet: one ribbon draped over the road
@@ -75,7 +75,7 @@ void main(){
   float edge = smoothstep(11.0, 5.0, abs(vU))*smoothstep(1.2, 4.0, D)*smoothstep(${RIBBON_Z}.0, 60.0, D);
   float a = s*edge*(uSheet.x*0.26*(0.30 + graze) + uSheet.y*0.55*(0.25 + graze));
   vec3 tint = (vec3(0.80, 0.84, 0.86)*uSheet.x + vec3(0.66, 0.47, 0.27)*uSheet.y)/max(uSheet.x + uSheet.y, 1e-3);
-  a = min(a, 0.8); gl_FragColor = vec4((vLight*tint*vFog.a + vFog.rgb)*a, a);
+  a = min(a, 0.8); if (a <= 0.0) discard; gl_FragColor = vec4((vLight*tint*vFog.a + vFog.rgb)*a, a);
 }`;
 
 export function createGround(ctx, env) {

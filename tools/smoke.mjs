@@ -1,11 +1,11 @@
 // Plays the real game (no test mode): menu → start → drive with keys → settings mid-drive → resume. Reports errors, 404s, frame pacing, memory.
-//   node tools/smoke.mjs [seconds] [url of a hosted copy]
-import puppeteer from 'puppeteer-core';
+//   node tools/smoke.mjs [seconds] [url of a hosted copy] [--gpu intel] [--quality low]
 import fs from 'node:fs';
 import { startServer } from './serve.mjs';
-const secs = +(process.argv[2] || 30); fs.mkdirSync('shots/smoke', { recursive: true });
-const { server, port } = await startServer(0), url = process.argv[3] || `http://127.0.0.1:${port}/`;
-const b = await puppeteer.launch({ executablePath: process.env.BROWSER_PATH || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', '--window-size=1600,900'], defaultViewport: { width: 1600, height: 900 }, protocolTimeout: 300000 });
+import { launch, lockGpu, parseArgs } from './browser.mjs';
+const args = parseArgs(), secs = +(args._[0] || 30); fs.mkdirSync('shots/smoke', { recursive: true });
+const { server, port } = await startServer(0), url = (args._[1] || `http://127.0.0.1:${port}/`) + (args.quality ? `?q=${args.quality}` : ''); await lockGpu(args.gpu || 'fast');
+const b = await launch({ gpu: args.gpu });
 const p = await b.newPage(); const log = [];
 p.on('console', m => { if (['error', 'warn'].includes(m.type())) log.push(`[${m.type()}] ${m.text().slice(0, 400)}`); }); p.on('pageerror', e => log.push('[pageerror] ' + (e.stack || e.message)));
 p.on('response', r => { if (r.status() >= 400) log.push(`[${r.status()}] ${r.url()}`); }); p.on('requestfailed', r => log.push(`[failed] ${r.url()} ${r.failure()?.errorText}`));

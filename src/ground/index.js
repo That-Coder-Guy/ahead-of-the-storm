@@ -9,9 +9,11 @@ export { parcelAt, KIND, PARCEL } from './land.js';
 export async function create(ctx) {
   const terrain = createTerrain(ctx), grass = createGrass(ctx);
   ctx.bus.on('rebase', () => terrain.invalidate());
-  const gust = G.uGustOff.value;
+  const gust = G.uGustOff.value, back = ctx.pipeline.rearCam;
+  ctx.scene.onBeforeRender = (renderer, scene, camera) => { if (camera === ctx.camera) grass.sow(camera); else if (camera === back) { terrain.lookBack(camera); grass.lookBack(camera); } };
   return {
     terrain, grass,
+    async prewarm() { await terrain.ready; this.update(0); },     // so that the first draws behind the loading bar have something to draw
     update(dt) {
       const o = ctx.origin;
       const sec = Math.floor(o.z / MILE); G.uParcelBase.value = (((sec * 2) % 1024) + 1024) % 1024;

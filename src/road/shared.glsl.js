@@ -9,19 +9,18 @@ float gStretch = 0.0;                       /* 0 dry … 1 water film */
 vec3 ambientDiffuse(vec3 P, vec3 N){ return ambient(N); }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){
   R.y = max(R.y, 0.004);
-  vec3 c = vec3(0.0);
+  vec3 c;
   if (gStretch < 0.02) c = domeRadiance(normalize(R), 0.5 + rough*7.0);
-  else {
-    float a = rough*rough*2.2 + 0.004, lod = 0.4 + rough*5.0;
-    c += domeRadiance(normalize(R + vec3(0., a*0.15, 0.)), lod)*0.34;
-    c += domeRadiance(normalize(R + vec3(0., a*0.70, 0.)), lod)*0.30;
-    c += domeRadiance(normalize(R + vec3(0., a*1.50, 0.)), lod)*0.22;
-    c += domeRadiance(normalize(R + vec3(0., a*3.00, 0.)), lod + 0.5)*0.14;
+  else {                                     /* dirToUV above the horizon, for four elevations of one azimuth */
+    vec4 y = R.y + (rough*rough*2.2 + 0.004)*vec4(0.15, 0.70, 1.50, 3.00), v = 0.5 + 0.5*sqrt(asin(min(y*inversesqrt(dot(R.xz, R.xz) + y*y), 1.0))/(0.5*PI));
+    float u = atan(R.z, R.x)/(2.0*PI) + 0.5, lod = 0.4 + rough*5.0;
+    c = textureLod(tDome, vec2(u, v.x), lod).rgb*0.34 + textureLod(tDome, vec2(u, v.y), lod).rgb*0.30 + textureLod(tDome, vec2(u, v.z), lod).rgb*0.22 + textureLod(tDome, vec2(u, v.w), lod + 0.5).rgb*0.14;
   }
   return c;
 }`;
 
 export const ROAD_LIB = /* glsl */`
+/* vehicles within sight, the used slots first */
 uniform vec4 uTPos[${TRAFFIC_SLOTS}];   /* xyz render space, ground centre; w: lamps on 0..1 */
 uniform vec4 uTDir[${TRAFFIC_SLOTS}];   /* xy forward (x,z); z half length; w half width (0: slot unused) */
 uniform vec4 uTCol[${TRAFFIC_SLOTS}];   /* rgb body colour, w height */
@@ -47,14 +46,14 @@ vec2 rainRings(vec2 p, float rain){
 }
 /* ambient light blocked by vehicles standing over P, and their dark image in the wet road */
 float vehicleOcclusion(vec3 P){
-  float o = 1.0;
+  float o = 1.0; if (uTDir[0].w <= 0.0) return o;
   for (int i = 0; i < ${TRAFFIC_SLOTS}; i++) { vec4 D = uTDir[i]; if (D.w <= 0.0) continue; vec2 d = P.xz - uTPos[i].xz;
     vec2 q = abs(vec2(dot(d, D.xy), dot(d, vec2(-D.y, D.x)))) - D.zw; float e = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
     o *= 1.0 - 0.93*(1.0 - smoothstep(-0.55, 0.85, e)); }
   return o;
 }
 vec4 vehicleMirror(vec3 P, vec3 R){          /* rgb body radiance factor, a hit */
-  vec4 res = vec4(0.0); float best = 1e9;
+  vec4 res = vec4(0.0); float best = 1e9; if (uTDir[0].w <= 0.0) return res;
   for (int i = 0; i < ${TRAFFIC_SLOTS}; i++) { vec4 D = uTDir[i]; if (D.w <= 0.0) continue; vec3 d = P - uTPos[i].xyz; if (dot(d.xz, d.xz) > 9.0e4) continue;
     vec2 rt = vec2(-D.y, D.x); vec3 o = vec3(dot(d.xz, D.xy), d.y - uTCol[i].w*0.56, dot(d.xz, rt)), v = vec3(dot(R.xz, D.xy), R.y, dot(R.xz, rt)); v += step(abs(v), vec3(1e-5))*1e-5;
     vec3 h = vec3(D.z, uTCol[i].w*0.44, D.w), a = (-h*sign(v) - o)/v, b = (h*sign(v) - o)/v; float n = max(a.x, max(a.y, a.z)), f = min(b.x, min(b.y, b.z));
@@ -64,7 +63,8 @@ vec4 vehicleMirror(vec3 P, vec3 R){          /* rgb body radiance factor, a hit 
 }
 /* light of other vehicles' lamps on the road */
 vec3 vehicleLamps(Surface s, vec3 P, vec3 V){
-  vec3 c = vec3(0.0); s.roughness = max(s.roughness, 0.13);
+  vec3 c = vec3(0.0); if (uTDir[0].w <= 0.0) return c;
+  s.roughness = max(s.roughness, 0.13);
   for (int i = 0; i < ${TRAFFIC_SLOTS}; i++) { vec4 D = uTDir[i]; float on = uTPos[i].w; if (D.w <= 0.0 || on <= 0.0) continue;
     vec3 f = vec3(D.x, 0.0, D.y), rt = vec3(-D.y, 0.0, D.x), base = uTPos[i].xyz;
     for (int k = 0; k < 2; k++) {
@@ -76,10 +76,9 @@ vec3 vehicleLamps(Surface s, vec3 P, vec3 V){
     } }
   return c;
 }
-/* light sent straight back to the lamps by glass beads: E is irradiance on the surface */
-vec3 retro(vec3 P, vec3 N, vec3 colour, float gain){
-  vec3 c = vec3(0.0); if (uHeadlight <= 0.001 || uMirror > 0.5) return c;
-  for (int i = 0; i < 2; i++) { vec3 L; vec3 E = headlightAt(P, i, L); c += E*sqrt(max(dot(N, L), 0.0)); }
-  return c*colour*gain;
+/* light sent straight back to our own lamps by glass beads. For afterLight hooks: uses what shadeSurface found */
+vec3 retro(vec3 N, vec3 colour, float gain){
+  if (uHeadlight <= 0.001 || uMirror > 0.5) return vec3(0.0);
+  return (gBeam0*sqrt(max(dot(N, gLamp0), 0.0)) + gBeam1*sqrt(max(dot(N, gLamp1), 0.0)))*colour*gain;
 }
 `;

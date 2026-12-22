@@ -29,31 +29,34 @@ uniform vec2 uWiperFlex;    /* how far the blade ends trail the middle, before /
 float bladeAngle(float a, float flex, float r, vec4 w){ float x = (r - w.z)/(w.w - w.z)*2.0 - 1.0; return a - flex*x*x/max(r, 0.05); }
 `;
 
+/* the blades' directions before and now, and how far their ends stray from them */
+const BLADES = 'flat varying vec4 vBlade0, vBlade1; flat varying float vSlack;', BLADE_VERT = { head: `${BLADES} ${WIPER_GLSL} vec4 dirs(vec4 m){ return vec4(cos(m.x), sin(m.x), cos(m.y), sin(m.y)); }`,
+  main: 'vBlade0 = dirs(uWiperMove[0]); vBlade1 = dirs(uWiperMove[1]); vSlack = 1.1*max(abs(uWiperFlex.x), abs(uWiperFlex.y));' };
+
 const STEP = wipers => /* glsl */`
 uniform sampler2D tState, tNoise; uniform vec2 uTexel, uSize; uniform float uDt, uMM, uEvap, uScroll, uSeed;
-${wipers ? WIPER_GLSL : ''}
+${wipers ? BLADES + WIPER_GLSL : ''}
 vec4 at(vec2 uv){ return textureLod(tState, uv, 0.0); }
 FIELD
 void main(){
   vec2 m = vUv*uSize; vec2 F = force(m); vec2 dir = normalize(F + vec2(1e-5, 0.0));
   /* thick film slides, the faster the thicker; thin water is held by the contact angle */
-  float up = at(vUv - dir*uTexel*1.6).r, here = at(vUv).r;
+  vec4 s = at(vUv); float up = at(vUv - dir*uTexel*1.6).r, here = s.r;
   float mob = max(max(here, up) - 0.62, 0.0); vec2 vel = F*min(mob*mob*0.11, 0.05);
-  vec2 q = vUv - vel*uDt/uSize; vec4 s = mob > 0.0 ? at(q) : at(vUv);
+  vec2 q = vUv - vel*uDt/uSize; if (mob > 0.0) s = at(q);
   if (here <= 0.004) s.r *= 0.6;                             /* wetting dry glass costs the front its thickness */
   if (s.r > 0.004) {
     vec4 l = at(q - vec2(uTexel.x, 0.0)), r = at(q + vec2(uTexel.x, 0.0)), d = at(q - vec2(0.0, uTexel.y)), t = at(q + vec2(0.0, uTexel.y));
     vec4 wet = step(0.004, vec4(l.r, r.r, d.r, t.r)); float n = dot(wet, vec4(1.0));
     s.a = mix(s.a, (dot(vec4(l.a, r.a, d.a, t.a), wet) + s.a)/(n + 1.0), 0.5);
     /* a sheet of water is never flat: its rest thickness waves about and the waves travel with the flow */
-    vec2 w = m - dir*uScroll;
-    float wave = textureLod(tNoise, w*vec2(5.2, 3.1), 0.0).g*0.65 + textureLod(tNoise, w*vec2(13.0, 7.0) + 0.37, 0.0).g*0.35;
-    float cap = mix(0.95, 0.25 + 1.5*wave, smoothstep(3.0, 4.0, n)*smoothstep(0.35, 0.75, s.r));
+    float cap = 0.95; if (n > 3.5 && s.r > 0.35) { vec2 w = m - dir*uScroll;
+      float wave = textureLod(tNoise, w*vec2(5.2, 3.1), 0.0).g*0.65 + textureLod(tNoise, w*vec2(13.0, 7.0) + 0.37, 0.0).g*0.35; cap = mix(cap, 0.25 + 1.5*wave, smoothstep(0.35, 0.75, s.r)); }
     float k = min(0.17, uDt*11.0);   /* above 0.2 single texels start to flip-flop */
     float lap = l.r + r.r + d.r + t.r - 4.0*s.r;
     s.r += k*lap + k*uMM*uMM*s.a*(1.0 - s.r/cap);
     /* the flat inside of a sheet drains away unless new rain keeps feeding it; drops are curved all over and stay */
-    s.a *= 1.0 - uDt*0.55*smoothstep(3.5, 4.0, n)*(1.0 - smoothstep(0.10, 0.45, -lap/(uMM*uMM*max(s.a, 0.02))));
+    s.a *= 1.0 - uDt*0.55*step(3.5, n)*(1.0 - smoothstep(0.10, 0.45, -lap/(uMM*uMM*max(s.a, 0.02))));
     s.r = min(s.r - uEvap, 2.4); s.a *= 1.0 - min(uEvap*4.0, 0.5);   /* less water, flatter drop */
   } else s.r = 0.0;
   if (s.r <= 0.006) { s.r = 0.0; s.a = 0.0; }
@@ -61,11 +64,13 @@ void main(){
 ${wipers ? /* glsl */`
   for (int i = 0; i < 2; i++) {
     vec4 w = uWiper[i], mv = uWiperMove[i]; if (mv.z == 0.0) continue;
-    vec2 p = m - w.xy; float r = length(p); if (r < w.z - 0.004 || r > w.w + 0.006) continue;
+    vec2 p = m - w.xy; vec4 b = i == 0 ? vBlade0 : vBlade1;                      /* far ahead of the blade or behind its last place? sin x <= x, so nothing it can touch is left out */
+    if ((b.z*p.y - b.w*p.x)*mv.z > 0.013 + vSlack || (b.x*p.y - b.y*p.x)*mv.z < -0.0023 - vSlack) continue;
+    float r = length(p); if (r < w.z - 0.004 || r > w.w + 0.006) continue;
     float a = atan(p.y, p.x), a0 = bladeAngle(mv.x, uWiperFlex.x, r, w), a1 = bladeAngle(mv.y, uWiperFlex.y, r, w);
     float half_ = 0.0022/r, past = (a - a1)*mv.z;               /* past > 0: still ahead of the blade */
     float edge = smoothstep(w.z - 0.004, w.z, r)*(1.0 - smoothstep(w.w, w.w + 0.0015, r));
-    bool swept = past <= half_ && (a - a0)*mv.z >= -half_;
+    bool swept = past <= half_ && (a - a0)*mv.z >= -half_; if (!swept && (past <= 0.0 || past*r > 0.0128)) continue;   /* nowhere near the blade */
     float n1 = textureLod(tNoise, vec2(r*3.1 + float(i)*0.31, 0.5), 0.0).r, n2 = textureLod(tNoise, vec2(r*19.0, 0.13 + float(i)*0.4), 0.0).g;
     if (swept && edge > 0.0) {
       float streak = smoothstep(0.60, 0.80, n2)*0.55 + smoothstep(0.63, 0.70, n1)*0.6;  /* nicks in the rubber */
@@ -150,8 +155,8 @@ export class WaterField {
     const u = value => ({ value }), S = u(new THREE.Vector2(...size));
     this.u = { ...uniforms, tState: u(null), tNoise: u(noiseTex), uSize: S, uTexel: u(new THREE.Vector2(1 / w, 1 / h)), uMM: u(mm), uDt: u(1 / 60), uEvap: u(0), uScroll: u(0), uSeed: u(1),
       uAir: u(0), uMeanR: u(1), uHail: u(0), uRect: u(rects.map(r => new THREE.Vector4(...r))), uShare: u(new THREE.Vector4(1, 1, 1, 1)), uErase: u(1) };
-    this.stepPass = new Pass((HASH + STEP(wipers)).replace('FIELD', field), this.u);
-    this.scene = new THREE.Scene(); this.scene.matrixWorldAutoUpdate = false; this.cam = new THREE.Camera();
+    this.stepPass = new Pass((HASH + STEP(wipers)).replace('FIELD', field), this.u, { name: 'glass-water', vertex: wipers ? BLADE_VERT : undefined });
+    this.scene = new THREE.Scene(); this.scene.name = 'glass-drops'; this.scene.matrixWorldAutoUpdate = false; this.cam = new THREE.Camera();
     const add = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquationAlpha: THREE.MaxEquation, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor };
     const mul = { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.SrcAlphaFactor };
     const mesh = (vert, frag, blend, extra = {}) => {

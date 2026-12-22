@@ -6,12 +6,14 @@
 //   glass-dirt.js      baked dust, bugs, wiper haze
 //   glass-shade.js     refraction, glints, reflections, tint
 import * as THREE from 'three';
+import { makeRT } from '../core/pass.js';
 import { WINDSHIELD, ATLAS, PANES, paneGeometry } from './glass-geometry.js';
 import { WaterField } from './glass-water.js';
 import { Runners } from './glass-runners.js';
 import { createWipers, BLADES } from './glass-wipers.js';
 import { bakeDirt } from './glass-dirt.js';
 import { createGlassMaterials } from './glass-shade.js';
+import { beforeCockpit } from './cockpit-view.js';
 
 const LEVELS = { // mm per texel, looks per pixel, running drops, side pane rate
   low: { mm: 1.25, side: 1.4, taps: 1, runners: 110, impacts: 0.35 }, medium: { mm: 0.9, side: 1.1, taps: 1, runners: 220, impacts: 0.65 },
@@ -53,16 +55,24 @@ export async function create(ctx) {
   const swept = (x, y) => { if (!wipers.moving) return false; for (let i = 0; i < 2; i++) { const b = BLADES[i], dx = x - b.pivot[0], dy = y - b.pivot[1], r = Math.hypot(dx, dy); if (r < b.r0 || r > b.r1) continue; const a = Math.atan2(dy, dx); if (a >= span[i][0] - 0.004 && a <= span[i][1] + 0.012) return true; } return false; };
 
   // ---- panes
+  const dual = renderer.extensions.has('WEBGL_blend_func_extended'); // two passes (tint, then the rest) where it is missing
   const dirt = bakeDirt(renderer, WINDSHIELD.size, ctx.quality.name === 'low' ? 1.5 : 0.75);
-  const shared = { uProj: { value: new THREE.Vector2(1, 1) }, uFog: { value: 0 }, uDirt: { value: 1 }, uWet: { value: 0 }, uGlare: { value: 0 } };
+  const shared = { uProj: { value: new THREE.Vector2(1, 1) }, uFog: { value: 0 }, uDirt: { value: 1 }, uWet: { value: 0 } }, wet = [{ value: 0 }, { value: 0 }], tGlare = { value: null };
   const group = new THREE.Group(); group.name = 'glass'; truck.add(group); const mats = [];
   const addPane = (name, geo, water, o) => {
-    const m = createGlassMaterials(water, { taps: Q.taps, dirt, shared, ...o }); mats.push({ m: m.main, water });
-    const tint = new THREE.Mesh(geo, m.tint), main = new THREE.Mesh(geo, m.main); tint.name = name + '-tint'; main.name = name; tint.renderOrder = 20; main.renderOrder = 21;
-    tint.frustumCulled = main.frustumCulled = name !== 'windshield'; group.add(tint, main); return main;
+    const m = createGlassMaterials(water, { taps: Q.taps, dirt, shared, tGlare, dual, uWater: wet[water === front ? 0 : 1], ...o }); mats.push({ m: m.main, water });
+    const main = new THREE.Mesh(geo, m.main); main.name = name; main.renderOrder = 21; main.frustumCulled = name !== 'windshield'; group.add(main);
+    if (m.tint) { const tint = new THREE.Mesh(geo, m.tint); tint.name = name + '-tint'; tint.renderOrder = 20; tint.frustumCulled = main.frustumCulled; group.add(tint); }
+    return { geo, m };
   };
-  addPane('windshield', paneGeometry(WINDSHIELD.point, 40, 24), front, { windshield: true, rect: [0, 0, GW, GH] });
-  for (const p of PANES) addPane('glass-' + p.name, paneGeometry(p.point, 2, 12, p.span), sides, { windshield: false, taps: Math.min(Q.taps, 4), rect: p.rect });
+  const ws = addPane('windshield', paneGeometry(WINDSHIELD.point, 40, 24), front, { windshield: true, rect: [0, 0, GW, GH] });
+  for (const p of PANES) addPane('glass-' + p.name, paneGeometry(p.point, 16, 12, p.span), sides, { windshield: false, taps: Math.min(Q.taps, 4), rect: p.rect });
+
+  // light smeared across the windshield: a pass of its own at half the resolution, between the outside picture and the cockpit
+  const glare = new THREE.Scene(), pane = new THREE.Mesh(ws.geo, ws.m.glare); let glareRT = null; glare.add(pane); glare.matrixWorldAutoUpdate = false; pane.frustumCulled = false;
+  const fit = ({ width, height }) => { glareRT?.dispose(); glareRT = makeRT((width + 1) >> 1, (height + 1) >> 1); tGlare.value = glareRT.texture; ws.m.glare.uniforms.uFull.value.set(width, height); };
+  fit(ctx.pipeline); ctx.bus.on('resize', fit); renderer.compile(glare, ctx.camera);
+  beforeCockpit(ctx, (r, camera) => { pane.matrixWorld.copy(truck.matrixWorld); r.setRenderTarget(glareRT); r.clear(true, false, false); r.render(glare, camera); });
 
   /** the part of the side atlas worth simulating for where the driver looks: always the left door, the others when he turns his head */
   function inView() { const y = ctx.view ? ctx.view.look[0] : 0, h = (ctx.settings.fov || 62) / 57.3 * 0.9; const r = Math.cos(y) < Math.cos(2.1 - h), right = y - h < -0.7 || y + h > 5.4; return r ? [0, 0, ...ATLAS.size] : right ? [0, 0, ATLAS.size[0], ATLAS.rearY] : [0, 0, ATLAS.split, ATLAS.rearY]; }
@@ -136,7 +146,7 @@ export async function create(ctx) {
       settle(realDt);
       if (simDt > 0) simulate(Math.min(simDt, 0.05));
       const e = ctx.camera.projectionMatrix.elements; shared.uProj.value.set(e[0], e[5]);
-      shared.uFog.value = fog * 0.75; shared.uDirt.value = 1 - 0.85 * wash; shared.uWet.value = wash; shared.uGlare.value = 1;
+      shared.uFog.value = fog * 0.75; shared.uDirt.value = 1 - 0.85 * wash; shared.uWet.value = wash; wet[0].value = wetF > 0 ? 1 : 0; wet[1].value = wetS > 0 ? 1 : 0;
       for (const { m, water } of mats) m.uniforms.tState.value = water.texture;
     },
     prewarm() { // compile the simulation shaders and allocate their targets behind the loading screen

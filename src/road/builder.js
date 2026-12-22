@@ -12,7 +12,7 @@ export class Builder {
   /** finish the triangles added since the last call as one part */
   part(crease = 38) {
     const s = this.n.length, e = this.p.length, cos = Math.cos(crease * Math.PI / 180), P = this.p, map = new Map(), fn = [];
-    const key = i => `${Math.round(P[i] * 2000)},${Math.round(P[i + 1] * 2000)},${Math.round(P[i + 2] * 2000)}`;
+    const key = i => ((Math.round(P[i] * 2000) + 65536) * 131072 + Math.round(P[i + 1] * 2000) + 65536) * 131072 + Math.round(P[i + 2] * 2000) + 65536; // half-millimetre cells, up to 32 m away
     for (let i = s; i < e; i += 9) {
       const u = [P[i + 3] - P[i], P[i + 4] - P[i + 1], P[i + 5] - P[i + 2]], v = [P[i + 6] - P[i], P[i + 7] - P[i + 1], P[i + 8] - P[i + 2]];
       const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(...n) || 1e-9; fn.push([...n, l]);

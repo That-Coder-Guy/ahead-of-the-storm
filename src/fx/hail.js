@@ -62,7 +62,7 @@ void main(){
 const FRAG = /* glsl */`
 varying vec4 vCol; varying vec3 vQ; varying vec3 vAmb;
 void main(){
-  float y = sign(vQ.y)*max(abs(vQ.y) - vQ.z, 0.0), r2 = vQ.x*vQ.x + y*y; float a = smoothstep(1.0, 0.72, r2)*vCol.a;
+  float y = sign(vQ.y)*max(abs(vQ.y) - vQ.z, 0.0), r2 = vQ.x*vQ.x + y*y; float a = smoothstep(1.0, 0.72, r2)*vCol.a; if (a <= 0.0) discard;
   vec3 c = mix(vAmb, vCol.rgb, clamp(0.55 + 0.55*vQ.y/(1.0 + vQ.z), 0.0, 1.0)); gl_FragColor = vec4(c*a, a);
 }`;
 

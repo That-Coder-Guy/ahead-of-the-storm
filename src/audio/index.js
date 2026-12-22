@@ -3,9 +3,8 @@
 //
 //   ctx.audio = { context, radioOn, toggleRadio(), blink, rig, start() }
 //     blink: true while the turn-signal lamp should be lit (it follows the relay you hear)
-import { bakeLibrary } from './library.js';
+import { createStudio } from './studio.js';
 import { Rig } from './rig.js';
-import { thunderNow } from './thunder.js';
 
 /** Connect a rig to the game's event bus; returns a function that disconnects it. Shared with debug.js. */
 export function attach(ctx, getRig) {
@@ -16,8 +15,8 @@ export function attach(ctx, getRig) {
 }
 
 export async function create(ctx) {
-  const lib = await bakeLibrary();
-  thunderNow({ distance: 2500, type: 'CG', strokes: [{ t: 0, amp: 1 }], energy: 0.5, y0: 1200, seed: 1 }); // lets the JIT warm up, so the first strike does not hitch
+  const studio = createStudio(), library = studio('library').then(async lib => lib || (await import('./library.js')).bakeLibrary()); // ready long before the first click
+  library.catch(() => {});
   let startedAt = -1e9; ctx.bus.on('start', ev => { if (!ev?.rolling) startedAt = ctx.time; });
   const AC = window.AudioContext || window.webkitAudioContext;
   let ac = null, rig = null, starting = false, dead = !AC, sleepAt = Infinity, radioOn = false;
@@ -28,7 +27,7 @@ export async function create(ctx) {
     try {
       if (!ac) ac = new AC({ latencyHint: 'interactive' });
       if (ac.state !== 'running' && !document.hidden) ac.resume().catch(() => {});
-      if (!rig) { rig = await new Rig(ac, lib).init(); if (radioOn) rig.setRadio(true); if (ctx.time - startedAt < 2) rig.startEngine(ctx.time); } // the click that starts the drive also wakes the sound
+      if (!rig) { rig = await new Rig(ac, await library, studio).init(); if (radioOn) rig.setRadio(true); if (ctx.time - startedAt < 2) rig.startEngine(ctx.time); } // the click that starts the drive also wakes the sound
       return ac.state === 'running';
     } catch { dead = !rig; return false; } finally { starting = false; } // no sound card, blocked, …: the game goes on silently
   }

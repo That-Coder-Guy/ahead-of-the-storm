@@ -97,5 +97,24 @@ export const U = {
   uCabinLight: u(0),                 // instrument lighting 0..1
   // ---- screen inputs for the cockpit pass
   tExterior: u(BLACK),               // the finished HDR view outside the truck, mipmapped; uv = gl_FragCoord.xy/uRes
+  tHidden: u(BLACK),                 // r = 1 where solid parts of the cab hide the outside view, shrunk by a few pixels; half size, nearest
   tRear: u(BLACK),                   // rear-view render (already flipped like a mirror)
 };
+
+const WIDTH = { 0x1406: 1, 0x8b50: 2, 0x8b51: 3, 0x8b52: 4 }, seen = new WeakSet(); // float, vec2, vec3, vec4
+/** three.js remembers what it last sent for a single uniform, but flattens and sends every array again with every material, though they
+    change once a frame or never. This gives the arrays of all finished programs the same memory. */
+export function rememberArrays(programs) {
+  for (const p of programs) {
+    if (seen.has(p) || !p.isReady()) continue; seen.add(p);
+    for (const u of p.getUniforms().seq) {
+      const w = u.size && WIDTH[u.type]; if (!w) continue;
+      const send = u.setValue, n = u.size * w, last = new Float64Array(n).fill(NaN); let k = 0, same = true;
+      const check = x => { if (last[k] !== x) { last[k] = x; same = false; } k++; };
+      u.setValue = function (gl, v) {
+        k = 0; same = true; if (typeof v[0] === 'number') while (k < n) check(v[k]); else for (let i = 0; k < n; i++) { const e = v[i]; check(e.x); check(e.y); if (w > 2) check(e.z); if (w > 3) check(e.w); }
+        if (!same) send.call(this, gl, v);
+      };
+    }
+  }
+}

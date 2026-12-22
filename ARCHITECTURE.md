@@ -15,6 +15,13 @@ atmosphere LUT → `sky.render()` (clouds, dome, cloud-shadow map) → irradianc
 - Exposure: `post.exposureTexture` is 1×1, r = adapted ln(average luminance), g = spread of ln luminance through the windshield, b and a = ln(R/G) and ln(B/G) of the light on the scene. A view darker than a clear sky at the same hour is only partly compensated, so storms look dark. Flat scenes get more contrast. The sun's glare comes from how much of the disc is visible in the finished picture, so roof, pillars, wires and clouds block it.
 - When a new storm replaces an old one (`newstorm`), the pipeline dissolves the old sky into the new one over ten seconds.
 - `pipeline.warm` and `shadows.compile` do the first draws and compiles behind the loading bar.
+- **Hidden area.** `pipeline.occlude(meshes, hood)` takes the opaque parts of the cab. Their front faces give `U.tHidden`, a half-resolution mask that is a few pixels smaller than the cab. At the start of the exterior scene it is stamped into depth, with a cheap fill colour (sky, weather, headlit ground) for drops and mips that look there. The sky is drawn last of the opaque things. New large opaque cab parts should be handed over; glass, thin or moving parts not.
+- `scene.onBeforeRender` is one slot that several modules use: keep the previous function and call it.
+- Every `renderer.render()` into a multisampled target ends in a resolve. Add to an existing scene instead of adding a pass.
+- The rear view is drawn only while a mirror is on screen (`pipeline.mirrorInView()`), at a lower rate than the picture. Meshes whose name starts with `mirror0`, `mirror1`, … are the mirrors.
+- Shadow maps are not drawn where the cloud shadow leaves no sun. Whoever samples `shadowMaps()` must multiply by `cloudShadow()`.
+- `Pass` (src/core/pass.js): `opts.vertex` does work that is the same for all pixels once; `Pass.later` takes jobs that draw a texture once and runs them when all programs are ready.
+- **Clouds** (src/sky): `lead.js` finds for bundles of 8×8 rays how far the air is clear, and which tiles rest. In a settled picture a tile is renewed every second frame, and every fourth once it has been in view for a while and the head is still. `temporal.js` moves the rest along. The dither and the subpixel offset advance at the pace of the tiles, or the clouds show hatching.
 - Layers: `LAYER.MAIN` 0; `NO_MIRROR` 1 (`mesh.layers.set(1)`: hidden in the rear view, use for dense near detail); `MIRROR_ONLY` 2.
 - Shadow casters: `ctx.shadows.add(object3D, {near, far, cabin})`; materials must come from createWorldMaterial.
 - Do not add three.js lights, fog, or MeshStandardMaterial. Light comes only from the shared model.
@@ -45,6 +52,10 @@ Each exports `async function create(ctx)` returning `{ update(simDt, realDt)?, p
 | audio | src/audio/* |
 | ui | src/ui/* |
 
+An optional export `begin(ctx)` runs before any `create`: start workers there and name materials that can compile early. Heavy one-time work goes to `aside(url, name, ...args)` (src/props/aside.js), which runs one function of a module on a worker and falls back to the page. Those files (`fx/noise.js`, `ground/turf.js`, `road/strips.js`, `props/cow-mesh.js`, `props/tree-mesh.js`, `car/cockpit-relief.js`) import nothing.
+
+Grass blades are placed once per tile into textures (`Beds` in src/ground/tiles.js); the vertex shader reads them. A change to placement or clearing rules belongs in that pass.
+
 Modules can be loaded alone with `only=<name>`; a fallback sky and ground are supplied automatically. A module that fails to load is logged and skipped, so the rest of the game still runs.
 
 ## Seeing your work
@@ -52,12 +63,19 @@ Modules can be loaded alone with `only=<name>`; a fallback sky and ground are su
 
 Bus events from the core: `start {rolling}`, `mode {mode, from}`, `settings {patch, settings}`, `needsReload`, `reset`, `cruise`, `autopilot`, `control`, `impact`, `crash {speed, x, z, stalled}` (a hit above 6 m/s; above 12 m/s the engine stalls for a few seconds, `car.engineOn` false), `newstorm`, `rebase`, `resize`, `struggling {fps, quality}` (slow even at half resolution), `gamepad:menu {kind, handled}` (Start or A in a menu; set `handled` to take over).
 
-Settings live in localStorage under one key with a `version`; `?settings=<JSON>` in the address overrides them where storage is blocked. `autoQuality` stays true until the player picks a level (src/core/quality.js guesses one). Adaptive resolution is src/core/adaptive.js.
+Settings live in localStorage under one key with a `version`; `?settings=<JSON>` in the address overrides them where storage is blocked. `autoQuality` stays true until the player picks a level (src/core/quality.js guesses one). Adaptive resolution is src/core/adaptive.js: it reads a GPU timer where there is one, aims at the refresh rate of the screen, and remembers in `settings.learned` for a week what a graphics card can carry. A paused picture is no longer drawn after 8 s; call `ctx.wake()` when something visible changes in the pause.
 
 After adding or removing a source file run `node tools/preload.mjs`, which refreshes the modulepreload list in index.html.
+
+## Measuring speed and looks
+All tools use a real GPU, one at a time (a lock file keeps them apart). `--gpu intel` picks another card by name.
+- `node tools/profile.mjs --quality high` GPU and CPU time of every pass; `--draws exterior` of every draw.
+- `node tools/compare.mjs --base <worktree of an older commit>` 18 scenes, old and new and their difference side by side, with figures for tone, detail and flicker. A flagged scene needs a look, it is not always a fault. `python tools/crop.py` enlarges parts.
+- `node tools/load.mjs` first and repeat visit; `node tools/live.mjs` and `node tools/smoke.mjs` the real game.
+- Compare two versions of a shader in separate browsers: on Intel the one compiled later in the same process is slower.
 
 ## Shader rules (ANGLE/D3D)
 Use `textureLod`/`texelFetch` inside loops and branches, never implicit-derivative `texture2D` there. Keep loops bounded by constants. No `inverse()`-heavy per-pixel work. Zero console errors or warnings that you cause. No Math.random at runtime for placement: use `hash()`.
 
 ## Budget
-Reference: RTX 4070 Ti at 1600×900 'high'; whole frame ≤ 8 ms, many players have a quarter of that GPU, so scale well with `ctx.quality`. CPU per module update ≤ 0.5 ms average, no per-frame allocation storms, no hitches when new tiles stream in (spread work over frames).
+At 1600×900, GPU time per frame on 2026-12-22: RTX 4070 Ti 'high' 2.3–2.9 ms; Intel UHD 770 'low' 14–19, 'medium' 24–33, 'high' 35–50 ms. Do not make these worse. Many players have a quarter of that GPU, so scale well with `ctx.quality`. CPU per module update ≤ 0.5 ms average, no per-frame allocation storms, no hitches when new tiles stream in (spread work over frames).

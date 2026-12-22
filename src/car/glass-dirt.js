@@ -39,6 +39,6 @@ export function bakeDirt(renderer, size, res) {
         for (int j = 0; j < 7; j++) { vec4 e = h41(vec2(float(i*9 + j), 31.0)); vec2 o = vec2((e.x - 0.5)*5.0, (e.y - 0.12)*9.0)*s*0.6; bug += 0.8*(1.0 - smoothstep(0.2, 0.75, length((d - o)*vec2(1.0, 0.6))/(0.3 + 0.8*e.z))); }
       }
       gl_FragColor = vec4(dust, min(bug, 1.0), arc, spots); }`, { tNoise: U.tNoise });
-  pass.render(renderer, rt); renderer.setRenderTarget(null); pass.material.dispose();
+  Pass.later.push(() => { pass.render(renderer, rt); renderer.setRenderTarget(null); pass.material.dispose(); });
   return rt.texture;
 }

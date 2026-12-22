@@ -72,8 +72,8 @@ void main(){
     float r = length(p); vec3 ra, e; float m; medium(r - RG, ra, m, e); vec3 st = exp(-e*dt); vec3 up = p/r; vec3 src = vec3(0.0);
     float mu = dot(up, uSunDir); float sh = raySphere(p, uSunDir, RG) > 0.0 ? 0.0 : 1.0;
     src += uE.x*(transmittance(r, mu)*sh*(ra*pr.x + m*pm.x) + multiScat(r, mu)*(ra + m));
-    mu = dot(up, uMoonDir); sh = raySphere(p, uMoonDir, RG) > 0.0 ? 0.0 : 1.0;
-    src += uE.y*(transmittance(r, mu)*sh*(ra*pr.y + m*pm.y) + multiScat(r, mu)*(ra + m));
+    if (uE.y > 0.0) { mu = dot(up, uMoonDir); sh = raySphere(p, uMoonDir, RG) > 0.0 ? 0.0 : 1.0;
+      src += uE.y*(transmittance(r, mu)*sh*(ra*pr.y + m*pm.y) + multiScat(r, mu)*(ra + m)); }
     Lo += T*(src - src*st)/e; T *= st;
   }
   /* airglow and unresolved starlight so moonless nights are not pure black */
@@ -102,12 +102,13 @@ export function createAtmosphere(ctx) {
   const lut = { tTrans: { value: trans.texture }, tMulti: { value: multi.texture } };
   const head = SKY_LIB + ATMOS_GLSL;
   const uE = { value: new THREE.Vector2(SUN_E0, 0) };
-  new Pass(head + transFrag, { tTrans: { value: null }, tMulti: { value: null }, ...U }).render(ctx.renderer, trans);
-  new Pass(head + multiFrag, { ...U, tTrans: lut.tTrans, tMulti: { value: null } }).render(ctx.renderer, multi);
-  const viewPass = new Pass(head + viewFrag, { ...U, ...lut, uE });
+  const transPass = new Pass(head + transFrag, { tTrans: { value: null }, tMulti: { value: null }, ...U }), multiPass = new Pass(head + multiFrag, { ...U, tTrans: lut.tTrans, tMulti: { value: null } });
+  Pass.later.push(() => { transPass.render(ctx.renderer, trans); multiPass.render(ctx.renderer, multi); at[0] = 9; }); // whatever was drawn from the empty tables is void
+  const viewPass = new Pass(head + viewFrag, { ...U, ...lut, uE }, { name: 'atmosphere' });
   U.tSkyView.value = view.texture;
 
   const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const at = [9, 9, 9, 0];              // what the sky-view LUT was last drawn for
   return {
     lut, uE,
     /** recompute sun, moon, key light and the sky-view LUT */
@@ -126,7 +127,8 @@ export function createAtmosphere(ctx) {
         const T = groundTransmittance(Math.max(m[1], 0)); U.uKeyDir.value.set(m[0], Math.max(m[1], 0.02), m[2]).normalize();
         U.uKeyColor.value.set(T[0], T[1], T[2]).multiplyScalar(moonE);
       }
-      viewPass.render(ctx.renderer, view);
+      // the picture depends on nothing but the two directions and the moon's strength. 2.5e-5 rad is a step of a thousandth in brightness at dusk, where it changes fastest
+      if (Math.abs(s[0] - at[0]) + Math.abs(s[1] - at[1]) + Math.abs(s[2] - at[2]) > 2.5e-5 || Math.abs(moonE - at[3]) > MOON_E0 * 5e-4) { at[0] = s[0]; at[1] = s[1]; at[2] = s[2]; at[3] = moonE; viewPass.render(ctx.renderer, view); }
     },
   };
 }

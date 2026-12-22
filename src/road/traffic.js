@@ -5,25 +5,28 @@ import { U } from '../core/uniforms.js';
 import { SKY_LIB } from '../core/glsl.js';
 import { ROAD, groundHeight, hash, roadX, roadYaw } from '../core/world.js';
 import { TRAFFIC_SLOTS } from './shared.glsl.js';
+import { breathe } from './textures.js';
 import { PAINTS, TYPES } from './vehicles.js';
 import { GLINT_FRAG, GLINT_VERT, VEHICLE_AMBIENT, VEHICLE_FRAG, VEHICLE_LOCAL, VEHICLE_SURFACE, VEHICLE_VERT } from './vehicle-shader.js';
 
 const POOL = 3, SPRITES = 64, LANE = ROAD.laneWidth / 2;
 const AHEAD = 4600, GONE = 3500;               // spawn distance, and how far behind a vehicle is forgotten
 const RED = [1, 0.03, 0.012], AMBER = [1, 0.42, 0.05], HALOGEN = [1, 0.82, 0.58], LED = [0.95, 0.97, 1];
+const put = (a, i, x, y, z, w) => { a[i] = x; a[i + 1] = y; a[i + 2] = z; a[i + 3] = w; };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 /** Uniforms other road materials use to see nearby vehicles. Created first, filled by createTraffic. */
 export function trafficUniforms() {
-  const slots = () => Array.from({ length: TRAFFIC_SLOTS }, () => new THREE.Vector4(0, 0, 0, 0));
+  const slots = () => new Float32Array(TRAFFIC_SLOTS * 4);
   return { uTPos: { value: slots() }, uTDir: { value: slots() }, uTCol: { value: slots() } };
 }
 
 const dynamic = n => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4); a.setUsage(THREE.DynamicDrawUsage); return a; };
 
-function createMeshes(ctx) {
+async function createMeshes(ctx) {
   const meshes = {};
   for (const [name, T] of Object.entries(TYPES)) {
+    await breathe();
     const g = T.build().geometry(); g.setAttribute('iPaint', dynamic(POOL)); g.setAttribute('iState', dynamic(POOL));
     const look = {}; for (const k in T.look) look[k] = { value: T.look[k] };
     const mat = createWorldMaterial({ name: 'traffic', uniforms: look, vertexPars: VEHICLE_VERT, vertexLocal: VEHICLE_LOCAL, fragmentPars: VEHICLE_FRAG, ambient: VEHICLE_AMBIENT, surface: VEHICLE_SURFACE });
@@ -41,19 +44,19 @@ function createGlints(ctx) {
     vertexShader: SKY_LIB + GLINT_VERT, fragmentShader: GLINT_FRAG,
   }));
   mesh.name = 'lamp-glints'; mesh.frustumCulled = false; mesh.renderOrder = 20; ctx.scene.add(mesh);
-  let n = 0;
+  const P = pos.array, D = dir.array, C = col.array; let n = 0;
   return {
     mesh, begin() { n = 0; },
     /** p: render position, f: facing [x,z], sharp: 1 headlamp beam, 0 lens lamp */
     add(p, f, c, I, sharp, radius) {
-      for (let halo = 0; halo <= sharp && n < SPRITES && I > 0; halo++, n++) { pos.setXYZW(n, p.x, p.y, p.z, radius); dir.setXYZW(n, f[0], sharp, f[1], halo); col.setXYZW(n, c[0] * I, c[1] * I, c[2] * I, 0); }
+      for (let halo = 0; halo <= sharp && n < SPRITES && I > 0; halo++, n++) { put(P, n * 4, p.x, p.y, p.z, radius); put(D, n * 4, f[0], sharp, f[1], halo); put(C, n * 4, c[0] * I, c[1] * I, c[2] * I, 0); }
     },
     end() { g.instanceCount = n; mesh.visible = n > 0; if (n) pos.needsUpdate = dir.needsUpdate = col.needsUpdate = true; },
   };
 }
 
-export function createTraffic(ctx, uniforms) {
-  const meshes = createMeshes(ctx), glints = createGlints(ctx), car = ctx.car;
+export async function createTraffic(ctx, uniforms) {
+  const meshes = await createMeshes(ctx), glints = createGlints(ctx), car = ctx.car;
   /** ctx.traffic: live list, world coordinates. yaw like the truck's; dir −1 westbound, +1 eastbound */
   const list = ctx.traffic = [];
   const extra = { items: [] };                 // road signs that can be hit, supplied by index.js
@@ -150,10 +153,11 @@ export function createTraffic(ctx, uniforms) {
     glints.end();
     for (const k in meshes) { const m = meshes[k]; m.count = count[k]; m.visible = count[k] > 0; if (m.visible) { m.instanceMatrix.needsUpdate = true; m.geometry.attributes.iPaint.needsUpdate = true; m.geometry.attributes.iState.needsUpdate = true; } }
     const near = list.length > TRAFFIC_SLOTS ? list.slice().sort((a, b) => Math.abs(a.z - car.z) - Math.abs(b.z - car.z)) : list;
-    for (let i = 0; i < TRAFFIC_SLOTS; i++) {
-      const v = near[i], D = uniforms.uTDir.value[i]; if (!v || Math.abs(v.z - car.z) > 700) { D.set(0, 0, 0, 0); continue; }
-      uniforms.uTPos.value[i].set(v.x - o.x, v.y, v.z - o.z, v.lights); D.set(-Math.sin(v.yaw), -Math.cos(v.yaw), v.length / 2, v.width / 2);
-      const c = v.type === 'semi' ? PAINTS[0] : v.paint; uniforms.uTCol.value[i].set(c[0], c[1], c[2], v.height);
+    const pos = uniforms.uTPos.value, dir = uniforms.uTDir.value, col = uniforms.uTCol.value; let i = 0; dir.fill(0);
+    for (const v of near) { // the shaders stop at the first unused slot
+      if (Math.abs(v.z - car.z) > 700) continue; if (i === TRAFFIC_SLOTS * 4) break;
+      put(pos, i, v.x - o.x, v.y, v.z - o.z, v.lights); put(dir, i, -Math.sin(v.yaw), -Math.cos(v.yaw), v.length / 2, v.width / 2);
+      const c = v.type === 'semi' ? PAINTS[0] : v.paint; put(col, i, c[0], c[1], c[2], v.height); i += 4;
     }
   }
 

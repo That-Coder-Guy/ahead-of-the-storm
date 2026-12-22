@@ -10,6 +10,7 @@ import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startServer } from './serve.mjs';
+import { THREE_DIR } from './browser.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i++) {
@@ -37,7 +38,7 @@ try {
     page.on('request', r => {
       const m = r.url().match(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/(.*)$/);
       if (m) {
-        const f = path.join('node_modules/three', m[1]);
+        const f = path.join(THREE_DIR, m[1]);
         if (fs.existsSync(f)) return r.respond({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(f) });
       }
       r.continue();

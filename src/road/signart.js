@@ -63,7 +63,7 @@ function texture(canvas, aniso) {
 
 export function createSignArt(ctx) {
   const aniso = Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy());
-  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { alpha: false }); };
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { alpha: false, willReadFrequently: true }); }; // painted by the CPU: the graphics card is busy compiling, and flush() reads back
   const g = mk(SIZE, SIZE); g.fillStyle = '#888'; g.fillRect(0, 0, SIZE, SIZE);
   // shelf packing with a gutter; art bleeds past the edge so mip levels stay clean
   const art = {}; let x = 0, y = 0, row = 0;
@@ -77,32 +77,39 @@ export function createSignArt(ctx) {
 
   const d = mk(DYN.W, DYN.H); d.fillStyle = GREEN; d.fillRect(0, 0, DYN.W, DYN.H);
   const cell = (cx, cy, pw, ph, size) => ({ ...size, shape: 0, turn: 0, dyn: 1, rect: [cx / DYN.W, 1 - (cy + ph) / DYN.H, pw / DYN.W, ph / DYN.H] });
-  const slots = { marker: [], plate: [], towns: [] }, shown = {};
+  const slots = { marker: [], plate: [], towns: [] }, shown = {}, fresh = [];   // fresh: rectangles painted since the last flush
   const paint = (key, value, cx, cy, pw, ph, size, draw) => {
-    if (shown[key] === value) return false; shown[key] = value;
-    d.save(); d.beginPath(); d.rect(cx - 6, cy - 6, pw + 12, ph + 12); d.clip(); d.fillStyle = GREEN; d.fillRect(cx - 6, cy - 6, pw + 12, ph + 12); d.translate(cx + pw / 2, cy + ph / 2); d.scale(pw / size.w, ph / size.h); draw(d); d.restore(); return true;
+    if (shown[key] === value) return; shown[key] = value;
+    d.save(); d.beginPath(); d.rect(cx - 6, cy - 6, pw + 12, ph + 12); d.clip(); d.fillStyle = GREEN; d.fillRect(cx - 6, cy - 6, pw + 12, ph + 12); d.translate(cx + pw / 2, cy + ph / 2); d.scale(pw / size.w, ph / size.h); draw(d); d.restore(); fresh.push([cx - 6, cy - 6, pw + 12, ph + 12]);
   };
   const dynTex = texture(d.canvas, aniso), staticTex = texture(g.canvas, aniso);
-  const mod = (n, m) => ((n % m) + m) % m;
-  let dirty = false;
+  const mod = (n, m) => ((n % m) + m) % m, at = new THREE.Vector2();
+  let sent = false;
   return {
     art, staticTex, dynTex,
     /** mile marker artwork for a mile number (slots are shared modulo 8) */
     marker(n, mile) {
       const i = mod(n, 8), cx = 8 + i * 127, cy = 8, pw = 110, ph = 264;
-      dirty = paint('m' + i, mile, cx, cy, pw, ph, MARKER, c => { panel(c, MARKER.w, MARKER.h, GREEN, WHITE, 0.008, 0.009, 0.025); letter(c, 'MILE', 0, -0.225, 0.062, { color: WHITE, squeeze: 0.78 }); const s = String(mile), h = s.length > 2 ? 0.112 : 0.125, y0 = 0.048 - (s.length - 1) * (h + 0.024) / 2; [...s].forEach((q, k) => letter(c, q, 0, y0 + k * (h + 0.024), h, { color: WHITE })); }) || dirty;
+      paint('m' + i, mile, cx, cy, pw, ph, MARKER, c => { panel(c, MARKER.w, MARKER.h, GREEN, WHITE, 0.008, 0.009, 0.025); letter(c, 'MILE', 0, -0.225, 0.062, { color: WHITE, squeeze: 0.78 }); const s = String(mile), h = s.length > 2 ? 0.112 : 0.125, y0 = 0.048 - (s.length - 1) * (h + 0.024) / 2; [...s].forEach((q, k) => letter(c, q, 0, y0 + k * (h + 0.024), h, { color: WHITE })); });
       return slots.marker[i] ||= cell(cx, cy, pw, ph, MARKER);
     },
     plate(n, text) {
       const i = mod(n, 16), cx = 8 + (i & 1) * 508, cy = 296 + (i >> 1) * 100, pw = 344, ph = 86;
-      dirty = paint('p' + i, text, cx, cy, pw, ph, PLATE, c => { panel(c, PLATE.w, PLATE.h, GREEN, WHITE, 0.008, 0.009, 0.025); letter(c, text, 0, 0, 0.125, { color: WHITE, squeeze: 0.95, fit: 0.80 }); }) || dirty;
+      paint('p' + i, text, cx, cy, pw, ph, PLATE, c => { panel(c, PLATE.w, PLATE.h, GREEN, WHITE, 0.008, 0.009, 0.025); letter(c, text, 0, 0, 0.125, { color: WHITE, squeeze: 0.95, fit: 0.80 }); });
       return slots.plate[i] ||= cell(cx, cy, pw, ph, PLATE);
     },
     towns(i, lines) {
       const cx = 8 + i * 510, cy = 1112, pw = 496, ph = 191, t = lines.map(l => l.join(' ')).join('|');
-      dirty = paint('t' + i, t, cx, cy, pw, ph, TOWNS, c => { panel(c, TOWNS.w, TOWNS.h, GREEN, WHITE, 0.016, 0.018, 0.06); lines.forEach((l, k) => { const y = (k - (lines.length - 1) / 2) * 0.29; letter(c, l[0], -0.88, y, 0.152, { color: WHITE, align: 0, squeeze: 0.95 }); letter(c, String(l[1]), 0.88, y, 0.152, { color: WHITE, align: 1, squeeze: 0.95 }); }); }) || dirty;
+      paint('t' + i, t, cx, cy, pw, ph, TOWNS, c => { panel(c, TOWNS.w, TOWNS.h, GREEN, WHITE, 0.016, 0.018, 0.06); lines.forEach((l, k) => { const y = (k - (lines.length - 1) / 2) * 0.29; letter(c, l[0], -0.88, y, 0.152, { color: WHITE, align: 0, squeeze: 0.95 }); letter(c, String(l[1]), 0.88, y, 0.152, { color: WHITE, align: 1, squeeze: 0.95 }); }); });
       return slots.towns[i] ||= cell(cx, cy, pw, ph, TOWNS);
     },
-    flush() { if (dirty) { dynTex.needsUpdate = true; dirty = false; } },
+    /** Send up to `n` new cells to the GPU. Only what changed: the whole canvas would cost a visible hitch every mile */
+    flush(n = 1) {
+      if (!sent && fresh.length) { sent = dynTex.needsUpdate = true; fresh.length = 0; }
+      for (; n > 0 && fresh.length; n--) { // turned upside down by hand: Firefox refuses to flip a part of a texture
+        const [x, y, w, h] = fresh.shift(), top = d.getImageData(x, y, w, h).data, px = new Uint8Array(top.length); for (let j = 0, r = w * 4; j < h; j++) px.set(top.subarray((h - 1 - j) * r, (h - j) * r), j * r);
+        dynTex.flipY = false; ctx.renderer.copyTextureToTexture(new THREE.DataTexture(px, w, h), dynTex, null, at.set(x, DYN.H - y - h)); dynTex.flipY = true;
+      }
+    },
   };
 }

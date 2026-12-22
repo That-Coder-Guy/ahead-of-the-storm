@@ -22,7 +22,7 @@ Then open http://localhost:5173. There is nothing to install or build first. Ope
 
 To host it, copy `index.html` and `src/` to any static web host.
 
-The game needs WebGL2 and hardware acceleration. It was developed on an RTX 4070 Ti in Microsoft Edge. Phones, slower graphics cards, Firefox and Safari have not been tested. If it runs slowly, lower the graphics quality under More settings.
+The game needs WebGL2 and hardware acceleration. It was developed on an RTX 4070 Ti in Microsoft Edge and also tested on Intel UHD 770 integrated graphics, where Low quality suits it best. It starts and draws correctly in test builds of Firefox and WebKit on Windows. Phones, Macs and AMD graphics have not been tested. If it runs slowly, lower the graphics quality under More settings.
 
 ## Settings
 

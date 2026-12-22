@@ -6,23 +6,36 @@ import { propMaterial } from './material.js';
 import { Pool, basis } from './pool.js';
 import { LineBatch } from './lines.js';
 import { createLights, BLINK } from './lights.js';
-import { createTrees, TREES } from './trees.js';
+import { createTrees, treeMaterials, TREES } from './trees.js';
 import { createRoadside } from './roadside.js';
 import { createBirds } from './birds.js';
-import { createHerds } from './cattle.js';
-import { createMachinery } from './machinery.js';
+import { cattleMaterial, createHerds } from './cattle.js';
+import { createMachinery, machineMaterials } from './machinery.js';
+import { aside } from './aside.js';
 import { makeSection, windFarm, FARM_EVERY, FARM_PHASE } from './layout.js';
 import * as B from './buildings.js';
 import { debugView } from './debug.js';
 
 const IDENTITY = basis(0);
+let M, cows, grown;
+
+/** Everything that others can work on meanwhile: the driver compiles the big programs, two workers make the cows and the trees. */
+export function begin(ctx) {
+  const q = ctx.quality.props, low = ctx.quality.name === 'low', here = f => new URL(f, import.meta.url).href;
+  M = { solid: propMaterial({ name: 'props:solid' }), cattle: cattleMaterial(), machines: machineMaterials(), trees: treeMaterials(ctx, q < 0.7 ? [85, 110] : q < 0.9 ? [110, 140] : [150, 185]) };
+  cows = aside(here('./cow-mesh.js'), 'cows'); grown = aside(here('./tree-mesh.js'), 'grove', low ? 512 : 1024); cows.catch(() => {}); grown.catch(() => {});
+  const all = [M.solid, M.cattle, ...M.machines, M.trees.materials[0], M.trees.impostor];
+  return { plain: [M.trees.portrait], instanced: [...all, ...all.map(m => m.userData.depth)] };
+}
 
 export async function create(ctx) {
+  const pause = () => new Promise(r => setTimeout(r, 0)); // between slow steps: lets the loading bar move
+  if (!M) begin(ctx);
   const q = ctx.quality.props, REACH = q < 0.7 ? 5 : 7;      // sections kept each way
-  const road = createRoadside(ctx), lights = createLights(ctx), birds = createBirds(ctx), herds = createHerds(ctx), machinery = createMachinery(ctx);
+  const road = createRoadside(ctx), lights = createLights(ctx), birds = createBirds(ctx), herds = createHerds(ctx, M.cattle, await cows), machinery = createMachinery(ctx, M.machines); await pause();
 
   // ---------------------------------------------------------------- pools
-  const solid = propMaterial({ name: 'props:solid' }), pools = {};
+  const { solid } = M, pools = {};
   const near = { near: true };
   for (const [kind, build, cap, opt] of [
     ['farmhouse', B.farmhouse, 40], ['ranchHouse', B.ranchHouse, 40], ['barn', B.barn, 40], ['machineShed', B.machineShed, 24], ['grainBin', B.grainBin, 80], ['silo', B.silo, 12],
@@ -31,7 +44,7 @@ export async function create(ctx) {
   ]) pools[kind] = new Pool(ctx, build(), solid, cap, { far: true, ...opt, name: 'props:' + kind });
   const FAR = 1000; // m; beyond this simplified buildings that cast no shadow
   for (const kind of ['farmhouse', 'ranchHouse', 'barn', 'grainBin']) pools[kind].distant = pools[kind + 'Far'] = new Pool(ctx, B.far(B[kind]), solid, pools[kind].cap, { name: `props:${kind}-far` });
-  const trees = createTrees(ctx, { near: q < 0.7 ? [85, 110] : q < 0.9 ? [110, 140] : [150, 185] });
+  const trees = createTrees(ctx, M.trees, await grown);
   const treeNear = trees.geos.map((g, i) => new Pool(ctx, g, trees.materials[i], 70, { near: true, far: true, name: 'props:' + TREES[i].name }));
   const treeFar = new Pool(ctx, trees.card, trees.impostor, 6000, { far: true, radius: 30, name: 'props:tree-cards' });
   const steel = new LineBatch(ctx, 3200, 1, 'props:steelwork');

@@ -24,7 +24,7 @@ export function createDefaultSky(ctx, domeRT) {
   const shadowRT = makeRT(128, 128, { type: THREE.HalfFloatType });
   const shadow = new Pass(SKY_LIB + DECK + `void main(){ vec2 p = uCloudShadowRect.xy + (vUv - 0.5)*uCloudShadowRect.z; p += uKeyDir.xz*(1500.0/max(uKeyDir.y, 0.08)); gl_FragColor = vec4(1.0 - 0.985*deckCover(p)); }`, { ...U, tCloudShadow: { value: null } });
   const background = new THREE.ShaderMaterial({
-    name: 'sky-default', uniforms: { ...U, ...lut }, depthTest: false, depthWrite: false,
+    name: 'sky-default', uniforms: { ...U, ...lut }, depthWrite: false,
     vertexShader: 'varying vec3 vDir; void main(){ vec4 v = inverse(projectionMatrix)*vec4(position.xy, 1.0, 1.0); vDir = transpose(mat3(viewMatrix))*(v.xyz/v.w); gl_Position = vec4(position.xy, 1.0, 1.0); }',
     fragmentShader: SKY_LIB + ATMOS_GLSL + DECK + /* glsl */`varying vec3 vDir;
       void main(){ vec3 d = normalize(vDir); vec3 c = d.y > 0.0 ? skyColor(d) : hazeColor(d);

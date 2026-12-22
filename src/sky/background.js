@@ -64,9 +64,8 @@ void main(){
   if (uMirror > 0.5) { vec4 e = textureLod(tDome, dirToUV(normalize(up)), 0.0); T = e.a; vec3 fl = flashIrradiance(uCamPos, d); c = e.rgb + fl/(1.0 + 4.0*uNight*fl.b)*0.07*(1.0 - T); }   /* the dome leaves lightning out */
   else {
     vec2 uv = gl_FragCoord.xy/uRes; vec4 cl = textureLod(tClouds, uv, 0.0); T = cl.a;
-    vec3 back = clearSky(normalize(up));
-    if (uNight > 0.01) back += milkyWay(d)*uNight*smoothstep(0.02, 0.35, d.y);
-    c = back*T + cl.rgb;
+    c = cl.rgb;
+    if (T > 0.0) { vec3 back = clearSky(normalize(up)); if (uNight > 0.01) back += milkyWay(d)*uNight*smoothstep(0.02, 0.35, d.y); c += back*T; }     /* thick cloud ends at exactly 0 */
     /* a dark-adapted eye saturates: roll the glow off at night, so the lit cloud keeps its shape instead of burning out */
     float fl = dot(textureLod(tFlashes, uv, 0.0), uFlashI); c += fl*(1.0 - 0.45*uNight)/(1.0 + 26.0*uNight*fl)*vec3(0.74, 0.84, 1.0);
     rainLit = textureLod(tAuxLow, uv, 0.0).g;
@@ -100,7 +99,7 @@ export function createBackground(ctx, shared) {
   const own = { tClouds: { value: null }, tFlashes: { value: null }, tAuxLow: { value: null }, tDomeClouds: { value: null }, uCelestial: { value: new THREE.Matrix3() } };
   const uniforms = { ...U, ...ctx.atmosphere.lut, ...shared, ...own };
   const material = new THREE.ShaderMaterial({
-    name: 'sky-background', uniforms, depthTest: false, depthWrite: false,
+    name: 'sky-background', uniforms, depthWrite: false,
     vertexShader: 'varying vec3 vDir; void main(){ vec4 v = inverse(projectionMatrix)*vec4(position.xy, 1.0, 1.0); vDir = transpose(mat3(viewMatrix))*(v.xyz/v.w); gl_Position = vec4(position.xy, 1.0, 1.0); }',
     fragmentShader: FRAG,
   });

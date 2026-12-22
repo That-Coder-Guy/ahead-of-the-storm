@@ -13,6 +13,12 @@ const SURF = {
 // smooth 1-D/2-D value noise for road roughness
 const vn = (x, y, k) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); const a = hash(xi, yi, k), b = hash(xi + 1, yi, k), c = hash(xi, yi + 1, k), d = hash(xi + 1, yi + 1, k); return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v - 0.5; };
 
+const WHEELS = [[TRUCK.a, TRUCK.track], [TRUCK.a, -TRUCK.track], [-TRUCK.b, TRUCK.track], [-TRUCK.b, -TRUCK.track]]; // forward, left of the centre: FL FR RL RR
+const SPRING = [39000, 39000, 34000, 34000], BODY = [1.75, 0, -1.75]; // N/m; centres of the circles that stand for the body
+/** sideways force of an axle: slip angle, friction, load, and the longitudinal force it already carries */
+const tyre = (a, mu, N, fx) => { const cap = Math.sqrt(Math.max(0.05, 1 - (fx / Math.max(1, mu * N)) ** 2)); return -mu * N * cap * Math.sin(1.45 * Math.atan(8.2 / Math.sqrt(mu) * a)); };
+const pedal = (cur, to, up, dn, dt) => cur + clamp(to - cur, -dn * dt, up * dt);
+
 export function createVehicle(ctx) {
   const car = {
     // pose: world coordinates (doubles). y is the ground-plane reference of the body. yaw 0 faces −Z (west), + turns left
@@ -97,8 +103,7 @@ export function createVehicle(ctx) {
     if (car.gear >= 0 && brk > 0.1 && car.speed < 0.4 && thr < 0.05 && !car.autopilot) { car.gear = -1; shiftT = 0.25; }
     if (car.gear < 0) { if (thr > 0.1 && car.speed > -0.6) { car.gear = 1; shiftT = 0.25; } else { const t = thr; thr = brk; brk = t; } }
     if (car.cruise && !car.autopilot && inp.throttle < 0.05 && car.gear > 0) { if (brk > 0.05) { car.cruise = 0; ctx.bus.emit('cruise', 0); } else thr = clamp((car.cruise - car.speed) * 0.35 + 0.2, 0, 0.85); }
-    const pedal = (cur, to, up, dn) => cur + clamp(to - cur, -dn * dt, up * dt);
-    car.throttle = pedal(car.throttle, thr, 3.2, 6); car.brake = pedal(car.brake, brk, 4, 8); car.handbrake = inp.handbrake;
+    car.throttle = pedal(car.throttle, thr, 3.2, 6, dt); car.brake = pedal(car.brake, brk, 4, 8, dt); car.handbrake = inp.handbrake;
     car.gearName = car.gear < 0 ? 'R' : 'D';
 
     if (!car.engineOn && ((stall -= dt) < 0 || (stall < 2.2 && thr > 0.3))) car.engineOn = true;
@@ -106,30 +111,30 @@ export function createVehicle(ctx) {
     const t = Math.min(dt, 0.1), n = Math.max(1, Math.ceil(t / H - 1e-6)); for (let i = 0; i < n; i++) sub(t / n);
     // felt acceleration (smoothed) for the camera and sound
     const c = Math.cos(car.yaw), s = Math.sin(car.yaw);
-    const ax = (car.vx - lastV[0]) / dt, ay = (car.vy - lastV[1]) / dt, az = (car.vz - lastV[2]) / dt; lastV = [car.vx, car.vy, car.vz];
-    const k = 1 - Math.exp(-dt * 14); const f = [ax * c - az * s, ay, -ax * s - az * c];
-    for (let i = 0; i < 3; i++) car.accel[i] += (clamp(f[i], -30, 30) - car.accel[i]) * k;
+    const ax = (car.vx - lastV[0]) / dt, ay = (car.vy - lastV[1]) / dt, az = (car.vz - lastV[2]) / dt; lastV[0] = car.vx; lastV[1] = car.vy; lastV[2] = car.vz;
+    const k = 1 - Math.exp(-dt * 14), felt = car.accel;
+    felt[0] += (clamp(ax * c - az * s, -30, 30) - felt[0]) * k; felt[1] += (clamp(ay, -30, 30) - felt[1]) * k; felt[2] += (clamp(-ax * s - az * c, -30, 30) - felt[2]) * k;
     car.odometer += car.speed * dt;
   };
 
+  const N = [0, 0, 0, 0], mus = [0, 0, 0, 0]; // load and friction of each wheel
   function sub(h) {
     const T = TRUCK, sn = Math.sin(car.yaw), cs = Math.cos(car.yaw);
     const fx = -sn, fz = -cs, lx = -cs, lz = sn;               // forward and left unit vectors (x,z)
     let u = car.vx * fx + car.vz * fz, v = car.vx * lx + car.vz * lz; const au = Math.abs(u);
     // ---- suspension: ground under each corner
-    const wheels = [[T.a, T.track], [T.a, -T.track], [-T.b, T.track], [-T.b, -T.track]];
-    const kS = [39000, 39000, 34000, 34000], cS = 3900; let Fz = 0, Mp = 0, Mr = 0, off = 0, bump = 0; const N = [0, 0, 0, 0], mus = [0, 0, 0, 0]; let roll = 0;
+    const cS = 3900; let Fz = 0, Mp = 0, Mr = 0, off = 0, bump = 0, roll = 0;
     const wet = ctx.storm.wet, rain = ctx.storm.rain;
     const hyd = clamp((au - 24) / 14, 0, 1) * clamp((rain - 0.45) * 2.2, 0, 1); car.hydroplane = hyd;
     for (let i = 0; i < 4; i++) {
-      const [lf, ll] = wheels[i], wx = car.x + fx * lf + lx * ll, wz = car.z + fz * lf + lz * ll; const sf = surfaceAt(wx, wz), S = SURF[sf]; car.surface[i] = sf;
+      const lf = WHEELS[i][0], ll = WHEELS[i][1], wx = car.x + fx * lf + lx * ll, wz = car.z + fz * lf + lz * ll; const sf = surfaceAt(wx, wz), S = SURF[sf]; car.surface[i] = sf;
       const rough = (vn(wx * 1.1, wz * 1.1, 3) + 0.5 * vn(wx * 3.1, wz * 3.1, 5)) * S.bump * 2;
       const gnd = groundHeight(wx, wz) + rough;
       const y = car.y + lf * Math.sin(car.pitch) + ll * Math.sin(car.roll);       // body corner height; pitch + nose up, roll + left side up
       const vyW = car.vy + lf * car.pitchRate + ll * car.rollRate;
       const comp = gnd - y; const prev = car.suspension[i]; car.suspension[i] = comp; const vg = clamp((comp - prev) / h + vyW, -3, 3); // ground vertical speed
       const stat = T.mass * G * (i < 2 ? T.b : T.a) / (T.a + T.b) / 2;
-      let F = stat + kS[i] * comp + cS * (vg - vyW); if (comp > 0.11) F += 160000 * (comp - 0.11); F = clamp(F, 0, 60000);
+      let F = stat + SPRING[i] * comp + cS * (vg - vyW); if (comp > 0.11) F += 160000 * (comp - 0.11); F = clamp(F, 0, 60000);
       N[i] = F; Fz += F; Mp += F * lf; Mr += F * ll; bump += Math.abs(vg) * 0.25;
       mus[i] = S.mu + (S.wet - S.mu) * wet; if (sf === 'asphalt') mus[i] *= 1 - 0.55 * hyd; if (sf !== 'asphalt') off += 0.25; roll += F * S.roll;
     }
@@ -155,11 +160,10 @@ export function createVehicle(ctx) {
     // ---- lateral, blended to kinematic at walking pace
     const lowK = clamp((au - 0.8) / 3, 0, 1); const ua = Math.max(au, 1.5);
     const aF = Math.atan2(v + T.a * car.yawRate, ua) - car.steer * Math.sign(u || 1), aR = Math.atan2(v - T.b * car.yawRate, ua);
-    const tyre = (a, mu, Nn, fx) => { const cap = Math.sqrt(Math.max(0.05, 1 - (fx / Math.max(1, mu * Nn)) ** 2)); return -mu * Nn * cap * Math.sin(1.45 * Math.atan(8.2 / Math.sqrt(mu) * a)); };
     let FyF = tyre(aF, muF, NF, FxF), FyR = tyre(aR, muR, NR, FxR) * (car.handbrake > 0.5 && au > 2 ? 0.45 : 1);
     const slip = Math.max(clamp((Math.abs(aF) - 0.10) * 5, 0, 1), clamp((Math.abs(aR) - 0.10) * 5, 0, 1), spin, car.handbrake && au > 2 ? 0.7 : 0) * clamp(au / 4, 0, 1); car.slip += (slip - car.slip) * 0.03;
     // ---- air, wind, slope
-    const [Wx, Wz] = ctx.storm.wind; const g = 1 + ctx.storm.gust * 0.5 * Math.sin(ctx.time * 1.3) * Math.sin(ctx.time * 0.41 + 1); const rx = Wx * g - car.vx, rz = Wz * g - car.vz;
+    const Wx = ctx.storm.wind[0], Wz = ctx.storm.wind[1], g = 1 + ctx.storm.gust * 0.5 * Math.sin(ctx.time * 1.3) * Math.sin(ctx.time * 0.41 + 1); const rx = Wx * g - car.vx, rz = Wz * g - car.vz;
     const rf = rx * fx + rz * fz, rl = rx * lx + rz * lz, V = Math.hypot(rf, rl); const Af = 0.98 * V * rf, Al = 2.1 * V * rl;
     const e = 1.2, gx = (groundHeight(car.x + fx * e, car.z + fz * e) - groundHeight(car.x - fx * e, car.z - fz * e)) / (2 * e), gl = (groundHeight(car.x + lx * e, car.z + lz * e) - groundHeight(car.x - lx * e, car.z - lz * e)) / (2 * e);
     const grav = Fz > 1000 ? T.mass * G : 0;
@@ -180,7 +184,7 @@ export function createVehicle(ctx) {
     car.wheelSpin += u / T.wheelR * h; car.speed = car.vx * fx + car.vz * fz; car.lateral = car.vx * lx + car.vz * lz;
     if (!Number.isFinite(car.x + car.y + car.z + car.yaw + car.vx)) { car.reset(Number.isFinite(car.z) ? car.z : 0); return; }
     // ---- obstacles: three circles along the body
-    if (car.collide) for (const o of [1.75, 0, -1.75]) {
+    if (car.collide) for (const o of BODY) {
       const cx = car.x + fx * o, cz = car.z + fz * o;
       for (const p of car.collide(cx, cz, 0.95)) {
         const dx = cx - p.x, dz = cz - p.z, d = Math.hypot(dx, dz) || 1e-3, pen = 0.95 + p.r - d; if (pen <= 0) continue;

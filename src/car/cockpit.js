@@ -20,7 +20,7 @@ import { drawMap } from './cockpit-print.js';
 export async function create(ctx) {
   const { truck, truckExterior, renderer, car } = ctx, targets = [], casters = [];
   C.tDetail.value = createDetailTexture(renderer); beforeCockpit(ctx, createCabLight()); setDetail({ low: 0.5, medium: 0.7 }[ctx.quality.name] ?? 1);
-  const cabinMat = createCabinMaterial(), bodyMat = createBodyMaterial();
+  const cabinMat = createCabinMaterial(), bodyMat = createBodyMaterial(), paintMat = createBodyMaterial({ paintOnly: true });
   const make = (build, mat, parent, matrix) => {
     const b = new Builder(); build(b); const m = new THREE.Mesh(b.build(), mat); m.frustumCulled = false; if (matrix) { m.matrixAutoUpdate = false; m.matrix.copy(matrix); } parent?.add(m); return m;
   };
@@ -33,7 +33,7 @@ export async function create(ctx) {
   // the sun only needs the larger pieces: skip trim, print, seat inserts and anything the roof skin already covers
   const size = new THREE.Vector3(), solid = parts.parts.filter(([g, m]) => { g.computeBoundingBox(); g.boundingBox.getSize(size); return size.length() > 0.09 && ![PAL.cloth, PAL.headliner, PAL.padSeam, PAL.rubber, PAL.visor, PAL.black].includes(m); });
   const cabinShade = make(b => { b.parts = solid; }, cabinMat, truck); cabinShade.layers.set(31);                 // layer 31: casts shadows, never drawn
-  const body = make(buildBody, bodyMat, truck); body.layers.set(31);
+  const bodyParts = new Builder(); buildBody(bodyParts); const bodies = [true, false].map(paint => { const m = make(b => { b.parts = bodyParts.parts.filter(p => (p[1] === PAL.paint) === paint); }, paint ? paintMat : bodyMat, truck); m.layers.set(31); return m; });
   const wheel = make(buildWheel, cabinMat, truck, wheelM), shifter = make(buildShifter, cabinMat, truck, wheelM);
   const uWhip = { value: new THREE.Vector2() };
   const antMat = createBodyMaterial({ transparent: true, uniforms: { uWhip }, vertexPars: 'uniform vec2 uWhip; varying float vThin;', fragmentPars: 'varying float vThin;', surface: 'alpha = vThin;', vertexLocal: /* glsl */`
@@ -51,11 +51,11 @@ export async function create(ctx) {
   const gauges = createGauges(ctx, targets), mirrors = createMirrors(ctx); mirrors.meshes.forEach(m => truck.add(m)); await breathe();
 
   // ---- sun shadows inside the cab
-  for (const m of [cabinShade, body, wheel, shifter, map]) { ctx.shadows.add(m, { near: false, far: false, cabin: true }); casters.push({ geometry: m.geometry, matrix: m.matrixAutoUpdate ? undefined : m.matrix.clone() }); }
+  for (const m of [cabinShade, ...bodies, wheel, shifter, map]) { ctx.shadows.add(m, { near: false, far: false, cabin: true }); casters.push({ geometry: m.geometry, matrix: m.matrixAutoUpdate ? undefined : m.matrix.clone() }); }
   C.uSecAvg.value.set(bakeWindows(renderer, targets, casters, { directions: ctx.quality.name === 'low' ? 256 : 448 }));
 
   // ---- what the driver sees of all that. A wheel turns, so for it he may be anywhere around its axis
-  const cull = !ctx.params.cam, views = [driverView(cabin.geometry, cabinMat, truck, { cull, order: -3 }), driverView(body.geometry, bodyMat, truck, { cull, order: -1 })];
+  const cull = !ctx.params.cam, views = [driverView(cabin.geometry, cabinMat, truck, { cull, order: -3 }), ...bodies.map(m => driverView(m.geometry, m.material, truck, { cull, order: -1 }))];
   const wheelSeen = new THREE.Mesh(new THREE.BufferGeometry(), cabinMat); wheelSeen.geometry.attributes = wheel.geometry.attributes; wheelSeen.geometry.setIndex(wheel.geometry.index); wheelSeen.matrixAutoUpdate = wheelSeen.frustumCulled = false; wheelSeen.matrix = wheel.matrix; wheelSeen.renderOrder = -4; truck.add(wheelSeen); wheel.layers.disable(LAYER.MAIN);
   if (cull) { const e = new THREE.Vector3(...EYE).applyMatrix4(wheelM.clone().invert()), r = Math.hypot(e.x, e.y); wheelSeen.geometry.setIndex(new THREE.BufferAttribute(facingOnly(wheel.geometry, Array.from({ length: 48 }, (_, i) => [Math.cos(i / 48 * 2 * Math.PI) * r, Math.sin(i / 48 * 2 * Math.PI) * r, e.z]), [0.33, 0.33, 0.26]), 1)); }
   ctx.pipeline.occlude(views.flatMap(v => v.meshes));

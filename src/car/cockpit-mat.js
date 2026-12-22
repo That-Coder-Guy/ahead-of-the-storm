@@ -106,13 +106,9 @@ const CABIN_FRAG = /* glsl */`
 centroid varying vec3 vNc; varying vec4 vCol, vMat; uniform sampler2DArray tDetail; uniform mat4 modelMatrix;
 const vec4 DETAIL_SCALE = vec4(${DETAIL_TILE.map(t => (1 / t).toFixed(3)).join(', ')});
 /* triplanar relief: tilts n (object space), returns cavity; adds unresolved relief to rough */
-float detailNormal(vec3 p, vec3 dx, vec3 dy, inout vec3 n, float layer, float amount, inout float rough){
-  vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z; float k = layer < 0.5 ? DETAIL_SCALE.x : layer < 1.5 ? DETAIL_SCALE.y : layer < 2.5 ? DETAIL_SCALE.z : DETAIL_SCALE.w; p *= k;
-#ifdef RARE_DETAIL                                                   /* explicit slopes, so that surfaces without relief can skip the lookups */
-  dx *= k; dy *= k; vec4 a = textureGrad(tDetail, vec3(p.zy, layer), dx.zy, dy.zy), b = textureGrad(tDetail, vec3(p.xz, layer), dx.xz, dy.xz), c = textureGrad(tDetail, vec3(p.xy, layer), dx.xy, dy.xy);
-#else
+float detailNormal(vec3 p, inout vec3 n, float layer, float amount, inout float rough){
+  vec3 w = pow(abs(n), vec3(5.0)); w /= w.x + w.y + w.z; p *= layer < 0.5 ? DETAIL_SCALE.x : layer < 1.5 ? DETAIL_SCALE.y : layer < 2.5 ? DETAIL_SCALE.z : DETAIL_SCALE.w;
   vec4 a = texture(tDetail, vec3(p.zy, layer)), b = texture(tDetail, vec3(p.xz, layer)), c = texture(tDetail, vec3(p.xy, layer));
-#endif
   vec2 sa = a.xy*2.0 - 1.0, sb = b.xy*2.0 - 1.0, sc = c.xy*2.0 - 1.0;
   vec3 g = w.x*vec3(0.0, sa.y, sa.x) + w.y*vec3(sb.x, 0.0, sb.y) + w.z*vec3(sc, 0.0);
   float var = max(dot(w, vec3(a.z, b.z, c.z))*0.5 - dot(g, g), 0.0)*amount*amount;
@@ -155,7 +151,7 @@ const CABIN_SURFACE = /* glsl */`
   vec3 no = normalize(transpose(mat3(modelMatrix))*s.normal); gN0 = s.normal;
   vec3 lp = vLocal; float layer = vMat.z, rough = vMat.x, cav = 1.0;
   float big = texture2D(tNoise, lp.xz*2.3 + lp.yy*vec2(1.7, 2.9)).r, fine = texture2D(tNoise, (lp.xz + lp.yy*vec2(0.7, 0.3))*17.0).a;
-  if (layer < 3.5) { cav = detailNormal(lp, lp, lp, no, layer, vMat.w, rough); }
+  if (layer < 3.5) { cav = detailNormal(lp, no, layer, vMat.w, rough); }
   s.normal = normalize(mat3(modelMatrix)*no);
   s.albedo = vCol.rgb*mix(0.78, 1.06, cav)*(0.94 + 0.12*big); s.metalness = vMat.y;
   s.roughness = steadyRough(normalize(vNor), sat(rough*(0.90 + 0.22*big)));
@@ -209,10 +205,11 @@ float bedSun(vec3 p, vec3 l){
 }
 `;
 
-/** Bodywork outside the cab: hood, fenders, mirror shells, cowl, bed. Open-sky light, weathered paint, rain. Detail layer 5 = scuffed paint in the bed. */
+/** Bodywork outside the cab: hood, fenders, mirror shells, cowl, bed. Open-sky light, weathered paint, rain. Detail layer 5 = scuffed paint in the bed.
+    paintOnly: for parts of smooth paint, which then need not pay for the texture lookups of the others (a pixel pays for both sides of a branch). */
 export function createBodyMaterial(extra = {}) {
   return createWorldMaterial({
-    name: 'truck-body', cabin: extra.cabin ?? true, fog: false, defines: { RARE_DETAIL: '' }, uniforms: { ...C, ...(extra.uniforms || {}) }, vertexLocal: extra.vertexLocal, ambient: BODY_AMBIENT, transparent: extra.transparent,
+    name: 'truck-body', cabin: extra.cabin ?? true, fog: false, defines: extra.paintOnly ? { PAINT_ONLY: '' } : {}, uniforms: { ...C, ...(extra.uniforms || {}) }, vertexLocal: extra.vertexLocal, ambient: BODY_AMBIENT, transparent: extra.transparent,
     vertexPars: (extra.vertexPars || '') + 'attribute vec4 aCol, aMat;\n#ifndef DEPTH_ONLY\nvarying vec4 vCol, vMat; varying vec3 vT; centroid varying vec3 vNc; uniform mat4 uTruckInv;\n#endif',
     vertexWorld: '#ifndef DEPTH_ONLY\n vCol = aCol; vMat = aMat; vT = (uTruckInv*wp).xyz; vNc = wn;\n#endif',
     fragmentPars: '#ifndef DEPTH_ONLY\n' + CABIN_FRAG + COAT_GLSL + BED_LIGHT + (extra.fragmentPars || '') + /* glsl */`
@@ -226,8 +223,9 @@ export function createBodyMaterial(extra = {}) {
       s.normal = normalize(vNc);
       vec3 no = normalize(transpose(mat3(modelMatrix))*s.normal), tn = no; float layer = vMat.z, rough = vMat.x, cav = 1.0;
       float paint = step(3.5, layer), scuffed = step(4.5, layer), big = texture2D(tNoise, vT.xz*0.9 + vT.yy*0.7).r, mid = texture2D(tNoise, vT.xz*4.3 + vT.y*3.0).r, grit = texture2D(tNoise, vT.xz*21.0 + vT.yy*9.0).a;
-      vec3 lx = dFdx(vLocal), ly = dFdy(vLocal), tx = dFdx(vT), ty = dFdy(vT);
-      if (layer < 3.5) cav = detailNormal(vLocal, lx, ly, no, layer, vMat.w, rough);
+      #ifndef PAINT_ONLY
+      if (layer < 3.5) cav = detailNormal(vLocal, no, layer, vMat.w, rough);
+      #endif
       vec3 base = vCol.rgb; float inBed = step(${g(BED.z0 - 0.01)}, vT.z)*step(vT.z, ${g(BED.z1 + 0.012)})*step(abs(vT.x), ${g(BED.x + 0.012)})*step(vT.y, ${g(BED.rim)})*step(${g(BED.floor - 0.03)}, vT.y);
       if (paint > 0.5 && vMat.y < 0.5) {
         /* sun-tired clear coat on top panels: chalkier, paler; orange peel; washed-off dust film; bug specks */
@@ -237,16 +235,17 @@ export function createBodyMaterial(extra = {}) {
         float film = vCol.a*(0.7 + 0.3*mid)*(0.35 + 0.65*up)*(1.0 - uWetBody); base = mix(base, vec3(0.27, 0.235, 0.18), film*mix(0.16, 0.30, scuffed)); rough = mix(rough, 0.55, film*0.25);
         float speck = smoothstep(0.985, 1.0, grit)*up*(1.0 - scuffed); base = mix(base, vec3(0.05, 0.045, 0.03), speck*0.5*vCol.a);
       }
+      #ifndef PAINT_ONLY
       if (scuffed > 0.5) {
         /* thirty years of hay, gravel and fence posts: long scratches to primer and steel, worn rib crowns, rust where water stands */
-        float wall = 1.0 - abs(tn.y), side = step(0.5, abs(tn.x)); vec2 q, qx, qy; if (wall < 0.5) { q = vT.zx; qx = tx.zx; qy = ty.zx; } else if (side > 0.5) { q = vT.zy; qx = tx.zy; qy = ty.zy; } else { q = vT.xy; qx = tx.xy; qy = ty.xy; } float low = 1.0 - smoothstep(0.0, 0.30, vT.y - ${g(BED.floor)});
-        const vec2 fa = vec2(0.33, 14.0), fb = vec2(0.9, 31.0); const vec2 lean = vec2(0.45, 0.0);
-        float a = textureGrad(tNoise, q*fa + 0.3, qx*fa, qy*fa).r, b = textureGrad(tNoise, (q + q.yx*lean)*fb + 0.7, (qx + qx.yx*lean)*fb, (qy + qy.yx*lean)*fb).r, patchy = textureGrad(tNoise, q*1.7 + 0.13, qx*1.7, qy*1.7).r;
+        float wall = 1.0 - abs(tn.y), side = step(0.5, abs(tn.x)); vec2 q = wall > 0.5 ? vec2(side > 0.5 ? vT.z : vT.x, vT.y) : vT.zx; float low = 1.0 - smoothstep(0.0, 0.30, vT.y - ${g(BED.floor)});
+        float a = texture2D(tNoise, q*vec2(0.33, 14.0) + 0.3).r, b = texture2D(tNoise, (q + vec2(q.y*0.45, 0.0))*vec2(0.9, 31.0) + 0.7).r, patchy = texture2D(tNoise, q*1.7 + 0.13).r;
         float wear = 0.8*smoothstep(0.71, 0.80, a + 0.20*(patchy - 0.5) + 0.10*low) + 0.6*smoothstep(0.72, 0.80, b + 0.22*(patchy - 0.5) + 0.06*low), crown = (1.0 - wall)*smoothstep(${g(BED.floor + 0.004)}, ${g(BED.floor + 0.010)}, vT.y)*smoothstep(0.38, 0.60, patchy + 0.2*mid);
         wear = sat(max(wear*mix(0.55, 1.0, max(low, 1.0 - wall)), crown*0.45)); float rust = smoothstep(0.52, 0.70, patchy*0.7 + mid*0.3 + 0.10*low)*mix(0.35, 0.8, 1.0 - wall);
         base = mix(base, mix(vec3(0.098, 0.090, 0.084), vec3(0.082, 0.034, 0.017), sat(rust*1.4)), wear); base = mix(base, vec3(0.070, 0.029, 0.015), rust*0.35);
         float grime = (1.0 - wall)*smoothstep(0.35, 0.75, big + 0.3*mid)*0.55 + wall*low*0.4; base = mix(base, vec3(0.115, 0.095, 0.070), grime*(1.0 - 0.5*uWetBody)); rough = mix(rough, 0.72, max(wear, grime));
       }
+      #endif
       if (uWetBody > 0.001) {
         /* rain: a sheet that runs aft with the airflow, beads where the wax still works */
         float up = sat(no.y); vec2 p = vT.xz; vec3 b = beads(p, 0.011, 0.75*uWetBody, uDropT*0.7) + beads(p + 3.7, 0.0063, 0.6*uWetBody, uDropT*0.4)*0.8;

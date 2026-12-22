@@ -31,7 +31,7 @@ export function createGpuTimer(gl) {
 const PACED = 1.115;                    // average frame, in refreshes of a 55 to 60 Hz screen, that is no longer steady
 // GPU ms: a new size is meant to take aim (going down) or climb (going up), the browser needs the rest; below busy pixels are not to blame.
 // HALF is for cards that cannot draw 60 a second even at the floor: they would show every other refresh anyway, so spend that on pixels.
-const FULL = { aim: 14.2, climb: 12.5, busy: 13 }, HALF = { aim: 28, climb: 25, busy: 26 }, HOPELESS = 17.5;
+const FULL = { aim: 14.2, climb: 12.5, busy: 13 }, HALF = { aim: 26.5, climb: 24, busy: 25.5 }, HOPELESS = 17.5;
 const FLOOR = 0.5, STEP = 0.87, FIXED = 0.3, WINDOW = 90; // FIXED: share of the time that no picture size changes, until measured
 
 /**

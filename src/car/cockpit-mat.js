@@ -3,7 +3,9 @@
 // past the roof, pillars, dash and seats. Multiplied by the live sky each frame, the cabin follows sunset, storm and lightning.
 import * as THREE from 'three';
 import { createWorldMaterial } from '../core/material.js';
-import { BLACK } from '../core/uniforms.js';
+import { U, BLACK } from '../core/uniforms.js';
+import { SKY_LIB } from '../core/glsl.js';
+import { Pass, makeRT } from '../core/pass.js';
 import { DETAIL_TILE } from './cockpit-detail.js';
 
 /** Representative directions of the 8 sectors (truck space). Classification lives in cockpit-bake.js. */
@@ -21,6 +23,7 @@ export const C = {
   uSecAvg: { value: new Float32Array(8) },           // mean weights over the cabin, for the bounce term
   uSunIn: { value: 0 },                              // fraction of cabin surfaces the sun reaches
   tDetail: { value: null },
+  tCabLight: { value: null },                        // 10×1: radiance (and its luminance) of the 8 sectors, bounced light, level of the instrument lighting
   tExpo: { value: BLACK },                           // 1×1, adapted ln(luminance): the driver keeps the dimmer in step with the dark
   uWetBody: { value: 0 },                            // water on the bodywork 0..1
   uDropT: { value: 0 },
@@ -40,35 +43,51 @@ float steadyRough(vec3 n, float rough){ vec3 a = dFdx(n), b = dFdy(n); float k =
 export const INST_GREEN = 'vec3(0.42, 1.0, 0.55)';
 
 const PARS = /* glsl */`
-uniform vec3 uSec[8]; uniform float uSecAvg[8]; uniform mat4 uTruckInv; uniform float uSunIn; uniform sampler2D tExpo; uniform vec4 uOncoming;
+uniform vec3 uSec[8]; uniform mat4 uTruckInv; uniform float uSunIn; uniform sampler2D tCabLight; uniform vec4 uOncoming;
 /* what the low beams make of the road and the ditch in front of the hood, seen from the cab */
 vec3 beamGlow(){ return vec3(1.0, 0.84, 0.62)*0.015*min(uHeadlight, 1.6); }
-float instLevel(){ return clamp(0.108*pow(exp(texelFetch(tExpo, ivec2(0), 0).r)/0.05, 0.62), 0.004, 0.7); }
+float instLevel(){ return texelFetch(tCabLight, ivec2(9, 0), 0).r; }
 `;
+/** Light that is the same everywhere in the cab, worked out once a frame. */
+export function createCabLight() {
+  const rt = makeRT(10, 1, { min: THREE.NearestFilter, mag: THREE.NearestFilter }), pass = new Pass(SKY_LIB + PARS.replace('float instLevel', 'float unused') + /* glsl */`
+    uniform sampler2D tExpo; uniform float uSecAvg[8];
+    vec3 sector(int i){ return textureLod(tDome, dirToUV(uSec[i]), i == 1 ? 4.5 : 5.5).rgb + (i == 0 ? beamGlow() : i == 1 ? beamGlow()*0.30 : vec3(0.0)); }
+    void main(){ int i = int(gl_FragCoord.x);
+      if (i < 8) { vec3 L = sector(i); gl_FragColor = vec4(L, lum(L)); return; }
+      if (i == 9) { gl_FragColor = vec4(clamp(0.108*pow(exp(texelFetch(tExpo, ivec2(0), 0).r)/0.05, 0.62), 0.004, 0.7), 0.0, 0.0, 1.0); return; }
+      vec3 B = vec3(0.0); for (int k = 0; k < 8; k++) B += uSecAvg[k]*sector(k);
+      B = B*0.50 + uKeyColor/PI*(uSunIn*cloudShadow(uCarPos)*0.20);   /* light that has bounced around the cab once or more */
+      gl_FragColor = vec4(mix(vec3(lum(B)), B, 0.75), 1.0); }`, { ...U, ...C, tCabLight: { value: null } }, { name: 'cab-light' });
+  C.tCabLight.value = rt.texture; return renderer => pass.render(renderer, rt);
+}
 const CABIN_VERT = /* glsl */`
 attribute vec4 aCol, aMat;
 #ifndef DEPTH_ONLY
-varying vec4 vCol, vMat; varying vec3 vE, vD, vT; varying float vOpen; varying vec3 vB; centroid varying vec3 vNc;
+varying vec4 vCol, vMat; varying vec3 vE, vD, vT; varying float vOpen, vCloud; varying vec3 vB; centroid varying vec3 vNc;
 ${PARS}
 attribute vec4 aW0, aW1;
 #endif`;
 const CABIN_VWORLD = /* glsl */`
 #ifndef DEPTH_ONLY
   vCol = aCol; vMat = aMat; vT = (uTruckInv*wp).xyz; vNc = wn;
-  { vec3 E = vec3(0.0), D = vec3(0.0), B = vec3(0.0); float o = 0.0, dl = 1e-5;
-    for (int i = 0; i < 8; i++) {
-      float w = i < 4 ? aW0[i] : aW1[i - 4]; vec3 L = textureLod(tDome, dirToUV(uSec[i]), i == 1 ? 4.5 : 5.5).rgb;
-      if (i < 2) L += beamGlow()*(i == 0 ? 1.0 : 0.30);
-      E += w*L; B += uSecAvg[i]*L; float l = w*lum(L); D += l*uSec[i]; dl += l; o += w;
-    }
-    vB = B*0.50 + uKeyColor/PI*(uSunIn*cloudShadow(uCarPos)*0.20);   /* light that has bounced around the cab once or more */
-    E = mix(vec3(lum(E)), E, 0.68); vB = mix(vec3(lum(vB)), vB, 0.75); vE = E; vD = D/dl; vOpen = o; }
+  { vec3 E = vec3(0.0), D = vec3(0.0); float o = 0.0, dl = 1e-5;
+    for (int i = 0; i < 8; i++) { float w = i < 4 ? aW0[i] : aW1[i - 4]; vec4 L = texelFetch(tCabLight, ivec2(i, 0), 0); E += w*L.rgb; D += w*L.a*uSec[i]; dl += w*L.a; o += w; }
+    vE = mix(vec3(lum(E)), E, 0.68); vD = D/dl; vOpen = o; vB = texelFetch(tCabLight, ivec2(8, 0), 0).rgb; vCloud = cloudShadow(wp.xyz); }
 #endif`;
 
+/* Work the shared lighting does for nothing here: a shadow lookup where the surface faces away from the sun, and the truck's own
+   headlights, whose light starts ahead of everything in this scene. */
+const NEEDLESS = /* glsl */`
+float litSide(vec3 P, vec3 N){ return dot(N, uKeyDir) > 0.0 ? shadowMaps(P, N) : 0.0; }
+vec3 noLamp(out vec3 L){ L = vec3(0.0); return vec3(0.0); }
+#define shadowMaps(P, N) litSide(P, N)
+#define headlightAt(P, i, L) noLamp(L)
+`;
 // Reflections: which window does the mirror ray leave through? Everything else is dim interior.
 const CABIN_AMBIENT = /* glsl */`
 ${PARS}
-varying vec3 vE, vD, vT, vB; varying float vOpen;
+varying vec3 vE, vD, vT, vB; varying float vOpen, vCloud;
 vec3 gN0; float gAO, gSO;   /* unperturbed normal, diffuse and specular visibility, set in the surface hook */
 float rectMask(vec2 p, vec2 lo, vec2 hi, float s){ vec2 a = smoothstep(lo - s, lo + s, p), b = 1.0 - smoothstep(hi - s, hi + s, p); return a.x*a.y*b.x*b.y; }
 float windowMask(vec3 p, vec3 d, float rough){
@@ -89,6 +108,7 @@ vec3 ambientSpecular(vec3 P, vec3 R, float rough){
   vec3 sky = m > 0.004 ? domeRadiance(R, 0.8 + rough*7.0) : vec3(0.0); if (rt.z < 0.0) sky += beamGlow()*0.6*smoothstep(0.12, -0.22, rt.y);
   sky = mix(vec3(lum(sky)), sky, 0.62); return mix(vB*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis)/gSO;
 }
+${NEEDLESS}#define cloudShadow(P) vCloud
 `;
 
 const CABIN_FRAG = /* glsl */`
@@ -108,6 +128,7 @@ ${SPEC_AA}`;
 // Glow from the instrument panel and the radio on whatever faces them, and another driver's headlights sweeping through the windows.
 const SPILL = /* glsl */`
 vec3 instrumentSpill(vec3 p, vec3 n){
+  if (uCabinLight <= 0.0) return vec3(0.0);
   vec3 c = vec3(-0.40, 1.145, -0.675) - p; float r2 = dot(c, c); vec3 d = c*inversesqrt(r2);
   float e = max(dot(n, d)*0.75 + 0.25, 0.0)*max(-d.z*0.9 + 0.1, 0.0)/(r2 + 0.016)*0.075;
   vec3 c2 = vec3(0.075, 0.995, -0.625) - p; float q2 = dot(c2, c2); vec3 d2 = c2*inversesqrt(q2); float e2 = max(dot(n, d2), 0.0)*max(-d2.z, 0.0)/(q2 + 0.004)*0.0025;
@@ -157,7 +178,7 @@ const BODY_AMBIENT = /* glsl */`
 float gCoat = 1.0, gBed = 0.0, gSun = 1.0;                        /* share of the mirrored sky kept, inside the bed, sun past the bed walls; set in the surface hook */
 vec3 ambientDiffuse(vec3 P, vec3 N){ return gBed > 0.5 ? ambient(normalize(N + vec3(0.0, 0.9, 0.0))) : ambient(N); }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){ R.y = max(R.y, 0.0); vec3 c = domeRadiance(normalize(R), 0.5 + rough*7.5); return mix(vec3(lum(c)), c, 0.60 + 0.40*gCoat)*gCoat; }
-#define cloudShadow(P) (cloudShadow(P)*gSun)
+${NEEDLESS}#define cloudShadow(P) (cloudShadow(P)*gSun)
 `;
 const BED_LIGHT = /* glsl */`
 float bedSky(vec3 p, vec3 n){

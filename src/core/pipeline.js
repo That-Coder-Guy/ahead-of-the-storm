@@ -145,7 +145,7 @@ export function createPipeline(ctx) {
   // drawn as part of the scene: a pass of its own would resolve the multisampled target twice
   stamp.mesh.layers.set(LAYER.NO_MIRROR); stamp.mesh.renderOrder = -2000; scene.add(stamp.mesh);
   Object.assign(stamp.material, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth }); stamp.material.vertexShader = stamp.material.vertexShader.replace('vec4(position.xy, 0.0, 1.0)', 'vec4(position.xy, -1.0, 1.0)');
-  /** The same surface for drawing outlines: corners shared, and without the faces that no position of the driver's head can see. */
+  /** The same surface for drawing outlines: corners shared, without crumbs of less than 3 mm² and without the faces that no position of the driver's head can see. */
   function outlineOf(g) {
     const P = g.attributes.position, n = P.count, src = g.index.array, p = new Float32Array(n * 3); for (let i = 0; i < n; i++) { p[i * 3] = P.getX(i); p[i * 3 + 1] = P.getY(i); p[i * 3 + 2] = P.getZ(i); }
     const bits = new Uint32Array(p.buffer), size = 2 ** Math.ceil(Math.log2(n * 2)), slots = new Int32Array(size).fill(-1), at = new Uint32Array(n), pos = new Float32Array(p.length), idx = new Uint32Array(src.length); let v = 0, k = 0;
@@ -153,7 +153,7 @@ export function createPipeline(ctx) {
       while (slots[h] >= 0) { const s = slots[h] * 3; if (p[s] === p[i * 3] && p[s + 1] === p[i * 3 + 1] && p[s + 2] === p[i * 3 + 2]) break; h = h + 1 & size - 1; }
       if (slots[h] < 0) { slots[h] = i; at[i] = v; pos.set(p.subarray(i * 3, i * 3 + 3), v++ * 3); } else at[i] = at[slots[h]]; }
     for (let i = 0; i < src.length; i += 3) { const a = src[i] * 3, b = src[i + 1] * 3, c = src[i + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], wx = p[c] - p[a], wy = p[c + 1] - p[a + 1], wz = p[c + 2] - p[a + 2], x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx;
-      if ((EYE[0] - p[a]) * x + (EYE[1] - p[a + 1]) * y + (EYE[2] - p[a + 2]) * z + 0.3 * (Math.abs(x) + Math.abs(y) + Math.abs(z)) > 0) { idx[k++] = at[src[i]]; idx[k++] = at[src[i + 1]]; idx[k++] = at[src[i + 2]]; } }
+      if (Math.hypot(x, y, z) > 6e-6 && (EYE[0] - p[a]) * x + (EYE[1] - p[a + 1]) * y + (EYE[2] - p[a + 2]) * z + 0.3 * (Math.abs(x) + Math.abs(y) + Math.abs(z)) > 0) { idx[k++] = at[src[i]]; idx[k++] = at[src[i + 1]]; idx[k++] = at[src[i + 2]]; } }
     return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos.slice(0, v * 3), 3)).setIndex(new THREE.BufferAttribute(idx.slice(0, k), 1));
   }
   function hide() { // the camera's near and far planes must be the cockpit's
@@ -211,9 +211,11 @@ export function createPipeline(ctx) {
         renderer.setRenderTarget(rearRaw); renderer.clear(); renderer.render(scene, rearCam); flip.render(renderer, rear); // mirror image
         cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
       } looked = looking;
-      renderer.setRenderTarget(ext); renderer.clear();
+      // the sky and the copy fill whatever is left open, so colours need no clearing. With samples it costs nothing and keeps the target compressed
+      const wipe = ctx.quality.msaa > 0;
+      renderer.setRenderTarget(ext); renderer.clear(wipe, true, false);
       renderer.render(scene, camera);
-      renderer.setRenderTarget(main); renderer.clear();
+      renderer.setRenderTarget(main); renderer.clear(wipe, true, false);
       camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix();
       renderer.render(cockpit, camera);
       camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();

@@ -109,11 +109,11 @@ export function rememberArrays(programs) {
     if (seen.has(p) || !p.isReady()) continue; seen.add(p);
     for (const u of p.getUniforms().seq) {
       const w = u.size && WIDTH[u.type]; if (!w) continue;
-      const send = u.setValue, n = u.size, last = new Float32Array(n * w).fill(NaN), now = new Float32Array(n * w);
+      const send = u.setValue, n = u.size * w, last = new Float64Array(n).fill(NaN); let k = 0, same = true;
+      const check = x => { if (last[k] !== x) { last[k] = x; same = false; } k++; };
       u.setValue = function (gl, v) {
-        if (v[0]?.toArray) for (let i = 0; i < n; i++) v[i].toArray(now, i * w); else for (let i = 0; i < now.length; i++) now[i] = v[i];
-        let i = 0; while (i < now.length && now[i] === last[i]) i++; if (i === now.length) return;
-        last.set(now); send.call(this, gl, v);
+        k = 0; same = true; if (typeof v[0] === 'number') while (k < n) check(v[k]); else for (let i = 0; k < n; i++) { const e = v[i]; check(e.x); check(e.y); if (w > 2) check(e.z); if (w > 3) check(e.w); }
+        if (!same) send.call(this, gl, v);
       };
     }
   }

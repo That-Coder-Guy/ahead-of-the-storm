@@ -31,7 +31,7 @@ void main(){
   if (uHeadlight > 0.001) { vec3 L0, L1; E += (headlightAt(P, 0, L0) + headlightAt(P, 1, L1))*0.28; }
   vCol = vec4(alb*E, a); vQ = position.xy;
 }`;
-const FRAG = 'varying vec4 vCol; varying vec2 vQ; void main(){ float t = vQ.y*2.0 - 1.0; gl_FragColor = vec4(vCol.rgb, vCol.a*smoothstep(1.0, 0.6, abs(vQ.x) + 0.35*t*t)); }';
+const FRAG = 'varying vec4 vCol; varying vec2 vQ; void main(){ float t = vQ.y*2.0 - 1.0; float a = vCol.a*smoothstep(1.0, 0.6, abs(vQ.x) + 0.35*t*t); if (a <= 0.0) discard; gl_FragColor = vec4(vCol.rgb, a); }';
 
 /** A dry tumbleweed: wiry stems forking away from one root, their ends curling round into a ragged ball. Radius about 1. */
 function weedGeometry() {

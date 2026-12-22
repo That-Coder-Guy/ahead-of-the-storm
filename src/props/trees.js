@@ -46,14 +46,15 @@ function grow(spec, seed) {
   // crown envelope = several ellipsoid lobes, so the outline is lumpy with gaps of sky
   const L = []; for (let i = 0; i < lobes; i++) { const a = i * 2.4 + R() * 0.7, up = i === 0 ? 1 : (i - 0.5 + (R() - 0.5) * 0.8) / lobes, d = i === 0 ? 0.1 : (0.42 + 0.42 * R()) * (1 - 0.55 * up * up); const r = crown * (0.30 + 0.30 * R()); L.push([Math.cos(a) * d * crown, trunk + (H - trunk) * (0.20 + 0.58 * up), Math.sin(a) * d * crown, r, r * (0.72 + 0.25 * R()) * Math.min(1, (H - trunk) / crown / 1.2)]); }
   const pts = []; while (pts.length < points) { const l = L[Math.floor(R() * L.length)]; const x = R() * 2 - 1, y = R() * 2 - 1, z = R() * 2 - 1, q = x * x + y * y + z * z; if (q > 1 || q < 0.12) continue; const Y = l[1] + y * l[4]; if (Y < trunk * 0.72 || Y > H) continue; pts.push([l[0] + x * l[3], Y, l[2] + z * l[3], 0, 1e9]); }
-  const N = [{ p: [0, 0, 0], par: -1, kids: 0 }]; const lean = [(R() - 0.5) * 0.14, (R() - 0.5) * 0.14]; const add = (p, par) => { N.push({ p, par, kids: 0 }); N[par].kids++; return N.length - 1; };
+  const N = [{ p: [0, 0, 0], par: -1, kids: 0 }]; const lean = [(R() - 0.5) * 0.14, (R() - 0.5) * 0.14]; const NP = new Float64Array(3 * 8192); // node positions once more, packed for the search below
+  const add = (p, par) => { NP.set(p, N.length * 3); N.push({ p, par, kids: 0 }); N[par].kids++; return N.length - 1; };
   let last = 0; for (let y = step; y < trunk; y += step) { const b = N[last].p; last = add([b[0] + (lean[0] + (R() - 0.5) * 0.12) * step, y, b[2] + (lean[1] + (R() - 0.5) * 0.12) * step], last); }
   let done = 0; const infl2 = infl * infl, kill2 = kill * kill;
   for (let it = 0; it < 90; it++) {
-    for (const q of pts) if (q[4] >= 0) for (let i = done; i < N.length; i++) { const p = N[i].p, d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2; if (d < q[4]) { q[4] = d; q[3] = i; } }
+    for (const q of pts) if (q[4] >= 0) { const [x, y, z] = q; let near = q[3], best = q[4]; for (let i = done, k = i * 3, n = N.length; i < n; i++, k += 3) { const a = NP[k] - x, b = NP[k + 1] - y, c = NP[k + 2] - z, d = a * a + b * b + c * c; if (d < best) { best = d; near = i; } } q[3] = near; q[4] = best; }
     done = N.length; const pull = new Map(); let any = false;
     for (const q of pts) { if (q[4] < 0) continue; if (q[4] < kill2) { q[4] = -1; continue; } if (q[4] > infl2 && it > 14) continue; const p = N[q[3]].p, l = Math.sqrt(q[4]); const v = pull.get(q[3]) || [0, 0, 0]; v[0] += (q[0] - p[0]) / l; v[1] += (q[1] - p[1]) / l; v[2] += (q[2] - p[2]) / l; pull.set(q[3], v); }
-    for (const [i, v] of pull) { if (N[i].kids > 2) continue; const l = Math.hypot(...v) || 1, p = N[i].p, par = N[i].par >= 0 ? N[N[i].par].p : p; const d = [v[0] / l + (p[0] - par[0]) * 0.7 + (R() - 0.5) * 0.35, v[1] / l + (p[1] - par[1]) * 0.7 + tropism, v[2] / l + (p[2] - par[2]) * 0.7 + (R() - 0.5) * 0.35], m = Math.hypot(...d) || 1; add([p[0] + d[0] / m * step, p[1] + d[1] / m * step, p[2] + d[2] / m * step], i); any = true; }
+    for (const [i, v] of pull) { if (N[i].kids > 2) continue; const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1, p = N[i].p, par = N[i].par >= 0 ? N[N[i].par].p : p; const d = [v[0] / l + (p[0] - par[0]) * 0.7 + (R() - 0.5) * 0.35, v[1] / l + (p[1] - par[1]) * 0.7 + tropism, v[2] / l + (p[2] - par[2]) * 0.7 + (R() - 0.5) * 0.35], m = Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) || 1; add([p[0] + d[0] / m * step, p[1] + d[1] / m * step, p[2] + d[2] / m * step], i); any = true; }
     if (!any || N.length > 5200) break;
   }
   // pipe model, from the tips down
@@ -65,10 +66,10 @@ function grow(spec, seed) {
 /** vertex layout: position, normal, uv, aT (x: leaf 1 / bark 0, y: sway phase, z: flex 0..1, w: crown occlusion) */
 class TreeGeo {
   constructor() { this.p = []; this.n = []; this.t = []; this.a = []; this.i = []; }
-  v(p, n, u, v, a) { this.p.push(...p); this.n.push(...n); this.t.push(u, v); this.a.push(...a); return this.p.length / 3 - 1; }
+  v(p, n, u, v, a) { this.p.push(p[0], p[1], p[2]); this.n.push(n[0], n[1], n[2]); this.t.push(u, v); this.a.push(a[0], a[1], a[2], a[3]); return this.p.length / 3 - 1; }
   build() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(this.t, 2)); g.setAttribute('aT', new THREE.Float32BufferAttribute(this.a, 4)); g.setIndex(this.i); g.computeBoundingSphere(); g.computeBoundingBox(); return g; }
 }
-const norm = v => { const l = Math.hypot(...v) || 1; return v.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = v => { const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 function broadleaf(spec, seed) {
   const N = grow(spec, seed), g = new TreeGeo(); let hn = 0; const R = () => hash(hn++, seed, 29); const c0 = [0, spec.trunk + (spec.H - spec.trunk) * 0.42, 0], cr = [spec.crown, (spec.H - spec.trunk) * 0.62, spec.crown];
@@ -206,8 +207,10 @@ function bake(ctx, geos, atlas) {
   renderer.setRenderTarget(old); renderer.setClearColor(col, oa); return { t0: rt[0].texture, t1: rt[1].texture, dims };
 }
 
-export function createTrees(ctx, { near = [150, 185] } = {}) {
-  const atlas = leafAtlas(ctx.quality.name === 'low' ? 512 : 1024), geos = TREES.map(t => t.make()), b = bake(ctx, geos, atlas), msaa = ctx.quality.msaa > 0;
+/** pause: awaited between the slow steps so that the page can breathe while loading */
+export async function createTrees(ctx, { near = [150, 185] } = {}, pause) {
+  await pause(); const atlas = leafAtlas(ctx.quality.name === 'low' ? 512 : 1024), geos = []; for (const t of TREES) { await pause(); geos.push(t.make()); }
+  await pause(); const b = bake(ctx, geos, atlas), msaa = ctx.quality.msaa > 0;
   const cols = TREES.flatMap(t => [new THREE.Vector3(...t.leaf), new THREE.Vector3(...t.bark)]);
   const card = new THREE.BufferGeometry(); card.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3)); card.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); card.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); card.setIndex([0, 1, 2, 0, 2, 3]); card.computeBoundingSphere();
   return { geos, card, dims: b.dims, near, impostor: impostorMaterial(b.t0, b.t1, cols, near, msaa), materials: TREES.map(t => treeMaterial(t, atlas, near, msaa)), height: geos.map(g => g.boundingBox.max.y) };

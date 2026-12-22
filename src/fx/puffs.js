@@ -27,7 +27,7 @@ uniform sampler2D tNoise; varying vec4 vCol; varying vec4 vQ; varying float vH;
 void main(){
   float r2 = dot(vQ.xy, vQ.xy); if (r2 > 1.0) discard;
   float n = texture2D(tNoise, vQ.xy*0.16 + vQ.zw).r*0.65 + texture2D(tNoise, vQ.xy*0.42 + vQ.wz).r*0.35;
-  float a = vCol.a*smoothstep(0.0, 0.55, (1.0 - r2)*(1.0 - r2)*0.9 + n - 0.52)*(1.0 - r2)*clamp(vH, 0.0, 1.0);
+  float a = vCol.a*smoothstep(0.0, 0.55, (1.0 - r2)*(1.0 - r2)*0.9 + n - 0.52)*(1.0 - r2)*clamp(vH, 0.0, 1.0); if (a <= 0.0) discard;
   float relief = 0.62 + 0.76*n + 0.10*vQ.y;           /* thicker lumps catch more light, the hollows between them stay dull */
   gl_FragColor = vec4(vCol.rgb*relief*a, a);
 }`;

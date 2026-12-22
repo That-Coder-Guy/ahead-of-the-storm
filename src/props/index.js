@@ -18,8 +18,9 @@ import { debugView } from './debug.js';
 const IDENTITY = basis(0);
 
 export async function create(ctx) {
+  const pause = () => new Promise(r => setTimeout(r, 0)); // between slow steps: lets the loading bar move
   const q = ctx.quality.props, REACH = q < 0.7 ? 5 : 7;      // sections kept each way
-  const road = createRoadside(ctx), lights = createLights(ctx), birds = createBirds(ctx), herds = createHerds(ctx), machinery = createMachinery(ctx);
+  const road = createRoadside(ctx), lights = createLights(ctx), birds = createBirds(ctx), herds = await createHerds(ctx, pause), machinery = createMachinery(ctx);
 
   // ---------------------------------------------------------------- pools
   const solid = propMaterial({ name: 'props:solid' }), pools = {};
@@ -31,7 +32,7 @@ export async function create(ctx) {
   ]) pools[kind] = new Pool(ctx, build(), solid, cap, { far: true, ...opt, name: 'props:' + kind });
   const FAR = 1000; // m; beyond this simplified buildings that cast no shadow
   for (const kind of ['farmhouse', 'ranchHouse', 'barn', 'grainBin']) pools[kind].distant = pools[kind + 'Far'] = new Pool(ctx, B.far(B[kind]), solid, pools[kind].cap, { name: `props:${kind}-far` });
-  const trees = createTrees(ctx, { near: q < 0.7 ? [85, 110] : q < 0.9 ? [110, 140] : [150, 185] });
+  const trees = await createTrees(ctx, { near: q < 0.7 ? [85, 110] : q < 0.9 ? [110, 140] : [150, 185] }, pause);
   const treeNear = trees.geos.map((g, i) => new Pool(ctx, g, trees.materials[i], 70, { near: true, far: true, name: 'props:' + TREES[i].name }));
   const treeFar = new Pool(ctx, trees.card, trees.impostor, 6000, { far: true, radius: 30, name: 'props:tree-cards' });
   const steel = new LineBatch(ctx, 3200, 1, 'props:steelwork');

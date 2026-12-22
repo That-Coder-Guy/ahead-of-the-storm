@@ -33,6 +33,16 @@ const REAR_BAND = { name: 'rear', size: 8, cells: 2, density: 20, segs: 2, fade:
 
 const VERGE_REACH = 1.7;                             // the short mown strip keeps its dense blades this much further out
 
+/* The arc of a blade: point, tangent T and height hy above the root at t along it */
+const ARC = /* glsl */`
+vec3 bladeAt(vec3 root, float len, vec2 bend, vec2 shake, float phase, float push, float t, out vec3 T, out float hy){
+  bend += shake*0.3*sin(phase + t*2.0); float th = max(length(bend), 0.03); vec2 bd = bend/th; th = min(th, 2.2);
+  /* wind pushes the whole stem over from its foot; droop only curls the upper part */
+  float a0 = th*0.42*sat(push/th*0.9), k = max(th - a0, 0.02), a = a0 + k*t, hx = len*(cos(a0) - cos(a))/k; hy = len*(sin(a) - sin(a0))/k;
+  T = vec3(bd.x*sin(a), cos(a), bd.y*sin(a)); return root + vec3(bd.x*hx, max(hy, 0.0), bd.y*hx);
+}
+`;
+
 /* The first half of the work: one blade. In tPlants: root x, z | rndA, rndB | rndC, rank/2, all 16 bit */
 const BLADE = {
   pars: /* glsl */`
@@ -41,6 +51,7 @@ ${landGLSL(true)}
 ${PALE_GLSL}
 ${STAND_GLSL}
 ${PLANT_GLSL}
+${ARC}
 uniform vec4 uFade; uniform vec3 uBand; uniform float uDetail; /* uBand: tile size, minimum pixels, width factor; uDetail: run-time share of the blades */
 ${TRUCK_GAP}
 `,
@@ -88,7 +99,9 @@ ${TRUCK_GAP}
   vec2 shake = (w.xy*0.45 + vec2(-w.y, w.x)*0.35 + own*0.15)*thrash;
   vec2 bend = own*droop*(1.0 - 0.45*w.z) + w.xy*stiff*(0.75 + 0.5*rA) + shake*sin(uTime*(5.0 + 5.0*rB) + ph)*0.7;
   if (gap < 0.6) { vec2 away = normalize(p - uCarPos.xz + 1e-4); bend += away*0.9*(1.0 - smoothstep(0.0, 0.6, gap)); }
-  vec3 root = vec3(p.x, groundHeight(p) - 0.015, p.y);
+  vec3 root = vec3(p.x, groundHeight(p) - 0.015, p.y); float natural = wid*uBand.z*inversesqrt(uDetail), phase = mod(ph*1.7 + uTime*(11.0 + 6.0*rC), 6.2831853);
+  { vec3 to[3]; for (int i = 0; i < 3; i++) { vec3 T; float hy; to[i] = bladeAt(root, len, bend, shake, phase, length(w.xy)*stiff, float(i + 1)/3.0, T, hy); }
+    if (unseen(root, to[0], to[1], to[2], 1.5*max(natural*3.0, uPx*uBand.y*2.0*dist))) DROP }
 
   /* ---- colour */
   float r2 = fract(rA*7.0 + rC*3.0);
@@ -104,7 +117,7 @@ ${TRUCK_GAP}
 
   /* ---- light and air that do not change along a blade */
   float closed = smoothstep(0.05, 0.30, l.h)*l.cover, flash = flashIrradiance(P, vec3(0.0, 1.0, 0.0)).b;
-  A = uvec4(floatBitsToUint(root.xz), packHalf2x16(vec2(root.y - uCamPos.y, mod(ph*1.7 + uTime*(11.0 + 6.0*rC), 6.2831853))), packHalf2x16(vec2(max(len, 1e-3), wid*uBand.z*inversesqrt(uDetail))));
+  A = uvec4(floatBitsToUint(root.xz), packHalf2x16(vec2(root.y - uCamPos.y, phase)), packHalf2x16(vec2(max(len, 1e-3), natural)));
   B = uvec4(packHalf2x16(bend), packHalf2x16(shake), packHalf2x16(w.xy), packHalf2x16(vec2(max(mix(min(len, l.h), l.h, l.cover*l.cover), 0.03), mod(az*1.7 + 1.0, 6.2831853))));
   C = uvec4(packColour(alb), packColour(tip), packColour(st.alb*soak), packColour(applyFog(vec3(0.0), P)));
   D = uvec4(packHalf2x16(vec2(precipTau(uCamPos, P), flash)), pack8(vec4(closed, cloudShadow(P), w.z, (1.0 - 0.6*l.dry)*(1.0 - 0.5*st.low))), pack8(vec4(clump*0.5 + 0.5, l.heads, tone*soak*0.25, wet)),
@@ -121,6 +134,7 @@ ${VERTEX_SHADOWS}
 ${LIGHTING_GLSL}
 ${PALE_GLSL}
 ${CANOPY_GLSL}
+${ARC}
 `,
   main: /* glsl */`
   vec2 a_ = unpackHalf2x16(A.z), b_ = unpackHalf2x16(A.w), c_ = unpackHalf2x16(B.w), d_ = unpackHalf2x16(D.x), wind = unpackHalf2x16(B.z); vec4 e_ = unpack8(D.y), f_ = unpack8(D.z), g_ = unpack8(D.w);
@@ -128,13 +142,7 @@ ${CANOPY_GLSL}
   int kind = int(g_.w*255.0 + 0.5); bool head = (kind & 1) != 0, wheat = (kind & 2) != 0, corn = (kind & 4) != 0, dry = (kind & 8) != 0, browned = (kind & 16) != 0; shadowSeed = g_.yz*vec2(937.0, 651.0);
   float dist = distance(root.xz, uCamPos.xz), melt = pow(smoothstep(4.0, 60.0, dist), 0.8), calm = 1.0 - 0.8*melt;
 
-  vec2 bend = unpackHalf2x16(B.x) + unpackHalf2x16(B.y)*0.3*sin(a_.y + t*2.0);
-  float th = max(length(bend), 0.03); vec2 bd = bend/th; th = min(th, 2.2);
-  /* wind pushes the whole stem over from its foot; droop only curls the upper part */
-  float a0 = th*0.42*sat(length(wind)*(head ? 0.65 : dry ? 0.75 : 1.0)/th*0.9), k = max(th - a0, 0.02), a = a0 + k*t;
-  float hx = len*(cos(a0) - cos(a))/k, hy = len*(sin(a) - sin(a0))/k;
-  vec3 c = root + vec3(bd.x*hx, max(hy, 0.0), bd.y*hx);
-  vec3 T = vec3(bd.x*sin(a), cos(a), bd.y*sin(a));
+  vec3 T; float hy; vec3 c = bladeAt(root, len, unpackHalf2x16(B.x), unpackHalf2x16(B.y), a_.y, length(wind)*(head ? 0.65 : dry ? 0.75 : 1.0), t, T, hy);
 
   /* ---- width: the blade's own facing close up, turned toward the viewer as it approaches a pixel */
   vec3 Vv = normalize(uCamPos - c); float d3 = distance(uCamPos, c);

@@ -1,15 +1,25 @@
 // What grows where, how the wind moves it and how a stand of grass catches light.
 // One GLSL library used by the terrain fragment shader AND the blade vertex shaders, so near grass, far grass
 // and bare ground always agree on colour, height and gusts.
+import * as THREE from 'three';
 import { MILE, ROAD, roadX, hash } from '../core/world.js';
 import { sampleNoise } from '../core/uniforms.js';
 
 export const PARCEL = MILE / 2;       // fields are half-mile (160 acre) quarter sections
 export const KIND = { PRAIRIE: 0, CORN: 1, WHEAT: 2, HAY: 3 };
 
+// The three random numbers of every parcel the land can show, for the shaders: exactly hash(ix, iz, 57 | 131 | 211) cut to 24 bits.
+const PARCELS = 80;                   // parcels across, half of them south of the highway
+function parcelTexture() {
+  const d = new Float32Array(PARCELS * 1024 * 4), h = (x, z, c) => Math.floor(hash(x, z, c) * 16777216) / 16777216;
+  for (let z = 0, i = 0; z < 1024; z++) for (let x = -PARCELS / 2; x < PARCELS / 2; x++, i += 4) { d[i] = h(x, z, 57); d[i + 1] = h(x, z, 131); d[i + 2] = h(x, z, 211); }
+  const t = new THREE.DataTexture(d, PARCELS, 1024, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t;
+}
+
 /** Uniforms owned by this module, shared by reference between all of its materials. */
 export const G = {
   uParcelBase: { value: 0 },                      // parcel index (along z) of the start of the origin's mile, modulo 1024
+  tParcels: { value: parcelTexture() },
   uGustOff: { value: [0, 0, 0, 0] },              // metres the gust pattern has drifted: xy inflow, zw outflow
   uPx: { value: 0.0008 },                         // radians per pixel
   uGrassFar: { value: 150 },                      // where modelled grass has completely handed over to the terrain shader
@@ -62,17 +72,12 @@ export const landGLSL = vertex => /* glsl */`
 #define PARCEL ${PARCEL.toFixed(3)}
 #define FENCE ${ROAD.fenceLine.toFixed(1)}
 #define LN(uv) ${vertex ? 'textureLod(tNoise, uv, 0.0)' : 'texture2D(tNoise, uv)'}
-uniform float uParcelBase, uPx, uGrassFar; uniform vec4 uGustOff;
+uniform highp sampler2D tParcels; uniform float uParcelBase, uPx, uGrassFar; uniform vec4 uGustOff;
 
 /* 1 inside |d| < halfWidth, with a soft edge; in fragment shaders also filtered to the pixel so thin lines fade instead of dashing */
 float band(float d, float halfWidth, float soft){
   float fw = ${vertex ? '0.0' : 'fwidth(d)'}; float e = max(soft, fw);
   return (1.0 - smoothstep(halfWidth - e*0.5, halfWidth + e*0.5, abs(d)))*min(1.0, 2.0*halfWidth/max(fw, 1e-4));
-}
-/* hash() of world.js, bit for bit, so JS knows what is planted where */
-float ihash(float a, float b, uint c){
-  uint h = uint(int(a))*0x27d4eb2du ^ uint(int(b))*0x165667b1u ^ c*0x9e3779b1u;
-  h = (h ^ (h >> 15u))*0x85ebca6bu; h = (h ^ (h >> 13u))*0xc2b2ae35u; h ^= h >> 16u; return float(h >> 8u)/16777216.0;
 }
 struct Land {
   float u;       // signed distance from the highway centreline
@@ -104,7 +109,7 @@ Land landAt(vec2 p){
   /* ---- which field is this */
   float fx = X/PARCEL, fz = zs/PARCEL;
   float ix = l.u > 0.0 ? max(floor(fx), 0.0) : min(floor(fx), -1.0), iz = mod(floor(fz) + uParcelBase, 1024.0);
-  float r = ihash(ix, iz, 57u), tall = ihash(ix, iz, 131u), r3 = ihash(ix, iz, 211u);
+  vec3 lot = texelFetch(tParcels, ivec2(clamp(int(ix) + ${PARCELS / 2}, 0, ${PARCELS - 1}), int(iz)), 0).xyz; float r = lot.x, tall = lot.y, r3 = lot.z;   /* hash() of world.js, so JS knows what is planted where */
   float xl = X - ix*PARCEL, zl = fract(fz)*PARCEL;            /* position inside the parcel */
   float edgeZ = min(zl, PARCEL - zl), road = au - FENCE;       /* the parcel next to the highway is bounded by the fence */
   float edgeX = l.u > 0.0 ? min(ix < 0.5 ? road : xl, PARCEL - xl) : min(ix > -1.5 ? road : PARCEL - xl, xl);

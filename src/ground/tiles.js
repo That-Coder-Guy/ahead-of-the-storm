@@ -39,8 +39,16 @@ bool offScreen(vec3 c, float reach){
   vec4 q = projectionMatrix*(viewMatrix*vec4(c, 1.0)); float k = projectionMatrix[0][0]; return abs(q.x) - q.w > reach*sqrt(k*k + 1.0);
 }
 uniform sampler2D tHidden;
-/* the solid cab covers this point of the outside view */
-float covered(vec3 c){ vec4 q = projectionMatrix*(viewMatrix*vec4(c, 1.0)); return q.w > 0.1 ? step(0.5, textureLod(tHidden, q.xy/q.w*0.5 + 0.5, 0.0).r)*step(max(abs(q.x), abs(q.y)), q.w) : 0.0; }
+bool covered(vec2 q){ return all(lessThan(abs(q), vec2(1.0))) && textureLod(tHidden, q*0.5 + 0.5, 0.0).r > 0.5; }
+/* no part of a stem can show that is \`wide\` metres across and passes through four points: all are beyond one edge of the picture or behind the solid cab */
+bool unseen(vec3 s0, vec3 s1, vec3 s2, vec3 s3, float wide){
+  mat4 M = projectionMatrix*viewMatrix, q = mat4(M*vec4(s0, 1.0), M*vec4(s1, 1.0), M*vec4(s2, 1.0), M*vec4(s3, 1.0)); vec4 e = vec4(wide*projectionMatrix[1][1] + 0.02);
+  vec4 x = vec4(q[0].x, q[1].x, q[2].x, q[3].x), y = vec4(q[0].y, q[1].y, q[2].y, q[3].y), w = vec4(q[0].w, q[1].w, q[2].w, q[3].w);
+  if (all(greaterThan(abs(x) - w, e)) && abs(dot(sign(x), vec4(1.0))) > 3.5 || all(greaterThan(-y - w, e))) return true;
+  if (uMirror > 0.5 || any(lessThan(w, vec4(0.5)))) return false;
+  vec4 o = e*0.5/w; x /= w; y /= w; for (int i = 0; i < 4; i++) if (!covered(vec2(x[i] - o[i], y[i])) || !covered(vec2(x[i] + o[i], y[i]))) return false;
+  return true;
+}
 `;
 
 /** A chunk takes a block of 4 × plants/4 texels, ACROSS blocks stand side by side. BATCH chunks are one instance of the drawn mesh */

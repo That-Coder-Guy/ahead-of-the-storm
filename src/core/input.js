@@ -45,7 +45,9 @@ export function createInput(ctx) {
     inp.lookX = Math.max(-2.7, Math.min(2.7, inp.lookX)); inp.lookY = Math.max(-0.75, Math.min(0.8, inp.lookY));
   });
 
-  let padPrev = [];
+  // Asking for gamepads makes the browser build a list of them. A pad announces itself, so without one a look now and then is enough.
+  let padPrev = [], pads = 0, asked = 0; addEventListener('gamepadconnected', () => { pads++; }); addEventListener('gamepaddisconnected', () => { pads--; });
+  const findPad = () => { if (pads <= 0 && ++asked % 30) return undefined; for (const p of navigator.getGamepads?.() || []) if (p && p.mapping === 'standard') return p; };
   /** Start or A in a menu: press the focused button, or the main one (Start driving / Resume). */
   function padMenu(kind) {
     const e = { kind, handled: false }; ctx.bus.emit('gamepad:menu', e); if (e.handled) return; // the UI may take over
@@ -53,13 +55,13 @@ export function createInput(ctx) {
     b?.click();
   }
   inp.update = dt => {
-    const pad = [...(navigator.getGamepads?.() || [])].find(p => p && p.mapping === 'standard'), on = i => pad?.buttons[i]?.pressed && !padPrev[i];
+    const pad = findPad(), on = i => pad?.buttons[i]?.pressed && !padPrev[i];
     if (!driving()) {
       inp.steer = 0; inp.throttle = 0; inp.brake = 0; inp.handbrake = car.autopilot ? 0 : 1; car.horn = false; drag = false;
       // face the storm again behind the menu; the UI adds its own tilt to lookY, so only sideways looks are undone here
       inp.lookBack = false; inp.lookX -= inp.lookX * (1 - Math.exp(-dt * 7));
       if (on(9)) padMenu('start'); else if (on(0)) padMenu('accept'); if (on(1)) ctx.bus.emit('escape');
-      padPrev = pad ? pad.buttons.map(b => b.pressed) : []; return;
+      if (pad || padPrev.length) padPrev = pad ? pad.buttons.map(b => b.pressed) : []; return;
     }
     const k = c => keys.has(c); let steer = (k('KeyA') || k('ArrowLeft') ? 1 : 0) - (k('KeyD') || k('ArrowRight') ? 1 : 0);
     let thr = k('KeyW') || k('ArrowUp') ? 1 : 0, brk = k('KeyS') || k('ArrowDown') ? 1 : 0, hb = k('Space') ? 1 : 0; inp.analog = false; let horn = k('KeyG'), back = k('KeyB');

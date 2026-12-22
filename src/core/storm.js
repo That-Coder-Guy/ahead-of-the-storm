@@ -34,7 +34,7 @@ export function createStorm(ctx) {
     sample() {
       const { x, z } = ctx.car;
       st.s = st.frontZ - z; st.strength = st.grown * (1 - ss(DECAY[0], DECAY[1], st.s));
-      st.rain = rainAt(x, z); st.wet = wetAt(z); st.wind = windAt(z);
+      st.rain = rainAt(x, z); st.wet = wetAt(z); windAt(z, st.wind);
       st.hail = ss(0.86, 1, st.rain) * ss(2200, 3000, st.s) * (1 - ss(3800, 4600, st.s)) * st.strength;
       const eager = ss(-11000, -3500, st.s) * (1 - ss(-2200, -900, st.s)); // the air grows restless, then holds its breath
       st.gust = mix(0.15 + 0.35 * eager, 1, ss(-400, -50, st.s)) * mix(1, 0.3, ss(6000, 16000, st.s));
@@ -56,10 +56,11 @@ export function createStorm(ctx) {
     return st.strength * Math.max(drops, core, strat);
   }
   function wetAt(z) { const s = st.frontZ - z; return Math.min(1, st.strength * 1.6) * ss(500, 2100, s) * (1 - ss(24000, 34000, s)); }
-  function windAt(z) {
+  /** [x, z] m/s; pass an array of your own to be filled if you ask often */
+  function windAt(z, out = [0, 0]) {
     const s = st.frontZ - z, k = (1 + 0.7 * ss(-12000, -4000, s)) * (1 - 0.75 * ss(-2500, -400, s)) * st.strength, g = ss(-320, -60, s);
     const o = mix(1, 0.42, ss(300, 5500, s)) * mix(1, 0.35, ss(9000, 20000, s)) * st.strength;
-    return [mix(1.6 * k, 3 * o, g), mix(-5 * k, 24 * o, g)];
+    out[0] = mix(1.6 * k, 3 * o, g); out[1] = mix(-5 * k, 24 * o, g); return out;
   }
 
   let id = 0, lastSoft = -1e9;
@@ -114,7 +115,7 @@ export function createStorm(ctx) {
     st.grown = Math.min(1, st.grown + dt / GROW);
     st.sample();
     for (const c of cues) { if (c.t !== undefined ? (c.t -= dt) <= 0 : st.s > c.s) { c.done = true; strike({ ...ahead(c.m), type: 'CG', energy: 1 }); } }
-    if (cues.some(c => c.done)) cues = cues.filter(c => !c.done);
+    if (cues.length && cues.some(c => c.done)) cues = cues.filter(c => !c.done);
     // lightning schedule: active storms ~ 10–16 flashes a minute within range
     st.nextStrike -= dt;
     if (st.nextStrike <= 0 && st.s < 16000 && st.strength > 0.6) {
@@ -131,10 +132,9 @@ export function createStorm(ctx) {
   st.writeUniforms = () => {
     const o = ctx.origin;
     U.uStorm.value.set(st.frontZ - o.z, st.noiseX, st.strength, st.age);
-    U.uWind.value.set(st.wind[0], st.wind[1], st.gust, (U.uWind.value.w + Math.hypot(...st.wind) * ctx.dt) % 65536);
-    const soft = ctx.settings.reduceFlashes, I = [0, 0, 0, 0];
-    st.flashes.forEach((e, i) => { U.uFlashPos.value[i].set(e.x - o.x, e.type === 'CG' ? e.y0 * 0.7 : e.y0, e.z - o.z); I[i] = soft ? softLevel(e) : st.flashLevel(e); });
-    U.uFlashI.value.set(...I);
+    U.uWind.value.set(st.wind[0], st.wind[1], st.gust, (U.uWind.value.w + Math.hypot(st.wind[0], st.wind[1]) * ctx.dt) % 65536);
+    const soft = ctx.settings.reduceFlashes, level = U.uFlashI.value.set(0, 0, 0, 0);
+    for (let i = 0; i < st.flashes.length; i++) { const e = st.flashes[i]; U.uFlashPos.value[i].set(e.x - o.x, e.type === 'CG' ? e.y0 * 0.7 : e.y0, e.z - o.z); level.setComponent(i, soft ? softLevel(e) : st.flashLevel(e)); }
   };
   return st;
 }

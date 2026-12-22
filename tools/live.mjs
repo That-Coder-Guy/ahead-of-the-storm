@@ -1,6 +1,6 @@
 // The live loop (no test mode) on autopilot: frame pacing, main-thread time, garbage and what the resolution controller does.
 //   node tools/live.mjs [--q "tod=20.7&storm=9.656"] [--quality high] [--gpu intel] [--seconds 20] [--mode drive|menu|paused] [--trace] [--root dir]
-//        --trace   print the resolution scale and the median frame time every half second
+//        --trace   print resolution scale @ median frame time / GPU time every half second
 //        --top 30  main-thread self time by function (sampled; run without it for the frame figures)
 //        --alloc 30  bytes allocated by function (sampled, collected ones included)
 //        --eval js run in the page before measuring
@@ -20,7 +20,7 @@ try {
     let last = 0; const raf = n => { if (last) L.t.push(n - last); last = n; requestAnimationFrame(raf); }; requestAnimationFrame(raf);
     const r = g.pipeline.render; g.pipeline.render = (...a) => { L.draws++; return r(...a); };
     const native = window.requestAnimationFrame; window.requestAnimationFrame = f => native.call(window, f === raf ? f : n => { const a = performance.now(); f(n); L.cpu.push(performance.now() - a); }); // main.js asks again every frame, so its loop is caught from the next frame on
-    setInterval(() => { L.trace.push([performance.now(), g.pipeline.scale, g.adaptive?.state.median]); L.heap.push(performance.memory.usedJSHeapSize); }, 500);
+    setInterval(() => { L.trace.push([performance.now(), g.pipeline.scale, g.adaptive?.state.median, g.adaptive?.state.gpu]); L.heap.push(performance.memory.usedJSHeapSize); }, 500);
   }, mode);
   if (args.eval) console.log('eval →', JSON.stringify(await page.evaluate(args.eval)));
   const cdp = await page.createCDPSession(); if (args.alloc) await cdp.send('HeapProfiler.startSampling', { samplingInterval: 8192, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
@@ -33,7 +33,7 @@ try {
   console.log(`■ ${args.q || 'defaults'}  ${r.quality}  ${mode}  loaded in ${ms} ms, now ${r.size.join('×')} (scale ${r.state.scale.toFixed(2)}), ${r.speed.toFixed(1)} m/s`);
   console.log(`  frames  ${line(r.t)}  (${r.t.length} in ${secs} s, ${r.draws} drawn)`); console.log(`  script  ${line(r.cpu)}  total ${(r.cpu.reduce((a, b) => a + b, 0) / secs / 10).toFixed(1)}% of the main thread`);
   console.log(`  garbage ${(grown / 1e6 / secs * 60).toFixed(0)} MB a minute, ${gc} collections seen, heap ${(Math.min(...r.heap) / 1e6).toFixed(0)}–${(Math.max(...r.heap) / 1e6).toFixed(0)} MB`);
-  if (args.trace) console.log('  ' + r.trace.map(([, s, m]) => `${s.toFixed(2)}@${m?.toFixed(0)}`).join(' '));
+  if (args.trace) console.log('  ' + r.trace.map(([, s, m, g]) => `${s.toFixed(2)}@${m?.toFixed(0)}/${g?.toFixed(0)}`).join(' '));
   const where = f => `${f.functionName || '(anonymous)'}  ${f.url.split('/').slice(-2).join('/').slice(-40)}:${f.lineNumber + 1}:${f.columnNumber + 1}`, list = (by, n, unit) => { for (const [k, v] of [...by].sort((a, b) => b[1] - a[1]).slice(0, n)) console.log(`  ${(v / r.t.length).toFixed(4)} ${unit}/frame  ${k}`); };
   if (heap) { const by = new Map(); (function walk(n, up) { const k = where(n.callFrame) + (n.callFrame.url || !up ? '' : `  ← ${up.functionName || '(anonymous)'} ${up.url.split('/').slice(-2).join('/')}`); by.set(k, (by.get(k) || 0) + n.selfSize / 1000); n.children.forEach(c => walk(c, n.callFrame)); })(heap.head); list(by, +args.alloc, 'kB'); }
   if (profile) {

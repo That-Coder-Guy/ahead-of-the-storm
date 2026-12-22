@@ -10,7 +10,7 @@ import { createView } from './core/view.js';
 import { createAtmosphere } from './core/atmosphere.js';
 import { createPipeline } from './core/pipeline.js';
 import { createDefaultGround } from './core/ground-default.js';
-import { createAdaptive } from './core/adaptive.js';
+import { createAdaptive, createGpuTimer, createPacer } from './core/adaptive.js';
 import { QUALITY, guessQuality } from './core/quality.js';
 import { Pass } from './core/pass.js';
 export { QUALITY };
@@ -199,18 +199,28 @@ async function boot() {
     window.__ready = true; return;
   }
   // ---------------------------------------------------------------- live loop with adaptive resolution
-  const pipe = ctx.pipeline; let last = performance.now();
+  const pipe = ctx.pipeline, timer = createGpuTimer(renderer.getContext()), pace = createPacer(); let last = performance.now();
   ctx.adaptive = createAdaptive({
-    getScale: () => pipe.scale, setScale: s => { pipe.scale = s; pipe.resize(); const g = ctx.modules.ground?.grass; if (g && 'detail' in g) g.detail = Math.max(0.35, 1 - (1 - s) * 1.3); }, enabled: () => settings.adaptive,
+    getScale: () => pipe.scale, setScale: s => { pipe.scale = s; pipe.resize(); const g = ctx.modules.ground?.grass; if (g && 'detail' in g) g.detail = Math.max(0.35, 1 - (1 - s) * 1.3); }, enabled: () => settings.adaptive, timer,
     onStruggle: ms => bus.emit('struggling', { fps: 1000 / ms, quality: quality.name }), // even the smallest picture is slow: the UI can offer a lower quality
   });
   bus.on('settings', ({ patch }) => { if ('adaptive' in patch && !patch.adaptive && pipe.scale !== 1) { pipe.scale = 1; pipe.resize(); } });
-  document.addEventListener('visibilitychange', () => ctx.adaptive.reset());
+  // A paused picture comes to rest: once the eye and the clouds have settled, nothing is drawn until something changes.
+  const REST = 8000, looked = [0, 0]; let busyUntil = 0; const wake = ctx.wake = () => { busyUntil = performance.now() + REST; };
+  for (const e of ['mode', 'settings', 'resize', 'reset', 'snapExposure']) bus.on(e, wake); addEventListener('focus', wake);
+  document.addEventListener('visibilitychange', () => { ctx.adaptive.reset(); wake(); });
   canvas.addEventListener('webglcontextlost', () => { if (!ctx.stopped) graphicsLost(ctx); });
+  const resting = dt => {
+    if (ctx.state.mode !== 'paused' || performance.now() < busyUntil) return false;
+    const { input } = ctx; input.update(dt); ctx.modules.ui?.update(0, dt); // the menu still works, and may wake the picture
+    if (Math.abs(input.lookX - looked[0]) + Math.abs(input.lookY - looked[1]) > 2e-4) wake();
+    return performance.now() >= busyUntil;
+  };
   const loop = now => {
     if (ctx.stopped) return; requestAnimationFrame(loop);
-    const ms = now - last; last = now; if (!document.hidden) ctx.adaptive.frame(ms);
-    ctx.fps = ctx.adaptive.fps; tick(Math.min(Math.max(ms / 1000, 0.001), 0.1));
+    const ms = now - last, dt = Math.min(Math.max(pace(ms) / 1000, 0.001), 0.1); last = now; if (resting(dt)) { ctx.adaptive.reset(); return; }
+    if (!document.hidden) ctx.adaptive.frame(ms); ctx.fps = ctx.adaptive.fps; looked[0] = ctx.input.lookX; looked[1] = ctx.input.lookY;
+    timer?.begin(); try { tick(dt); } finally { timer?.end(); }
   };
   requestAnimationFrame(loop); window.__ready = true;
 }

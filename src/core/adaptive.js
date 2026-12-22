@@ -1,42 +1,82 @@
-// Adaptive resolution: trades pixels for frame rate, ignores hitches, and climbs back when there is room again.
+// Frame pacing: steady time steps, GPU time per frame, and a resolution that follows what the graphics card can do.
 
-const SLOW = 21.5, PACED = 18.6;        // ms: worse than ~47 fps for a while → fewer pixels; a steady 60 Hz counts as good
-const DOWN = 0.87, FLOOR = 0.5, WINDOW = 90;
+/** Turns the time between two frames into the time step of the simulation. Screens refresh evenly, but the times browsers
+    report wobble by up to a millisecond, which shows as judder at speed: snap to whole refreshes and pay the rest back slowly. */
+export function createPacer() {
+  let period = 1000 / 60, owed = 0, odd = 0;
+  return ms => {
+    const n = Math.max(1, Math.round(ms / period)), off = ms - n * period;
+    if (n > 4 || Math.abs(off) > 1.2) { if (++odd > 12 && ms > 3 && ms < 45) { period = ms; odd = 0; } const out = ms + owed; owed = 0; return out; }
+    odd = 0; period += off / n * 0.04; owed += ms - n * period; const pay = owed * 0.08; owed -= pay; return n * period + pay;
+  };
+}
 
-export function createAdaptive({ getScale, setScale, enabled, onStruggle }) {
-  const ring = new Float32Array(WINDOW), sorted = new Float32Array(WINDOW);
-  let n = 0, i = 0, skip = 4, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, wait = 5, probing = 0, before = 0, locked = 0, frames = 0;
-  const clear = (skipFrames = 3) => { n = i = 0; skip = skipFrames; slowFor = goodFor = 0; };
+/** GPU milliseconds of a frame, sampled now and then without waiting, or null where the browser does not tell. */
+export function createGpuTimer(gl) {
+  const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); if (!ext) return null;
+  let query = null, open = false, stale = false;
+  return {
+    begin() { if (query || gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) return; query = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, query); open = true; stale = false; },
+    end() { if (open) { gl.endQuery(ext.TIME_ELAPSED_EXT); open = false; } },
+    /** a finished measurement, or 0 */
+    read() {
+      if (!query || open || !gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return 0;
+      const ms = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6, bad = stale || gl.getParameter(ext.GPU_DISJOINT_EXT); gl.deleteQuery(query); query = null; return bad ? 0 : ms;
+    },
+    /** the measurement under way belongs to an old picture size */
+    drop() { stale = true; },
+  };
+}
+
+const PACED = 18.6, BUSY = 13;          // ms: frames later than this on average are not a steady 60 a second; GPU time below which pixels are not to blame
+const AIM = 14.2, CLIMB = 12.5;         // GPU ms a new size is meant to take, going down and going up (the browser needs the rest of the 16.7)
+const FLOOR = 0.5, STEP = 0.87, FIXED = 0.35, WINDOW = 90; // FIXED: share of the time that no picture size changes, until measured
+
+/**
+ * Trades pixels for frame rate. Each change of size is a small jolt (the clouds gather anew), so there should be few: the first
+ * step goes straight to the size that should fit, later ones only when the weather has changed the load. Hitches are ignored.
+ * timer: see createGpuTimer; without one the time between frames has to do, and climbing back is trial and error.
+ */
+export function createAdaptive({ getScale, setScale, enabled, onStruggle, timer = null }) {
+  const ring = new Float32Array(WINDOW), sorted = new Float32Array(WINDOW), cost = new Float32Array(9), costSorted = new Float32Array(9);
+  let n = 0, i = 0, skip = 10, clock = 0, nextLook = 0, slowFor = 0, goodFor = 0, since = 0, wait = 4, tried = false, before = 0, locked = 0, m = 0, j = 0, seen = null, fixed = 0;
+  const clear = (skipFrames = 3) => { n = i = m = j = 0; skip = skipFrames; slowFor = goodFor = 0; since = clock; nextLook = clock + 0.4; timer?.drop(); };
   const at = q => sorted[Math.min(n - 1, Math.floor(n * q))];
   const change = s => { setScale(s); clear(4); };
+  /** GPU ms at another scale, from the last measurement g at scale s: a fixed part and one that goes with the pixels */
+  const predict = (g, s, to) => { const f = fixed || FIXED * g; return f + (g - f) * (to * to) / (s * s); };
+  const fit = (g, s, ms) => { const f = Math.min(fixed || FIXED * g, g * 0.9); return Math.max(FLOOR, Math.min(1, s * Math.sqrt(Math.max(0.05, (ms - f) / (g - f))))); };
   const api = {
     fps: 60, struggling: false,
     /** forget the past: after a resize, a pause in rendering or a tab switch */
-    reset: () => clear(4),
-    get state() { return { scale: getScale(), median: n ? at(0.5) : 0, samples: n, wait, locked, struggling: api.struggling }; },
+    reset: () => { clear(4); seen = null; },
+    get state() { return { scale: getScale(), median: n ? at(0.5) : 0, gpu: api.gpu, samples: n, wait, locked, struggling: api.struggling }; },
+    gpu: 0,                              // GPU ms at the current size, 0 while unknown
     /** ms since the previous frame */
     frame(ms) {
-      if (skip > 0) { skip--; return; }
-      ring[i] = Math.min(ms, 400); i = (i + 1) % WINDOW; n = Math.min(n + 1, WINDOW); clock += ms / 1000; frames++;
-      if (clock < nextLook) return; const span = Math.max(0.5, clock - nextLook + 0.5); nextLook = clock + 0.5;
-      if (n < 8) return;
-      sorted.set(ring.subarray(0, n)); sorted.subarray(0, n).sort(); const median = at(0.5), p75 = at(0.75); api.fps = 1000 / median;
+      const g0 = timer?.read(); if (skip > 0) { skip--; return; }
+      if (g0) { cost[j] = g0; j = (j + 1) % 9; m = Math.min(m + 1, 9); }
+      ring[i] = Math.min(ms, 400); i = (i + 1) % WINDOW; n = Math.min(n + 1, WINDOW); clock += ms / 1000;
+      if (clock < nextLook) return; const span = Math.max(0.4, clock - nextLook + 0.4); nextLook = clock + 0.4;
+      if (n < 6) return;
+      sorted.set(ring.subarray(0, n)); sorted.subarray(0, n).sort(); const median = at(0.5); api.fps = 1000 / median;
+      let mean = 0, k = 0; for (; k < n * 0.95; k++) mean += sorted[k]; mean /= k; // without the worst few: a hitch says nothing about the load
+      costSorted.set(cost.subarray(0, m)); costSorted.subarray(0, m).sort(); api.gpu = m > 2 || (m && costSorted[0] > 30) ? costSorted[m >> 2] : 0; // a low one: a frame interrupted by others takes longer, never shorter
       if (!enabled()) return;
-      const s = getScale(); if ((locked -= span) > 0) return;
-      // hopeless from the very first frames: no point in walking down the stairs
-      if (frames < 40 && median > 100 && s > FLOOR) { before = median; change(FLOOR); return; }
-      // the median says the load is real; a handful of hitches cannot move it
-      const slow = median > SLOW || (p75 > SLOW * 1.25 && median > PACED);
-      slowFor = slow ? slowFor + span : 0; goodFor = !slow && p75 < PACED * 1.06 ? goodFor + span : 0;
-      if (slowFor >= 1.5) {
-        if (probing) { probing = 0; wait = Math.min(wait * 2, 90); change(Math.max(FLOOR, s * DOWN)); return; } // that step up was too much: stay away from it for longer
-        if (s > FLOOR + 1e-3) { if (!before) before = median; change(Math.max(FLOOR, s * (median > 45 ? 0.7 : DOWN))); return; }
+      const s = getScale(), g = api.gpu || (timer && clock - since < 2 ? 0 : median); if ((locked -= span) > 0 || !g) return;
+      if (seen && Math.abs(seen.s - s) > 0.05) { const a = (seen.g * s * s - g * seen.s * seen.s) / (s * s - seen.s * seen.s); if (g > BUSY || api.gpu) fixed = Math.max(0.1 * g, Math.min(0.85 * g, a)); seen = null; } // two sizes measured: now the fixed part is known
+      const slow = mean > PACED && g > BUSY; slowFor = slow ? slowFor + span : 0; goodFor = !slow && mean < PACED ? goodFor + span : 0;
+      if (slowFor > (mean > 34 ? 0.4 : 1.2)) {
+        if (tried) { tried = false; wait = Math.min(wait * 2, 120); } // that step up was too much: stay away from it for longer
+        if (s > FLOOR + 1e-3) { before ||= median; seen = { s, g }; change(Math.min(fit(g, s, AIM), s * 0.94)); return; }
         // At the floor and still slow. If fewer pixels did not help, the pixels were not the problem (slow CPU, 30 Hz screen).
         if (slowFor >= 4) { const helped = before && median < before * 0.9; if (!api.struggling) { api.struggling = true; onStruggle?.(median); } if (!helped && before) { locked = 60; before = 0; change(1); } }
-      } else if (goodFor >= (probing ? 6 : wait)) {
-        if (probing) { probing = 0; wait = Math.max(5, wait * 0.6); goodFor = 0; if (s >= 1) before = 0; }
-        else if (s < 1) { probing = s; change(Math.min(1, s / DOWN)); }
-        api.struggling = false;
+      } else if (goodFor >= (tried ? 6 : wait)) {
+        api.struggling = false; if (tried) { tried = false; wait = Math.max(4, wait * 0.6); goodFor = 0; if (s >= 1) before = 0; return; }
+        if (s >= 1) return;
+        // up: with a clock on the GPU to the size that will fit; blindly, or when a card that saves power looks busier than it is, one careful step
+        const to = api.gpu ? fit(g, s, CLIMB) : 0; if (to > s * 1.05) { tried = true; seen = { s, g }; change(to); }
+        else if (!api.gpu ? goodFor >= wait : goodFor >= wait * 10 && predict(g, s, Math.min(1, s / STEP)) < 20) { tried = true; seen = { s, g }; change(Math.min(1, s / STEP)); }
       }
     },
   };

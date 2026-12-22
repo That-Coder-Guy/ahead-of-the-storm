@@ -14,11 +14,14 @@ import { DENSITY_GLSL } from './density.js';
 export const CELL = 8;                              // rays per side of a bundle
 
 export const IDLE_GLSL = /* glsl */`
-uniform sampler2D tHidden; uniform mat4 uPrevVP; uniform float uAge; uniform int uTurn;
+uniform sampler2D tHidden; uniform mat4 uPrevVP; uniform float uAge; uniform int uTurn; uniform bool uRest;
 bool hidden(vec2 uv){ return textureLod(tHidden, uv, 0.0).r > 0.5; }
-/* is this ray of the low-resolution picture left as it was? Its neighbours and what the filter makes of it must be hidden too */
+/* is it this tile's turn to rest? */
+bool rests(ivec2 ray){ ivec2 t = ray >> 3; return uRest && ((t.x + t.y + uTurn) & 1) == 0; }
+/* is this ray of the low-resolution picture left as it was? */
 bool idle(ivec2 ray, vec2 res){
-  vec2 uv = (vec2(ray) + 0.5)/res, e = 2.0/res; if (uAge < 16.0 || ((ray.x >> 3)*3 + (ray.y >> 3)*5 + uTurn) % 8 == 0) return false;
+  if (rests(ray)) return true; ivec2 t = ray >> 3; if (!uRest || (t.x*3 + t.y*5 + uTurn) % 8 == 1) return false;
+  vec2 uv = (vec2(ray) + 0.5)/res, e = 2.0/res;      /* its neighbours and what the filter makes of it must be hidden too */
   return hidden(uv) && hidden(uv + e) && hidden(uv - e) && hidden(uv + vec2(e.x, -e.y)) && hidden(uv + vec2(-e.x, e.y));
 }
 `;

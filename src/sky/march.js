@@ -190,7 +190,7 @@ void main(){
 
 export function createMarcher(ctx, shared, past) {
   const local = { uLow: { value: 0 }, uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uFlashOn: { value: false }, tLead: { value: null }, uTurn: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
-  const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local, uPrevVP: past.uPrevVP, uAge: past.uAge }, { mrt: true });
+  const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local, uPrevVP: past.uPrevVP, uAge: past.uAge, uRest: past.uRest }, { mrt: true });
   pass.material.name = 'sky-march'; pass.material.vertexShader = VERT;
   return { pass, uniforms: local };
 }

@@ -8,7 +8,7 @@ import { IDLE_GLSL } from './lead.js';
 
 const FRAG = SKY_LIB + IDLE_GLSL + /* glsl */`
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oFlash;
-uniform sampler2D tCur, tAux, tFlash, tHist, tHistF; uniform vec2 uRayRes, uJit, uHistRes; uniform float uDiv, uLow; uniform vec4 uFlashKeep; uniform bool uFlashOn;
+uniform sampler2D tCur, tAux, tFlash, tHist, tHistF; uniform vec2 uRayRes, uJit, uHistRes; uniform float uDiv, uLow; uniform vec4 uFlashKeep; uniform bool uFlashOn, uSwing;
 uniform vec3 uRight, uUp, uFwd, uShift;
 /* Catmull-Rom in 9 bilinear taps: repeated reprojection does not blur the clouds away */
 vec4 history(vec2 uv){
@@ -25,23 +25,22 @@ void main(){
   vec2 rp = vUv*uRayRes - uJit; ivec2 c = ivec2(floor(rp)), hi = ivec2(uRayRes) - 1;
   vec3 d = normalize(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp);
   if (d.y < uLow*2.0) { oCol = vec4(0.0, 0.0, 0.0, 1.0); oFlash = vec4(0.0); return; }     /* ground: the march leaves it empty too */
-  if (hidden(vUv) && idle(clamp(c, ivec2(0), hi), uRayRes)) {
-    vec4 q = uPrevVP*vec4(d*max(texelFetch(tAux, clamp(c, ivec2(0), hi), 0).r, 0.1)*1000.0 + uShift, 1.0); vec2 uv = q.xy/q.w*0.5 + 0.5;
-    oCol = history(uv); oFlash = textureLod(tHistF, uv, 0.0); return;
+  bool rest = idle(clamp(c, ivec2(0), hi), uRayRes); float near = 1e9, ws = 0.0, ww = 0.0, wn = 0.0, best = 0.0;
+  vec4 m1 = vec4(0.0), m2 = vec4(0.0), sharp = vec4(0.0), wide = vec4(0.0), fl = vec4(0.0), mn = vec4(1e9), mx = vec4(0.0); vec2 o0 = vec2(c) + 0.5 - rp;
+  vec3 ox = vec3(o0.x - 1.0, o0.x, o0.x + 1.0), oy = vec3(o0.y - 1.0, o0.y, o0.y + 1.0), ax = exp(-ox*ox*2.2), ay = exp(-oy*oy*2.2), bx = exp(-ox*ox*uDiv*uDiv*0.9), by = exp(-oy*oy*uDiv*uDiv*0.9);
+  for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) {
+    ivec2 k = clamp(c + ivec2(i, j) - 1, ivec2(0), hi); near = min(near, texelFetch(tAux, k, 0).r);
+    if (rest) continue; bool old = rests(k); if (old && uSwing) continue;     /* seen from where the camera was a frame ago */
+    vec4 v = texelFetch(tCur, k, 0); float a = ax[i]*ay[j], b = old ? 0.0 : bx[i]*by[j];
+    m1 += v; m2 += v*v; wn += 1.0; mn = min(mn, v); mx = max(mx, v); wide += v*a; ww += a; sharp += v*b; ws += b; best = max(best, b);
+    if (uFlashOn) fl += texelFetch(tFlash, k, 0)*a;
   }
-  vec4 m1 = vec4(0.0), m2 = vec4(0.0), sharp = vec4(0.0), wide = vec4(0.0), fl = vec4(0.0), mn = vec4(1e9), mx = vec4(0.0); float ws = 0.0, ww = 0.0, near = 1e9, best = 0.0;
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    ivec2 k = clamp(c + ivec2(i, j), ivec2(0), hi); vec4 v = texelFetch(tCur, k, 0);
-    vec2 o = (vec2(c + ivec2(i, j)) + 0.5 - rp); float r2 = dot(o, o), a = exp(-r2*2.2), b = exp(-r2*uDiv*uDiv*0.9);
-    m1 += v; m2 += v*v; mn = min(mn, v); mx = max(mx, v); wide += v*a; ww += a; sharp += v*b; ws += b; best = max(best, b);
-    if (uFlashOn) fl += texelFetch(tFlash, k, 0)*a; near = min(near, texelFetch(tAux, k, 0).r);
-  }
-  wide /= ww; fl /= ww; m1 /= 9.0; vec4 sd = sqrt(max(m2/9.0 - m1*m1, 0.0));
-  vec4 cur = mix(wide, sharp/max(ws, 1e-6), smoothstep(0.02, 0.3, best));
   /* where was this bit of cloud on last frame's screen? */
   vec4 q = uPrevVP*vec4(d*min(near, 150.0)*1000.0 + uShift, 1.0); vec2 uv = q.xy/q.w*0.5 + 0.5;
   bool ok = uAge > 0.5 && q.w > 0.0 && all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)));
-  if (!ok) { oCol = wide; oFlash = fl; return; }
+  if (rest) { oCol = history(uv); oFlash = uFlashOn ? textureLod(tHistF, uv, 0.0) : vec4(0.0); return; }
+  wide /= ww; fl /= ww; if (!ok) { oCol = wide; oFlash = fl; return; }
+  vec4 cur = mix(wide, sharp/max(ws, 1e-6), smoothstep(0.02, 0.3, best)); m1 /= wn; vec4 sd = sqrt(max(m2/wn - m1*m1, 0.0));
   vec4 h = history(uv);
   vec4 lo = min(mn, m1 - sd*1.5) - 0.004*m1, up = max(mx, m1 + sd*1.5) + 0.004*m1; h = clamp(h, lo, up);
   float al = max(1.0/(uAge + 1.0), 0.03)*mix(0.35, 1.0, best); al = max(al, mix(0.0, 0.10, best));
@@ -50,7 +49,7 @@ void main(){
 }`;
 
 export function createTemporal(ctx) {
-  const local = { tHidden: U.tHidden, tCur: { value: null }, tAux: { value: null }, tFlash: { value: null }, tHist: { value: null }, tHistF: { value: null }, uHistRes: { value: new THREE.Vector2() }, uAge: { value: 0 }, uDiv: { value: 2 }, uFlashKeep: { value: new THREE.Vector4() }, uShift: { value: new THREE.Vector3() }, uPrevVP: { value: new THREE.Matrix4() } };
+  const local = { tHidden: U.tHidden, tCur: { value: null }, tAux: { value: null }, tFlash: { value: null }, tHist: { value: null }, tHistF: { value: null }, uHistRes: { value: new THREE.Vector2() }, uAge: { value: 0 }, uRest: { value: false }, uSwing: { value: false }, uDiv: { value: 2 }, uFlashKeep: { value: new THREE.Vector4() }, uShift: { value: new THREE.Vector3() }, uPrevVP: { value: new THREE.Matrix4() } };
   let hist = null, k = 0;
   return {
     local,

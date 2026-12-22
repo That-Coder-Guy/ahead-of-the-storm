@@ -51,7 +51,7 @@ const SURFACE = /* glsl */`
   float grass = l.cover;
   if (grass > 0.004) {
     vec3 g = alb*mix(1.0, 0.62, wet);
-    vec3 lit = grassShade(g, T, N, 1.0, 0.75*(1.0 - 0.6*l.dry)*(1.0 - 0.5*low), geo*seen, ao, 0.7 + 1.0*wet, P, V);
+    vec3 lit = grassShade(g, T, N, 1.0, 0.75*(1.0 - 0.6*l.dry)*(1.0 - 0.5*low), geo*seen, ao, 0.7 + 1.0*wet, flashIrradiance(P, vec3(0.0, 1.0, 0.0)), P, V);
     if (under > 0.004) {
       vec3 thatch = mix(vec3(0.150, 0.115, 0.062), alb/max(strokes, 0.2)*0.75, 0.55 - strawy*0.5)*strokes*mix(1.0, 0.55, wet);
       float shade = mix(0.75, 0.20, smoothstep(0.08, 0.5, l.h));
@@ -99,7 +99,7 @@ export function createTerrain(ctx) {
     vertexPars: 'attribute vec2 aRow;',
     vertexWorld: 'float zz = position.z > 0.5 ? aRow.y : aRow.x; wp = vec4(roadX(zz) + position.x, 0.0, zz, 1.0); wp.y = groundHeight(wp.xz); wn = groundNormal(wp.xz, 0.35);',
   });
-  const corridor = views(cg, cm, 'aRow', rowAttr, 4), rows = new Float32Array(maxRows * 2); let nRows = 0;
+  const corridor = views(cg, cm, 'aRow', rowAttr, 4), rows = new Float32Array(maxRows * 2), rowX = new Float32Array(maxRows); let nRows = 0;
   let builtAt = NaN;
   function buildCorridor(z) { // rows every 16 m of world z, every 0.5–1 m through a crossroad's ditch crossings
     const o = ctx.origin.z, c = Math.round(z / 64) * 64; if (c - o === builtAt) return; builtAt = c - o;
@@ -107,7 +107,7 @@ export function createTerrain(ctx) {
     for (let n = Math.ceil((c - CORRIDOR_LEN) / MILE); n * MILE < c + CORRIDOR_LEN; n++) for (let e = -10; e <= 10; e += 0.8) zs.push(n * MILE + e);
     zs.sort((a, b) => a - b);
     let n = 0; const a = rows;
-    for (let i = 0; i < zs.length - 1; i++) if (zs[i + 1] - zs[i] > 1e-3) { a[n * 2] = zs[i] - o; a[n * 2 + 1] = zs[i + 1] - o; n++; }
+    for (let i = 0; i < zs.length - 1; i++) if (zs[i + 1] - zs[i] > 1e-3) { a[n * 2] = zs[i] - o; a[n * 2 + 1] = zs[i + 1] - o; rowX[n++] = roadX(zs[i]) - ctx.origin.x; }
     nRows = n; uCorridorZ.value = c - o;
   }
 
@@ -128,6 +128,8 @@ export function createTerrain(ctx) {
       float R = aNode.z*${RANGE.toFixed(1)}; float k = smoothstep(0.74, 0.96, distance(aNode.xy + g*cell, uLodCentre)/R);
       g -= mod(g, 2.0)*k; wp = vec4(aNode.x + g.x*cell, 0.0, aNode.y + g.y*cell, 1.0);
       wp.y = terrainHeight(wp.xz);
+      /* beneath the corridor every fragment is thrown away: sink it, so that the corridor's depth hides it before it is shaded. Whatever touches such a corner lies within 24 m of the centreline */
+      if (cell < 9.0 && abs(wp.x - roadX(wp.z)) < 12.6) wp.y -= 3.0;
       float e = 4.0; wn = normalize(vec3(terrainHeight(wp.xz - vec2(e, 0.)) - terrainHeight(wp.xz + vec2(e, 0.)), 2.0*e, terrainHeight(wp.xz - vec2(0., e)) - terrainHeight(wp.xz + vec2(0., e))));`,
   });
   const land = views(qg, qm, 'aNode', nodeAttr, 5), nodes = new Float32Array(maxNodes * 3);
@@ -154,15 +156,17 @@ export function createTerrain(ctx) {
       geo.setAttribute(name, at); const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false; mesh.renderOrder = order; mesh.layers.set(layer); ctx.scene.add(mesh); return { mesh, geo, at };
     });
   }
-  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), sphere = new THREE.Sphere(), rearCam = new THREE.PerspectiveCamera(30, 4, 0.6, 45000);
+  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), side = new Float64Array(16);
+  /** a circle at the camera's height reaches between the four side planes */
+  const seen = (x, z, r) => side[0] * x + side[1] * z + side[2] > -r && side[4] * x + side[5] * z + side[6] > -r && side[8] * x + side[9] * z + side[10] > -r && side[12] * x + side[13] * z + side[14] > -r;
   function cull(view, camera) {
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse.copy(camera.matrixWorld).invert()));
-    const y = camera.position.y, seen = (x, z, r) => { sphere.center.set(x, y, z); sphere.radius = r; return frustum.intersectsSphere(sphere); };
+    const y = camera.position.y; for (let i = 0; i < 4; i++) { const p = frustum.planes[i], n = p.normal; side[i * 4] = n.x; side[i * 4 + 1] = n.z; side[i * 4 + 2] = n.y * y + p.constant; }
     let v = land[view], a = v.at.array, n = 0;      // heights over the plains stay within a few tens of metres of the camera's
     for (let i = 0; i < count; i++) { const x = nodes[i * 3], z = nodes[i * 3 + 1], s = nodes[i * 3 + 2]; if (!seen(x + s / 2, z + s / 2, s * 0.7072 + 40)) continue; a[n] = x; a[n + 1] = z; a[n + 2] = s; n += 3; }
     flush(v, n / 3, n);
     v = corridor[view]; a = v.at.array; n = 0;
-    for (let i = 0; i < nRows; i++) { const z0 = rows[i * 2], z1 = rows[i * 2 + 1]; if (!seen(roadX(z0 + ctx.origin.z) - ctx.origin.x, (z0 + z1) / 2, CORRIDOR + 26)) continue; a[n] = z0; a[n + 1] = z1; n += 2; }
+    for (let i = 0; i < nRows; i++) { const z0 = rows[i * 2], z1 = rows[i * 2 + 1]; if (!seen(rowX[i], (z0 + z1) / 2, CORRIDOR + 26)) continue; a[n] = z0; a[n + 1] = z1; n += 2; }
     flush(v, n / 2, n);
   }
   function flush(v, count, floats) { v.geo.instanceCount = count; v.mesh.visible = count > 0; if (count) { v.at.clearUpdateRanges(); v.at.addUpdateRange(0, floats); v.at.needsUpdate = true; } }
@@ -173,8 +177,9 @@ export function createTerrain(ctx) {
     update(camera) {
       buildCorridor(camera.position.z + ctx.origin.z); buildLand(camera.position.x, camera.position.z);
       camera.updateMatrixWorld(); cull(0, camera);
-      const c = ctx.car, o = ctx.origin; rearCam.position.set(c.x - o.x, c.y + 1.62, c.z - o.z); rearCam.rotation.set(-0.02 - c.pitch, c.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld(); cull(1, rearCam);
     },
+    /** just before the mirrors' picture is drawn, which does not happen in every frame */
+    lookBack(camera) { cull(1, camera); },
     invalidate() { builtAt = NaN; lx = NaN; },
     get patches() { return count; },
   };

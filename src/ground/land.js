@@ -1,15 +1,25 @@
 // What grows where, how the wind moves it and how a stand of grass catches light.
 // One GLSL library used by the terrain fragment shader AND the blade vertex shaders, so near grass, far grass
 // and bare ground always agree on colour, height and gusts.
+import * as THREE from 'three';
 import { MILE, ROAD, roadX, hash } from '../core/world.js';
 import { sampleNoise } from '../core/uniforms.js';
 
 export const PARCEL = MILE / 2;       // fields are half-mile (160 acre) quarter sections
 export const KIND = { PRAIRIE: 0, CORN: 1, WHEAT: 2, HAY: 3 };
 
+// The three random numbers of every parcel the land can show, for the shaders: exactly hash(ix, iz, 57 | 131 | 211) cut to 24 bits.
+const PARCELS = 80;                   // parcels across, half of them south of the highway
+function parcelTexture() {
+  const d = new Float32Array(PARCELS * 1024 * 4), h = (x, z, c) => Math.floor(hash(x, z, c) * 16777216) / 16777216;
+  for (let z = 0, i = 0; z < 1024; z++) for (let x = -PARCELS / 2; x < PARCELS / 2; x++, i += 4) { d[i] = h(x, z, 57); d[i + 1] = h(x, z, 131); d[i + 2] = h(x, z, 211); }
+  const t = new THREE.DataTexture(d, PARCELS, 1024, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t;
+}
+
 /** Uniforms owned by this module, shared by reference between all of its materials. */
 export const G = {
   uParcelBase: { value: 0 },                      // parcel index (along z) of the start of the origin's mile, modulo 1024
+  tParcels: { value: parcelTexture() },
   uGustOff: { value: [0, 0, 0, 0] },              // metres the gust pattern has drifted: xy inflow, zw outflow
   uPx: { value: 0.0008 },                         // radians per pixel
   uGrassFar: { value: 150 },                      // where modelled grass has completely handed over to the terrain shader
@@ -42,28 +52,32 @@ export function cloverAt(x, z) {
   const [m, n] = CLOVER;
   return sampleNoise(m[0] * x + m[1] * z, m[2] * x + m[3] * z, 1) * 0.7 + sampleNoise(n[0] * x + n[1] * z, n[2] * x + n[3] * z, 0) * 0.3;
 }
+/** No less than `clover` of landAt() below: with its finest octave, which rides on the warped coordinates */
+const WARP = [uvMatrix(2310, 23), uvMatrix(540, -38), uvMatrix(17, -17)];
+export function bloomAt(x, z) {
+  const [m, n, o] = WARP, a = sampleNoise(m[0] * x + m[1] * z, m[2] * x + m[3] * z, 1) - 0.5, b = sampleNoise(n[0] * x + n[1] * z + 0.37, n[2] * x + n[3] * z + 0.37, 1) - 0.5;
+  const u = x + b * 24 + a * 70, v = z + b * 17 - a * 50, d = sampleNoise(o[0] * u + o[1] * v, o[2] * u + o[3] * v, 0) - 0.5;
+  const t = Math.min(1, Math.max(0, (cloverAt(x, z) + d * 0.15 + 0.01 - CLOVER_MIN) / (0.72 - CLOVER_MIN))); return t * t * (3 - 2 * t);
+}
 /** metre-scale brightness mottling, shared by blades and terrain. `qw` = q + Land.warp, which breaks up the tiling */
 export const MOTTLE = `1.0 + (LN(${uv(27, 65, 1, 'qw')}).r - 0.5)*0.85 + (LN(${uv(7.3, -28, 1, 'qw')}).r - 0.5)*0.55`;
 
+export const HEADS = 'vec3(0.300, 0.238, 0.142)';       // albedo of ripening seed heads
+
 /** @param {boolean} vertex true for vertex shaders, which have no implicit derivatives */
 export const landGLSL = vertex => /* glsl */`
-#define HEADS vec3(0.300, 0.238, 0.142)
+#define HEADS ${HEADS}
 #define CLUMP_TONE 0.85
 #define CLOVER_MIN ${CLOVER_MIN}
 #define PARCEL ${PARCEL.toFixed(3)}
 #define FENCE ${ROAD.fenceLine.toFixed(1)}
 #define LN(uv) ${vertex ? 'textureLod(tNoise, uv, 0.0)' : 'texture2D(tNoise, uv)'}
-uniform float uParcelBase, uPx, uGrassFar; uniform vec4 uGustOff;
+uniform highp sampler2D tParcels; uniform float uParcelBase, uPx, uGrassFar; uniform vec4 uGustOff;
 
 /* 1 inside |d| < halfWidth, with a soft edge; in fragment shaders also filtered to the pixel so thin lines fade instead of dashing */
 float band(float d, float halfWidth, float soft){
   float fw = ${vertex ? '0.0' : 'fwidth(d)'}; float e = max(soft, fw);
   return (1.0 - smoothstep(halfWidth - e*0.5, halfWidth + e*0.5, abs(d)))*min(1.0, 2.0*halfWidth/max(fw, 1e-4));
-}
-/* hash() of world.js, bit for bit, so JS knows what is planted where */
-float ihash(float a, float b, uint c){
-  uint h = uint(int(a))*0x27d4eb2du ^ uint(int(b))*0x165667b1u ^ c*0x9e3779b1u;
-  h = (h ^ (h >> 15u))*0x85ebca6bu; h = (h ^ (h >> 13u))*0xc2b2ae35u; h ^= h >> 16u; return float(h >> 8u)/16777216.0;
 }
 struct Land {
   float u;       // signed distance from the highway centreline
@@ -95,7 +109,7 @@ Land landAt(vec2 p){
   /* ---- which field is this */
   float fx = X/PARCEL, fz = zs/PARCEL;
   float ix = l.u > 0.0 ? max(floor(fx), 0.0) : min(floor(fx), -1.0), iz = mod(floor(fz) + uParcelBase, 1024.0);
-  float r = ihash(ix, iz, 57u), tall = ihash(ix, iz, 131u), r3 = ihash(ix, iz, 211u);
+  vec3 lot = texelFetch(tParcels, ivec2(clamp(int(ix) + ${PARCELS / 2}, 0, ${PARCELS - 1}), int(iz)), 0).xyz; float r = lot.x, tall = lot.y, r3 = lot.z;   /* hash() of world.js, so JS knows what is planted where */
   float xl = X - ix*PARCEL, zl = fract(fz)*PARCEL;            /* position inside the parcel */
   float edgeZ = min(zl, PARCEL - zl), road = au - FENCE;       /* the parcel next to the highway is bounded by the fence */
   float edgeX = l.u > 0.0 ? min(ix < 0.5 ? road : xl, PARCEL - xl) : min(ix > -1.5 ? road : PARCEL - xl, xl);
@@ -168,8 +182,9 @@ vec4 grassWind(vec2 p){
   vec2 W = stormWind(p); float v = length(W);
   /* waves are long across the wind, short along it, and ride on a slower, larger envelope */
   vec2 qa = q - uGustOff.xy, qb = q - uGustOff.zw;
-  float ga = LN(${uv(290, 12, 2.3, 'qa')}).r*0.62 + LN(${uv(1130, -20, 1, 'qa')} + 0.3).g*0.38;
-  float gb = LN(${uv(270, -9, 2.4, 'qb')}).r*0.45 + LN(${uv(118, 14, 3.4, 'qb')} + 0.7).r*0.27 + LN(${uv(1010, 25, 1, 'qb')}).g*0.28;
+  float ga = 0.0, gb = 0.0;
+  ${vertex ? 'if (g < 1.0)' : ''} ga = LN(${uv(290, 12, 2.3, 'qa')}).r*0.62 + LN(${uv(1130, -20, 1, 'qa')} + 0.3).g*0.38;
+  ${vertex ? 'if (g > 0.0)' : ''} gb = LN(${uv(270, -9, 2.4, 'qb')}).r*0.45 + LN(${uv(118, 14, 3.4, 'qb')} + 0.7).r*0.27 + LN(${uv(1010, 25, 1, 'qb')}).g*0.28;
   float n = mix(ga, gb, g); float wave = smoothstep(0.42, 0.62, n);
   float edge = exp(-pow((s + 150.0)/110.0, 2.0))*sat(uStorm.z*1.5);   /* the front itself: one hard shove */
   float vg = v*(0.45 + 0.95*wave) + 10.0*edge;
@@ -221,8 +236,8 @@ vec3 leafScatter(vec3 alb, vec3 T, vec3 N, float mean, float thru, vec3 V, vec3 
   float r1 = (sp + (PI - ph)*cp)*0.25*sl, t1 = (sp - ph*cp)*0.25*sl;
   return alb/PI*(mix(r0, r1, mean) + LEAF_T*thru*mix(t0, t1, mean));
 }
-/* wet: 0..1, sun: visibility of the key light inside the stand, ao: sky visibility */
-vec3 grassShade(vec3 alb, vec3 T, vec3 N, float mean, float thru, float sun, float ao, float gloss, vec3 P, vec3 V){
+/* sun: visibility of the key light inside the stand, ao: sky visibility, flash: lightning */
+vec3 grassShade(vec3 alb, vec3 T, vec3 N, float mean, float thru, float sun, float ao, float gloss, vec3 flash, vec3 P, vec3 V){
   vec3 c = leafScatter(alb, T, N, mean, thru, V, uKeyDir)*uKeyColor*sun;
   vec3 up = vec3(0.0, 1.0, 0.0);
   vec3 nv = normalize(V - T*dot(T, V) + up*0.55);
@@ -233,7 +248,7 @@ vec3 grassShade(vec3 alb, vec3 T, vec3 N, float mean, float thru, float sun, flo
   c += uKeyColor*sun*gloss*F*pow(max(1.0 - th*th, 0.0), 14.0)*0.42;
   float graz = pow(1.0 - sat(abs(V.y)), 4.0);
   c += domeRadiance(normalize(vec3(-V.x, 0.35, -V.z)), 6.0)*(0.012 + 0.030*graz)*gloss*ao;
-  c += alb/PI*flashIrradiance(P, up)*ao;
+  c += alb/PI*flash*ao;
   if (uHeadlight > 0.001) for (int i = 0; i < 2; i++) { vec3 L; vec3 E = headlightAt(P, i, L); if (E.x > 1e-5) c += leafScatter(alb, T, N, mean, thru, V, L)*E*(0.25 + 0.5*ao); }
   return c;
 }

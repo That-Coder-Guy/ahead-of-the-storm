@@ -118,7 +118,7 @@ ${vertex.main}
   sow(layers, camera) {
     let rows = 0; for (const m of this.scene.children) m.visible = false;
     for (const l of layers) { if (!l.count) continue; l.uRow.value = rows; rows += Math.ceil(l.count / ACROSS) * l.high; l.sower.visible = true; } if (!rows) return;
-    const r = this.renderer, was = r.getRenderTarget(); if (rows > this.uHeight.value) { this.uHeight.value = Math.ceil(rows * 1.15); this.target.setSize(ACROSS * 4, this.uHeight.value); }
+    const r = this.renderer, was = r.getRenderTarget(); if (rows > this.uHeight.value) { this.uHeight.value = Math.ceil(rows * 1.35); this.target.setSize(ACROSS * 4, this.uHeight.value); }
     r.setRenderTarget(this.target); r.render(this.scene, camera); r.setRenderTarget(was);
   }
 }

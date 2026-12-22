@@ -128,6 +128,8 @@ export function createTerrain(ctx) {
       float R = aNode.z*${RANGE.toFixed(1)}; float k = smoothstep(0.74, 0.96, distance(aNode.xy + g*cell, uLodCentre)/R);
       g -= mod(g, 2.0)*k; wp = vec4(aNode.x + g.x*cell, 0.0, aNode.y + g.y*cell, 1.0);
       wp.y = terrainHeight(wp.xz);
+      /* beneath the corridor every fragment is thrown away: sink it, so that the corridor's depth hides it before it is shaded. Whatever touches such a corner lies within 24 m of the centreline */
+      if (cell < 9.0 && abs(wp.x - roadX(wp.z)) < 12.6) wp.y -= 3.0;
       float e = 4.0; wn = normalize(vec3(terrainHeight(wp.xz - vec2(e, 0.)) - terrainHeight(wp.xz + vec2(e, 0.)), 2.0*e, terrainHeight(wp.xz - vec2(0., e)) - terrainHeight(wp.xz + vec2(0., e))));`,
   });
   const land = views(qg, qm, 'aNode', nodeAttr, 5), nodes = new Float32Array(maxNodes * 3);

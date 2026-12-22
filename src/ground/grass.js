@@ -43,7 +43,41 @@ vec3 bladeAt(vec3 root, float len, vec2 bend, vec2 shake, float phase, float pus
 }
 `;
 
-/* The first half of the work: one blade. In tPlants: root x, z | rndA, rndB | rndC, rank/2, all 16 bit */
+/* The first third of the work: what never changes about a blade, found once when its place comes into view. In tPlants: root x, z | rndA, rndB | rndC, rank/2, all 16 bit */
+const SEED = {
+  pars: /* glsl */`
+${landGLSL(true)}
+${PLANT_GLSL}
+uniform vec3 uBand;
+`,
+  main: /* glsl */`
+  int way = int(aTile.z); uvec4 blade = plantAt((way >> 4) + plant); way &= 15;
+  float seed = aTile.w; vec2 p = aTile.xy + orient(unpack16(blade.x), way & 7)*uBand.x;
+  vec2 rn = unpack16(blade.y); float rA = fract(rn.x + seed*3.17), rB = fract(rn.y + seed*5.31), rC = fract(unpack16(blade.z).x + seed*7.73), some = 1.0;
+  Land l = landAt(p);
+  if (l.kind == 1.0) { /* young corn: blades gather into plants along the rows */
+    float c0 = l.rowAxis > 0.5 ? p.x + uOrigin.x : p.y + uOrigin.z; float c1 = (floor(c0/0.762) + 0.5)*0.762 - c0;
+    float e0 = l.rowAxis > 0.5 ? p.y + uOrigin.z : p.x + uOrigin.x; float e1 = (floor(e0/0.20) + 0.5)*0.20 - e0;
+    p += l.rowAxis > 0.5 ? vec2(c1, e1) : vec2(e1, c1);
+    vec2 stray = hash22(floor(vec2(c0/0.762, e0/0.20)) + 7.0) - 0.5; p += stray*0.09 + (vec2(rA, rB) - 0.5)*0.03; if (stray.x*stray.y > 0.20) some = 0.3;
+  }
+  vec2 qw = p + uOrigin.xy + l.warp; float clump = ${CLUMP};
+
+  /* ---- what kind of blade */
+  bool corn = l.kind == 1.0, wheat = l.kind == 2.0, dry = rC <= l.dry;                      /* dry: last year's straw */
+  bool head = wheat ? rB <= 0.55 : l.kind == 0.0 && l.h > 0.22 ? rB <= 0.025 + 0.04*l.fresh : false; /* seed head on a thin culm */
+  float len = l.h*mix(0.62, 1.22, rA*rA*0.5 + rB*0.5)*(dry ? 1.12 : 1.0)*max(1.0 + clump*(corn ? 0.0 : 1.1)*smoothstep(0.10, 0.36, l.h), 0.45);
+  if (corn) len = l.h*mix(0.7, 1.25, rA);
+  if (head) len = l.h*mix(1.15, 1.55, rA);
+  float r2 = fract(rA*7.0 + rC*3.0), tone = (${MOTTLE})*(1.0 + clump*CLUMP_TONE), dull = mix(0.78, 1.0, smoothstep(0.12, 0.34, l.h));    /* turf is duller, as in the terrain shader */
+  bool browned = !dry && !head && r2 > 0.55 && !corn; vec3 tip = browned ? l.straw*0.9*tone*dull : vec3(0.0);
+  if (head) tip = (wheat ? vec3(0.36, 0.265, 0.125) : mix(vec3(0.310, 0.258, 0.122), vec3(0.240, 0.192, 0.105), r2))*dull;
+  A = uvec4(packPlace((p - aTile.xy)/uBand.x), floatBitsToUint(groundHeight(p) - 0.015), packColour((dry ? l.straw : l.green)*tone*dull), packColour(landAlbedo(l)));
+  B = uvec4(packColour(tip), pack8(vec4(l.h, l.cover, l.dry, l.bloom)), pack8(vec4(l.heads, clump*0.5 + 0.5, some*l.cover, (float(head) + 2.0*float(wheat) + 4.0*float(corn) + 8.0*float(dry) + 16.0*float(browned))/255.0)), packHalf2x16(vec2(len, tone)));
+`,
+};
+
+/* The second third: one blade as it stands in this frame */
 const BLADE = {
   pars: /* glsl */`
 #define VERGE_REACH ${VERGE_REACH.toFixed(2)}
@@ -58,35 +92,21 @@ ${TRUCK_GAP}
   main: /* glsl */`
   int way = int(aTile.z); uvec4 blade = plantAt((way >> 4) + plant); way &= 15;
   vec2 rr = unpack16(blade.z); float rank = rr.y*2.0, seed = aTile.w, reach = way >= 8 ? VERGE_REACH : 1.0;   /* short mown grass needs its dense blades further out */
-  vec2 p = aTile.xy + orient(unpack16(blade.x), way & 7)*uBand.x;
+  if (rank > 1.5) DROP
+  uvec4 S = seedAt(0), Z = seedAt(1); vec2 p = aTile.xy + unpackPlace(S.x)*uBand.x;
   float dist = distance(p, uCamPos.xz);
   float dens = smoothstep(uFade.x, uFade.y, dist)*(1.0 - smoothstep(uFade.z*reach, uFade.w*reach, dist))*uDetail;
   if (dens*1.15 <= rank || offScreen(vec3(p.x, uCarPos.y, p.y), 2.0 + 0.03*dist)) DROP
-  vec2 rn = unpack16(blade.y); float rA = fract(rn.x + seed*3.17), rB = fract(rn.y + seed*5.31), rC = fract(rr.x + seed*7.73);
-  Land l = landAt(p);
-  if (l.kind == 1.0) { /* young corn: blades gather into plants along the rows */
-    float c0 = l.rowAxis > 0.5 ? p.x + uOrigin.x : p.y + uOrigin.z; float c1 = (floor(c0/0.762) + 0.5)*0.762 - c0;
-    float e0 = l.rowAxis > 0.5 ? p.y + uOrigin.z : p.x + uOrigin.x; float e1 = (floor(e0/0.20) + 0.5)*0.20 - e0;
-    p += l.rowAxis > 0.5 ? vec2(c1, e1) : vec2(e1, c1);
-    vec2 stray = hash22(floor(vec2(c0/0.762, e0/0.20)) + 7.0) - 0.5; p += stray*0.09 + (vec2(rA, rB) - 0.5)*0.03; if (stray.x*stray.y > 0.20) dens *= 0.3;
-  }
-  dens *= l.cover;
-  float grow = smoothstep(rank, rank + 0.14, dens*1.15);
+  vec4 what = unpack8(Z.z); dens *= what.z; float grow = smoothstep(rank, rank + 0.14, dens*1.15);
   if (grow <= 0.0) DROP
+  vec2 rn = unpack16(blade.y), size = unpackHalf2x16(Z.w); float rA = fract(rn.x + seed*3.17), rB = fract(rn.y + seed*5.31), rC = fract(rr.x + seed*7.73), clump = what.y*2.0 - 1.0, tone = size.y;
+  vec4 how = unpack8(Z.y); Land l; l.h = how.x; l.cover = how.y; l.dry = how.z; l.bloom = how.w; l.heads = what.x;
+  int kind = int(what.w*255.0 + 0.5); bool head = (kind & 1) != 0, corn = (kind & 4) != 0, dry = (kind & 8) != 0;
 
   /* ---- distant blades melt into the stand they belong to: single strokes lose their contrast, tufts keep theirs */
-  vec2 qw = p + uOrigin.xy + l.warp; float clump = ${CLUMP}, melt = pow(smoothstep(4.0, 60.0, dist), 0.8);
-
-  /* ---- what kind of blade */
-  bool corn = l.kind == 1.0, wheat = l.kind == 2.0, dry = rC <= l.dry;                      /* dry: last year's straw */
-  bool head = wheat ? rB <= 0.55 : l.kind == 0.0 && l.h > 0.22 ? rB <= 0.025 + 0.04*l.fresh : false; /* seed head on a thin culm */
-  float len = l.h*mix(0.62, 1.22, rA*rA*0.5 + rB*0.5)*(dry ? 1.12 : 1.0)*max(1.0 + clump*(corn ? 0.0 : 1.1)*smoothstep(0.10, 0.36, l.h), 0.45); float wid = mix(0.0036, 0.0078, rB);
-  vec3 alb = dry ? l.straw : l.green;
-  if (corn) { wid = mix(0.022, 0.050, rA); len = l.h*mix(0.7, 1.25, rA); }
-  if (dry) wid *= 0.62;
-  if (head) { len = l.h*mix(1.15, 1.55, rA); wid = 0.0026; }
+  float melt = pow(smoothstep(4.0, 60.0, dist), 0.8);
+  float len = size.x*mix(0.25, 1.0, grow), wid = head ? 0.0026 : (corn ? mix(0.022, 0.050, rA) : mix(0.0036, 0.0078, rB))*(dry ? 0.62 : 1.0);
   wid *= mix(1.3, 1.0, smoothstep(0.10, 0.34, l.h));
-  len *= mix(0.25, 1.0, grow);
   float gap = truckGap(p); if (gap < 0.45) { len *= mix(0.10, 1.0, smoothstep(0.0, 0.45, gap)); if (gap < 0.0) len = min(len, 0.05); }
 
   /* ---- shape: a constant-curvature arc. Bend vector = own droop + wind */
@@ -99,33 +119,30 @@ ${TRUCK_GAP}
   vec2 shake = (w.xy*0.45 + vec2(-w.y, w.x)*0.35 + own*0.15)*thrash;
   vec2 bend = own*droop*(1.0 - 0.45*w.z) + w.xy*stiff*(0.75 + 0.5*rA) + shake*sin(uTime*(5.0 + 5.0*rB) + ph)*0.7;
   if (gap < 0.6) { vec2 away = normalize(p - uCarPos.xz + 1e-4); bend += away*0.9*(1.0 - smoothstep(0.0, 0.6, gap)); }
-  vec3 root = vec3(p.x, groundHeight(p) - 0.015, p.y); float natural = wid*uBand.z*inversesqrt(uDetail), phase = mod(ph*1.7 + uTime*(11.0 + 6.0*rC), 6.2831853);
+  vec3 root = vec3(p.x, uintBitsToFloat(S.y), p.y); float natural = wid*uBand.z*inversesqrt(uDetail), phase = mod(ph*1.7 + uTime*(11.0 + 6.0*rC), 6.2831853);
   if (!visible(root)) { vec3 to[3]; for (int i = 0; i < 3; i++) { vec3 T; float hy; to[i] = bladeAt(root, len, bend, shake, phase, length(w.xy)*stiff, float(i + 1)/3.0, T, hy); }
     if (unseen(root, to[0], to[1], to[2], 1.5*max(natural*3.0, uPx*uBand.y*2.0*dist))) DROP }
 
   /* ---- colour */
   float r2 = fract(rA*7.0 + rC*3.0);
-  float calm = 1.0 - 0.8*melt;
+  float calm = 1.0 - 0.8*melt; vec3 alb = unpackColour(S.z);
   alb *= mix(1.0, mix(0.70, 1.36, r2), calm);
   alb = mix(alb, alb*vec3(1.22, 1.02, 0.72), (rB - 0.3)*0.6*calm);
-  float tone = (${MOTTLE})*(1.0 + clump*CLUMP_TONE), wet = stormWet(p), soak = mix(1.0, 0.62, wet), dull = mix(0.78, 1.0, smoothstep(0.12, 0.34, l.h))*soak;    /* turf is duller, as in the terrain shader */
-  alb *= tone*dull;
-  bool browned = !dry && r2 > 0.55 && !corn; vec3 tip = browned ? l.straw*0.9*tone*dull : vec3(0.0);
-  if (head) { browned = false; tip = (wheat ? vec3(0.36, 0.265, 0.125) : mix(vec3(0.310, 0.258, 0.122), vec3(0.240, 0.192, 0.105), r2))*dull; }
+  float wet = stormWet(p), soak = mix(1.0, 0.62, wet);
   vec3 P = root + vec3(0.0, len*0.5, 0.0), Vv = normalize(uCamPos - P);
-  Stand st = standAt(l, w, vec3(0.0, 1.0, 0.0), Vv, dist, landAlbedo(l), tone, 0.0);
+  Stand st = standAt(l, w, vec3(0.0, 1.0, 0.0), Vv, dist, unpackColour(S.w), tone, 0.0);
 
   /* ---- light and air that do not change along a blade */
   float closed = smoothstep(0.05, 0.30, l.h)*l.cover, flash = flashIrradiance(P, vec3(0.0, 1.0, 0.0)).b;
   A = uvec4(floatBitsToUint(root.xz), packHalf2x16(vec2(root.y - uCamPos.y, phase)), packHalf2x16(vec2(max(len, 1e-3), natural)));
   B = uvec4(packHalf2x16(bend), packHalf2x16(shake), packHalf2x16(w.xy), packHalf2x16(vec2(max(mix(min(len, l.h), l.h, l.cover*l.cover), 0.03), mod(az*1.7 + 1.0, 6.2831853))));
-  C = uvec4(packColour(alb), packColour(tip), packColour(st.alb*soak), packColour(applyFog(vec3(0.0), P)));
+  C = uvec4(packColour(alb*soak), packColour(unpackColour(Z.x)*soak), packColour(st.alb*soak), packColour(applyFog(vec3(0.0), P)));
   D = uvec4(packHalf2x16(vec2(precipTau(uCamPos, P), flash)), pack8(vec4(closed, cloudShadow(P), w.z, (1.0 - 0.6*l.dry)*(1.0 - 0.5*st.low))), pack8(vec4(clump*0.5 + 0.5, l.heads, tone*soak*0.25, wet)),
-    pack8(vec4(grow, r2, fract(rA*17.0 + rC*9.0), (float(head) + 2.0*float(wheat) + 4.0*float(corn) + 8.0*float(dry) + 16.0*float(browned))/255.0)));
+    pack8(vec4(grow, r2, fract(rA*17.0 + rC*9.0), what.w)));
 `,
 };
 
-/* The second half: one vertex of a blade, t along it, side -1..1 */
+/* The last third: one vertex of a blade, t along it, side -1..1 */
 const VERTEX = {
   pars: /* glsl */`
 vec2 shadowSeed; uniform vec3 uBand; uniform float uPx;
@@ -214,7 +231,7 @@ export function createGrass(ctx) {
     const fade = i === 0 ? b.fade : b.fade.map(d => (d > 0 ? d * reach : d));
     const chunk = 360 / (2 * segs + 1), { ranks, blades } = bladeTile({ ...b, segs }, count, chunk);
     const uniforms = { ...G, uDetail, tPlants: { value: blades }, uFade: { value: new THREE.Vector4(...fade) }, uBand: { value: new THREE.Vector3(b.size, b.px * (ctx.quality.msaa ? 1 : 1.3), b.width * Math.pow(Math.min(q, 1), -0.55)) } };
-    return new TileLayer({ name: b.name, size: b.size, cells: b.cells, chunk, ranks, fade, order: i, vergeReach: i === 0 ? VERGE_REACH : 1, mask: b.name === 'rear' ? LAYER.MIRROR_ONLY : LAYER.NO_MIRROR, layer: attr => nursery.layer(b.name, segs, chunk, uniforms, BLADE, VERTEX, attr) }).addTo(group);
+    return new TileLayer({ name: b.name, size: b.size, cells: b.cells, chunk, ranks, fade, order: i, vergeReach: i === 0 ? VERGE_REACH : 1, mask: b.name === 'rear' ? LAYER.MIRROR_ONLY : LAYER.NO_MIRROR, layer: (attr, beds) => nursery.layer(b.name, segs, chunk, uniforms, SEED, BLADE, VERTEX, attr, beds) }).addTo(group);
   };
   const blades = (lean ? BANDS.slice(0, 4) : BANDS).map(makeBand), bands = [...blades, createForbs(q, uDetail).addTo(group)];
   const rear = ctx.quality.mirror ? makeBand(REAR_BAND, 5) : null; if (rear) ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);

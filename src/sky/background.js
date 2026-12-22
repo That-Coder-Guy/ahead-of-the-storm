@@ -100,7 +100,7 @@ export function createBackground(ctx, shared) {
   const own = { tClouds: { value: null }, tFlashes: { value: null }, tAuxLow: { value: null }, tDomeClouds: { value: null }, uCelestial: { value: new THREE.Matrix3() } };
   const uniforms = { ...U, ...ctx.atmosphere.lut, ...shared, ...own };
   const material = new THREE.ShaderMaterial({
-    name: 'sky-background', uniforms, depthTest: false, depthWrite: false,
+    name: 'sky-background', uniforms, depthWrite: false,
     vertexShader: 'varying vec3 vDir; void main(){ vec4 v = inverse(projectionMatrix)*vec4(position.xy, 1.0, 1.0); vDir = transpose(mat3(viewMatrix))*(v.xyz/v.w); gl_Position = vec4(position.xy, 1.0, 1.0); }',
     fragmentShader: FRAG,
   });

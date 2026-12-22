@@ -7,7 +7,7 @@
 //             detail ratio of fine contrast, new ÷ old (whole picture; worst of a 4×3 grid)                 → blur or added noise
 //             flicker  frame-to-frame change of fine detail, new ÷ old                                       → shimmer in motion
 //             pixel  mean difference per pixel. High with everything else flat only means noise fell elsewhere.
-// Pictures of the old copy are cached in <out>/ref. Writes <scene>.png: old | new | difference ×8.  Exits 1 if a scene is flagged.
+// Pictures of the old copy are cached in <base>/shots/ref. Writes <scene>.png: old | new | difference ×8.  Exits 1 if a scene is flagged.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -25,7 +25,7 @@ const SCENES = {
 const wanted = typeof args.only === 'string' ? args.only.split(',') : Object.keys(SCENES), list = wanted.map(k => { if (!SCENES[k]) throw new Error('no scene ' + k); return [k, SCENES[k]]; });
 if (typeof args.extra === 'string') args.extra.split(';;').forEach((q, i) => list.push([`extra${i}`, q]));
 const base = path.resolve(args.base || '../base'), head = execFileSync('git', ['-C', base, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
-const ref = path.join(out, 'ref', `${head}-${quality}-${W}x${H}${args.live ? '-live' : ''}${args.gpu ? '-' + args.gpu : ''}`); fs.mkdirSync(ref, { recursive: true });
+const ref = path.join(base, 'shots/ref', `${head}-${quality}-${W}x${H}${args.live ? '-live' : ''}${args.gpu ? '-' + args.gpu : ''}`); fs.mkdirSync(ref, { recursive: true });
 const newDir = path.join(out, 'new'); fs.mkdirSync(newDir, { recursive: true });
 
 async function shoot(browser, port, q, file) { // two successive frames: file-a.png, file-b.png

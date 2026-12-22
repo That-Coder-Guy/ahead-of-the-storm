@@ -23,7 +23,7 @@ export function createPipeline(ctx) {
 
   // ---------------------------------------------------------------- background quad
   const bg = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)));
-  bg.frustumCulled = false; bg.renderOrder = -1000; scene.add(bg);
+  bg.frustumCulled = false; bg.renderOrder = 1000; scene.add(bg); // last of the opaque things: only where nothing stands in front
 
   // ---------------------------------------------------------------- sky dissolve
   // When one storm is replaced by the next (storm.js), the fair-weather clouds change with it. The old sky, kept as a
@@ -31,13 +31,13 @@ export function createPipeline(ctx) {
   const fade = { left: 0, seconds: 10, rt: null, storm: new THREE.Vector4(), pending: false };
   const old = { tOld: { value: null }, uOldView: { value: new THREE.Matrix4() }, uOldTan: { value: new THREE.Vector2() }, uKeep: { value: 0 } };
   const veil = new THREE.Mesh(bg.geometry, new THREE.ShaderMaterial({
-    name: 'sky-dissolve', uniforms: old, blending: THREE.CustomBlending, /* not `transparent`: it must be drawn before the ground */ depthTest: false, depthWrite: false,
+    name: 'sky-dissolve', uniforms: old, blending: THREE.CustomBlending, /* not `transparent`: it belongs between the sky and the see-through things */ depthWrite: false,
     vertexShader: 'varying vec3 vDir; void main(){ vec4 v = inverse(projectionMatrix)*vec4(position.xy, 1.0, 1.0); vDir = transpose(mat3(viewMatrix))*(v.xyz/v.w); gl_Position = vec4(position.xy, 1.0, 1.0); }',
     fragmentShader: `uniform sampler2D tOld; uniform mat4 uOldView; uniform vec2 uOldTan; uniform float uKeep; varying vec3 vDir;
       void main(){ vec3 v = mat3(uOldView)*normalize(vDir); vec2 q = v.xy/max(-v.z, 1e-3)/uOldTan, e = 1.0 - smoothstep(0.9, 1.0, abs(q));
         gl_FragColor = vec4(textureLod(tOld, q*0.5 + 0.5, 0.0).rgb, v.z < 0.0 ? uKeep*e.x*e.y : 0.0); }`,
   }));
-  veil.frustumCulled = false; veil.renderOrder = -999; veil.visible = false; veil.layers.set(LAYER.NO_MIRROR); scene.add(veil);
+  veil.frustumCulled = false; veil.renderOrder = 1001; veil.visible = false; veil.layers.set(LAYER.NO_MIRROR); scene.add(veil);
   const alone = new THREE.Scene(), aloneBg = new THREE.Mesh(bg.geometry); aloneBg.frustumCulled = false; alone.add(aloneBg);
   ctx.bus.on('newstorm', () => { fade.pending = true; });
   function dissolve() {
@@ -102,6 +102,28 @@ export function createPipeline(ctx) {
     }
   }
 
+  // ---------------------------------------------------------------- what the cab hides
+  // Four pixels in ten of the view ahead end up behind the dash, the hood, a pillar or the roof. The cab's outline is drawn
+  // small, shrunk by a few pixels so no edge is touched, and stamped into the outside picture at zero depth: nothing gets
+  // shaded there. Drops on the glass that look at such a place see the sky dome instead.
+  const hideScene = new THREE.Scene(), hideMat = new THREE.ShaderMaterial({ name: 'occluder', depthTest: false, depthWrite: false, vertexShader: 'void main(){ gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(1.0); }' });
+  hideScene.name = 'occluder'; hideScene.matrixWorldAutoUpdate = false; let outline = null, hidden = null;
+  const shrink = new Pass(/* glsl */`uniform sampler2D tSrc; uniform vec2 uTexel;
+    void main(){ float m = 1.0; for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) m = min(m, textureLod(tSrc, vUv + vec2(float(i), float(j))*uTexel*1.5, 0.0).r); gl_FragColor = vec4(step(0.999, m)); }`,
+    { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }, { name: 'occluder-shrink' });
+  const stamp = new Pass(SKY_LIB + /* glsl */`uniform sampler2D tHidden; uniform vec3 uRight, uUp, uFwd;
+    void main(){ if (texture2D(tHidden, vUv).r < 0.5) discard; vec2 q = vUv*2.0 - 1.0; gl_FragColor = vec4(domeRadiance(normalize(uFwd + q.x*uRight + q.y*uUp), 4.0), 1.0); }`,
+    { ...U, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-stamp' });
+  // drawn as part of the scene: a pass of its own would resolve the multisampled target twice
+  stamp.mesh.layers.set(LAYER.NO_MIRROR); stamp.mesh.renderOrder = -2000; scene.add(stamp.mesh);
+  Object.assign(stamp.material, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth }); stamp.material.vertexShader = stamp.material.vertexShader.replace('vec4(position.xy, 0.0, 1.0)', 'vec4(position.xy, -1.0, 1.0)');
+  function hide() { // the camera's near and far planes must be the cockpit's
+    for (const m of hideScene.children) m.matrixWorld.copy(m.userData.of.matrixWorld);
+    renderer.setRenderTarget(outline); renderer.clear(); renderer.render(hideScene, camera);
+    shrink.uniforms.tSrc.value = outline.texture; shrink.uniforms.uTexel.value.set(1 / outline.width, 1 / outline.height); shrink.render(renderer, hidden);
+    const t = Math.tan(camera.fov * Math.PI / 360), e = camera.matrixWorld.elements, S = stamp.uniforms; S.uRight.value.set(e[0], e[1], e[2]).multiplyScalar(t * camera.aspect); S.uUp.value.set(e[4], e[5], e[6]).multiplyScalar(t); S.uFwd.value.set(-e[8], -e[9], -e[10]);
+  }
+
   // ---------------------------------------------------------------- targets
   let ext, main, W = 1, H = 1;
   const rw = ctx.quality.mirror ? 1024 : 512, rearRaw = makeRT(rw, rw / 4, { depth: true, samples: 2 }), rear = makeRT(rw, rw / 4, { mips: true });
@@ -109,11 +131,15 @@ export function createPipeline(ctx) {
   const flip = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vec2(1.0 - vUv.x, vUv.y), 0.0).rgb, 1.0); }', { tSrc: { value: rearRaw.texture } }, { name: 'mirror-flip' });
   const rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 30000); rearCam.layers.enable(LAYER.MIRROR_ONLY);
   const post = createPost(ctx);
-  const copy = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vUv, 0.0).rgb, 1.0); }', { tSrc: { value: null } }, { name: 'copy' });
+  // the outside picture behind the cab: after everything solid in the cockpit, before the glass, and only where nothing solid stands
+  const copy = new THREE.Mesh(bg.geometry, new THREE.ShaderMaterial({ name: 'copy', uniforms: U, depthWrite: false, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }', fragmentShader: 'uniform sampler2D tExterior; void main(){ gl_FragColor = vec4(texelFetch(tExterior, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }' }));
+  copy.frustumCulled = false; copy.renderOrder = 1000; cockpit.add(copy);
 
   const pipe = {
     domeRT, irrRT, bg, shadows, scale: 1, sky: null, post, rearCam,
     get width() { return W; }, get height() { return H; },
+    /** Solid things in the cockpit that hide the outside. */
+    occlude(meshes) { for (const of of meshes) { const m = new THREE.Mesh(of.geometry, hideMat); if (of.material.side !== THREE.FrontSide) throw new Error('occluders are one-sided'); m.frustumCulled = false; m.userData.of = of; hideScene.add(m); } },
     setSky(s) { pipe.sky = s; bg.material = s.background; },
     resize() {
       const s = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -121,13 +147,14 @@ export function createPipeline(ctx) {
       if (w === W && h === H && ext) return;
       W = w; H = h; ext?.dispose(); main?.dispose();
       ext = makeRT(W, H, { depth: true, samples: ctx.quality.msaa, mips: true }); main = makeRT(W, H, { depth: true, samples: ctx.quality.msaa });
-      U.tExterior.value = ext.texture; post.resize(W, H, s.x, s.y);
+      U.tExterior.value = ext.texture; outline?.dispose(); hidden?.dispose(); const small = { type: THREE.UnsignedByteType, format: THREE.RedFormat }; outline = makeRT(W >> 1, H >> 1, small); hidden = makeRT(W >> 1, H >> 1, { ...small, min: THREE.NearestFilter, mag: THREE.NearestFilter }); U.tHidden.value = hidden.texture; post.resize(W, H, s.x, s.y);
       ctx.bus.emit('resize', { width: W, height: H });
     },
     render() {
       const cp = U.uCamPos.value;
       scene.matrixWorldAutoUpdate = cockpit.matrixWorldAutoUpdate = false; scene.updateMatrixWorld(); cockpit.updateMatrixWorld();
       cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
+      camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix(); hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
       ctx.atmosphere.update(); dissolve();
       pipe.sky.render();
       irr.render(renderer, irrRT);
@@ -141,10 +168,8 @@ export function createPipeline(ctx) {
         cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
       }
       renderer.setRenderTarget(ext); renderer.clear();
-      camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
       renderer.render(scene, camera);
       renderer.setRenderTarget(main); renderer.clear();
-      copy.uniforms.tSrc.value = ext.texture; copy.render(renderer, main);
       camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix();
       renderer.render(cockpit, camera);
       camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();

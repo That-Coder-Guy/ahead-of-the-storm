@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { startServer } from './serve.mjs';
-import { launch, openGame, parseArgs } from './browser.mjs';
+import { launch, lockGpu, openGame, parseArgs } from './browser.mjs';
 
 const args = parseArgs(), W = +(args.w || 1600), H = +(args.h || 900), N = +(args.frames || 240);
 const SCENES = ['tod=20.7&storm=9.656&speed=29', 'tod=17&storm=3&speed=29', 'tod=13&storm=-1.5&speed=25', 'tod=23&storm=1&speed=25'];
@@ -29,7 +29,7 @@ async function measure(N, draws) {
     const t = r.getRenderTarget(), size = t ? `${t.width}x${t.height}` : 'screen', m = scene.children.length === 1 && scene.children[0].material;
     if (scene === c.scene) return cam === c.camera ? 'exterior' : cam === pipe.rearCam ? 'rear view' : cam.right > 100 ? 'shadow far' : 'shadow near';
     if (scene === c.cockpit) return cam === c.camera ? 'cockpit' : 'shadow cabin';
-    return `${m?.name || 'unnamed'}${/bloom/.test(m?.name || '') ? '' : ' ' + size}`;
+    return `${m?.name || scene.name || 'unnamed'}${/bloom/.test(m?.name || '') ? '' : ' ' + size}`;
   };
   const render = r.render, cpu = new Map(); let busy = false, tris = new Map();
   r.render = function (scene, cam) {
@@ -61,6 +61,7 @@ async function measure(N, draws) {
 }
 
 const { server, port } = await startServer(0, args.root ? path.resolve(args.root) : undefined);
+await lockGpu(args.gpu || 'fast');
 const browser = await launch({ w: W, h: H, gpu: args.gpu, flags: ['--enable-precise-memory-info'] }), out = [];
 try {
   for (const q of seq) {

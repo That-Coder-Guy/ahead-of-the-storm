@@ -31,7 +31,7 @@ export function makeRT(w, h, o = {}) {
     type: o.type ?? THREE.HalfFloatType, format: o.format ?? THREE.RGBAFormat,
     minFilter: o.min ?? THREE.LinearFilter, magFilter: o.mag ?? THREE.LinearFilter,
     wrapS: o.wrapS ?? THREE.ClampToEdgeWrapping, wrapT: o.wrapT ?? THREE.ClampToEdgeWrapping,
-    generateMipmaps: !!o.mips, depthBuffer: !!o.depth, samples: o.samples ?? 0, count: o.count ?? 1, colorSpace: THREE.NoColorSpace,
+    generateMipmaps: !!o.mips, depthBuffer: !!o.depth, resolveDepthBuffer: false, samples: o.samples ?? 0, count: o.count ?? 1, colorSpace: THREE.NoColorSpace,
   });
   if (o.mips && !o.min) for (const t of rt.textures) t.minFilter = THREE.LinearMipmapLinearFilter;
   return rt;

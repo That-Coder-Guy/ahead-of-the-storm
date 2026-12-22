@@ -2,7 +2,24 @@
 import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+
+let up = path.dirname(fileURLToPath(import.meta.url)); while (!fs.existsSync(path.join(up, 'node_modules/three')) && path.dirname(up) !== up) up = path.dirname(up);
+export const THREE_DIR = path.join(up, 'node_modules/three');
+
+/** One measurement at a time per graphics card, across processes. */
+export async function lockGpu(name = 'fast') {
+  const dir = path.join(os.tmpdir(), `storm-gpu-${name}.lock`), pid = path.join(dir, 'pid');
+  for (;;) {
+    try { fs.mkdirSync(dir); fs.writeFileSync(pid, String(process.pid)); break; } catch { /* taken */ }
+    try { process.kill(+fs.readFileSync(pid, 'utf8'), 0); } catch (e) { let age = 0; try { age = Date.now() - fs.statSync(dir).mtimeMs; } catch { /* gone */ } if (e.code !== 'EPERM' && age > 2000) fs.rmSync(dir, { recursive: true, force: true }); }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  const free = () => { try { if (fs.readFileSync(pid, 'utf8') === String(process.pid)) fs.rmSync(dir, { recursive: true, force: true }); } catch { /* gone */ } };
+  process.on('exit', free); return free;
+}
 
 export function parseArgs(argv = process.argv.slice(2)) {
   const args = { _: [] };
@@ -38,7 +55,7 @@ export async function openGame(browser, port, query, { test = true, before } = {
   page.on('pageerror', e => errors.push(`[pageerror] ${e.stack || e.message}`));
   await page.setRequestInterception(true);
   page.on('request', r => {
-    const m = r.url().match(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/(.*)$/), f = m && path.join('node_modules/three', m[1]);
+    const m = r.url().match(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/(.*)$/), f = m && path.join(THREE_DIR, m[1]);
     if (f && fs.existsSync(f)) return r.respond({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(f) });
     r.continue();
   });

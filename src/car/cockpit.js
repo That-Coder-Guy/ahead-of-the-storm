@@ -53,6 +53,8 @@ export async function create(ctx) {
   for (const m of [cabinShade, body, wheel, shifter, map]) { ctx.shadows.add(m, { near: false, far: false, cabin: true }); casters.push({ geometry: m.geometry, matrix: m.matrixAutoUpdate ? undefined : m.matrix.clone() }); }
   C.uSecAvg.value.set(bakeWindows(renderer, targets, casters, { directions: ctx.quality.name === 'low' ? 256 : 448 }));
 
+  ctx.pipeline.occlude([cabin, body]);
+
   // ---- outside: shadow body (seen by the shadow maps only) and the bed (seen by the rear-view camera only)
   const outMat = createBodyMaterial({ cabin: false });
   const shadowBody = make(buildShadowBody, outMat, truckExterior); shadowBody.layers.set(31); ctx.shadows.add(shadowBody, { near: true, far: true });

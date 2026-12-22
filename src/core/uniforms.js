@@ -97,5 +97,6 @@ export const U = {
   uCabinLight: u(0),                 // instrument lighting 0..1
   // ---- screen inputs for the cockpit pass
   tExterior: u(BLACK),               // the finished HDR view outside the truck, mipmapped; uv = gl_FragCoord.xy/uRes
+  tHidden: u(BLACK),                 // r = 1 where solid parts of the cab hide the outside view, shrunk by a few pixels; half size, nearest
   tRear: u(BLACK),                   // rear-view render (already flipped like a mirror)
 };

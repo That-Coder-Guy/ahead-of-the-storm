@@ -45,7 +45,7 @@ uniform vec4 uAmount;                               /* dust, rain, fog, frame ji
 uniform vec3 uCurtainOff, uFogOff;
 
 /* ---- dust density (1/m). q: x north, y above ground, z = metres behind the front. */
-float dustDensity(vec3 q, bool fine, out float crease){
+float dustDensity(vec3 q, out float crease){
   crease = 1.0;
   float t = uStorm.w;
   /* the head rolls: air rises up the leading face and is thrown back over the top */
@@ -58,11 +58,9 @@ float dustDensity(vec3 q, bool fine, out float crease){
   e -= max(q.y - top*0.45, 0.0)*0.9;                /* the top leans back */
   if (e < 0.0 || q.y > top) return 0.0;
   float d = smoothstep(0.0, 60.0, e)*(1.0 - smoothstep(0.45*top, top, q.y))*(1.0 - smoothstep(420.0, 1650.0, e));
-  if (fine) {
-    vec2 hi = textureLod(tNoise3, vec3(q.x + 3.0*t, q.y - 9.0*t, q.z)/vec3(150.0, 110.0, 150.0), 0.0).rg;
-    float b = hi.g*0.62 + hi.r*0.38; crease = smoothstep(0.25, 0.68, b);
-    d *= smoothstep(0.30, 0.62, b + d*0.45);
-  }
+  vec2 hi = textureLod(tNoise3, vec3(q.x + 3.0*t, q.y - 9.0*t, q.z)/vec3(150.0, 110.0, 150.0), 0.0).rg;
+  float b = hi.g*0.62 + hi.r*0.38; crease = smoothstep(0.25, 0.68, b);
+  d *= smoothstep(0.30, 0.62, b + d*0.45);
   return d*0.0100*(0.35 + 1.3*lo.r);
 }
 /* light on the dust. What all of a ray shares: */
@@ -77,11 +75,11 @@ void dustLight(vec3 dir, float under){
 }
 /* and what is thrown back at one place. The directional derivative of density towards the light gives the billows their shape */
 vec3 dustGlow(vec3 q, vec3 p, float crease, vec3 flash){
-  float cr, d = uAmount.x*dustDensity(q + vec3(gL3.x, gL3.y, -gL3.z)*45.0, true, cr);
+  float cr, d = uAmount.x*dustDensity(q + vec3(gL3.x, gL3.y, -gL3.z)*45.0, cr);
   float shade = exp(-d*170.0)*(0.45 + 0.55*crease), ao = mix(0.68, 1.0, smoothstep(0.0, 150.0, q.y));
   return vec3(0.73, 0.52, 0.31)*((gUp*0.70 + gBack*0.55)*gRoof*ao*(0.42 + 0.72*shade) + gSun*cloudShadow(p)*(0.10 + 0.40*shade)*gLobe + flash*0.085*(0.25 + 1.0*shade));
 }
-/* dust and the air between us and it: light, 1 − transmittance, and w, the distance of the dust weighted by how much of it is seen */
+/* light and coverage of dust, dist metres away, once the air between us and it is added */
 vec4 throughAir(vec3 dir, vec3 acc, float T, float dist, vec3 up){
   vec3 Th = exp(-uHaze*dist); acc = acc*Th + mix(hazeColor(dir), up, 0.75)*(1.0 - Th)*(1.0 - T);   /* the wall stands in front of the bright horizon the dome knows about */
   float tau = dist > 150.0 ? precipTau(uCam, uCam + dir*dist) : 0.0; if (tau > 0.001) { float k = exp(-tau); acc = acc*k; T = 1.0 - (1.0 - T)*k; }   /* rain only matters when the wall is seen from behind, through the storm */
@@ -108,7 +106,7 @@ void main(){
   vec3 mid = uCam + d*mix(a, b, 0.5), flash = flashIrradiance(mid, vec3(0.,1.,0.)), acc = vec3(0.0); dustLight(dir, cloudShadow(mid));
   for (float n = 0.0; n < steps && T > 0.01; n++) {
     float t = a + (n + j)*dt, crease; vec3 p = uCam + d*t, q = vec3(p.x + uOrigin.x, p.y - gy, stormS(p.xz));
-    float ext = uAmount.x*dustDensity(q, true, crease); if (ext <= 1e-6) continue;
+    float ext = uAmount.x*dustDensity(q, crease); if (ext <= 1e-6) continue;
     float w = T*(1.0 - exp(-ext*ds)); acc += w*dustGlow(q, p, crease, flash); dist += w*t*len; T -= w;
   }
   float w = 1.0 - T; if (w > 1e-4) gl_FragColor = T > 0.01 ? throughAir(dir, acc, T, dist/w, gUp) : throughAir(dir, acc/w, 0.0, dist/w, gUp);
@@ -167,7 +165,7 @@ void main(){
     float sd = 0.0, sr = 0.0, sf = 0.0; vec3 e = vec3(0.0);
     if (dusty) {
       vec3 q = vec3(p.x + uOrigin.x, h, stormS(p.xz)); float cr;
-      sd = uAmount.x*dustDensity(q, true, cr);
+      sd = uAmount.x*dustDensity(q, cr);
       if (a < 250.0) { float v = textureLod(tNoise3, (p + uCurtainOff).zyx/vec3(53.3333, 48.0, 40.0), 0.0).r; sd *= 0.12 + 1.75*smoothstep(0.34, 0.68, v); } /* gusts streaming past */
       if (sd > 1e-6) e += sd*dustGlow(q, p, cr, flash);
     }

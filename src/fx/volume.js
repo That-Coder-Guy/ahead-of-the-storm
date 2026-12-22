@@ -2,16 +2,17 @@
 // road, headlight beams in the rain and fog wisps after it.
 //
 // The exterior scene has no depth texture to read, so the ray march is cut into slabs of view depth ("slices").
-// They are marched into a small atlas before the scene is drawn, then composited as screen-filling quads that sit at
-// the near depth of their slab and are depth tested: a power pole at 60 m hides the slabs behind it and wears the ones
-// in front of it.
+// They are marched into a small atlas before the scene is drawn, blurred into one texture each, then composited as screen-filling
+// quads that sit at the near depth of their slab and are depth tested: a power pole at 60 m hides the slabs behind it and
+// wears the ones in front of it.
 //
-// Where the target has a stencil buffer the slabs are first summed up from the eye outwards, and each sample of the
-// picture takes the one sum that ends in front of it, instead of up to eight layers blended on top of each other.
+// Each texture holds its slab summed up with everything in front of it, and each sample of the picture takes the one sum
+// that ends in front of it (the stencil buffer sees to that), instead of up to eight layers blended on top of each other.
+// One draw call writes four of these textures, which is what every WebGL2 device can do.
 //
 // The main view is marched right after the sky is drawn: by then it is known what the cab hides (U.tHidden), and the
 // light is this frame's. The rear view is marched when the mirror is about to be drawn, which is not every frame.
-// ctx.pipeline.weather() gives a small copy of the main view's slabs without that gap, for whoever paints what drops on the
+// ctx.pipeline.weather() gives a small copy of the main view's weather without that gap, for whoever paints what drops on the
 // glass see in front of the cab's own parts.
 import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
@@ -195,19 +196,25 @@ void main(){
   gl_FragColor = w > 1e-4 ? throughAir(dir, acc, T, sDist/w, mix(vec3(lum(vSky)), vSky, 0.6)) : vec4(acc, 1.0 - T);
 }`;
 
-// 3×3 tent inside each tile: dissolves the sampling dither
-const BLUR = /* glsl */`uniform sampler2D tSrc; uniform vec2 uTiles;
+// 3×3 tent: dissolves the sampling dither
+const TENT = /* glsl */`uniform sampler2D tSrc; uniform vec2 uTiles;
+vec4 tent(vec2 uv, vec2 lo, vec2 hi){
+  vec2 px = 1.0/vec2(textureSize(tSrc, 0)); vec4 s = vec4(0.0);
+  for (int j = -1; j <= 1; j += 2) for (int i = -1; i <= 1; i += 2) s += textureLod(tSrc, clamp(uv + vec2(float(i), float(j))*0.75*px, lo + 0.5*px, hi - 0.5*px), 0.0);
+  return s*0.25;
+}
+`, BLUR = TENT + 'void main(){ gl_FragColor = tent(gl_FragCoord.xy/vec2(textureSize(tSrc, 0)), vec2(0.0), 1.0/uTiles); }';
+// a row of the atlas: each slab blurred and summed up with everything in front of it
+const SUM = TENT + /* glsl */`uniform sampler2D tFront, tMask;
+layout(location = 0) out vec4 out0; layout(location = 1) out vec4 out1; layout(location = 2) out vec4 out2; layout(location = 3) out vec4 out3;
+vec4 tile(float i){ vec2 c = vec2(i, ROW), n = vec2(${COLS}.0, ${ROWS}.0); return tent((c + vUv)/n, c/n, (c + 1.0)/n); }
 void main(){
-  vec2 px = 1.0/vec2(textureSize(tSrc, 0)), uv = gl_FragCoord.xy*px, c = floor(uv*uTiles)/uTiles, lo = c + 0.5*px, hi = c + 1.0/uTiles - 0.5*px; vec4 s = vec4(0.0);
-  for (int j = -1; j <= 1; j += 2) for (int i = -1; i <= 1; i += 2) s += textureLod(tSrc, clamp(uv + vec2(float(i), float(j))*0.75*px, lo, hi), 0.0);
-  gl_FragColor = s*0.25;
-}`;
-// each slab together with everything in front of it
-const SUM = /* glsl */`uniform sampler2D tSrc;
-void main(){
-  ivec2 px = ivec2(gl_FragCoord.xy), tile = textureSize(tSrc, 0)/ivec2(${COLS}, ${ROWS}), cell = px/tile; px -= cell*tile; vec4 s = vec4(0.0);
-  for (int i = cell.x + cell.y*${COLS}; i >= 0; i--) { vec4 c = texelFetch(tSrc, px + ivec2(i % ${COLS}, i/${COLS})*tile, 0); s = c + s*(1.0 - c.a); }
-  gl_FragColor = s;
+  ivec2 px = ivec2(gl_FragCoord.xy); vec4 s = vec4(0.0);
+#ifdef MASK
+  if (texelFetch(tMask, px, 0).r > 0.5) { out0 = out1 = out2 = out3 = s; return; }
+#endif
+  if (ROW > 0.0) s = texelFetch(tFront, px, 0);
+  ${[0, 1, 2, 3].map(i => `s += tile(${i}.0)*(1.0 - s.a); out${i} = s;`).join(' ')}
 }`;
 // where a texel, its blur and its filtering all end up behind the cab
 const MASK = /* glsl */`uniform sampler2D tHidden; uniform vec2 uReach;
@@ -230,20 +237,21 @@ export function createVolume(ctx, noise3) {
   g.setAttribute('aSlice', new THREE.InstancedBufferAttribute(new Float32Array(SLICES).map((_, i) => SLICES - 1 - i), 1)); // far to near
   g.instanceCount = SLICES;
   const COMPOSITE_VERT = SKY_LIB + VIEW + /* glsl */`
-    attribute float aSlice; uniform vec4 uRect; uniform vec2 uTiles, uWall; uniform float uCount, uCuts[${SLICES + 1}]; uniform sampler2D tSlabs;
-    varying vec3 vUvT; flat varying vec4 vClamp;
+    attribute float aSlice; uniform vec4 uRect; uniform vec2 uTiles, uWall; uniform float uCount, uCuts[${SLICES + 1}]; uniform sampler2D tFar;
+    varying vec3 vUvT; flat varying vec2 vMax; flat varying int vSlab;
     void main(){
       vec4 c = projectionMatrix*vec4(0.0, 0.0, -max(uCuts[int(aSlice + 0.5)], 0.64), 1.0);
-      vec2 cell = vec2(mod(aSlice, uTiles.x), floor(aSlice/uTiles.x + 0.001)), px = 0.5/vec2(textureSize(tSlabs, 0)), q = position.xy; vec2 at = mix(uRect.xy, uRect.zw, q); float edge = 9.0;
+      vec2 q = position.xy, at = mix(uRect.xy, uRect.zw, q); float edge = 9.0;
       if (uWall.x > 0.0) {                          /* the far wall stops 5 m below the land where it begins, and shows land lying further away under that line */
         float y = at.y, one = 2.0/uRes.y;
         for (int i = 0; i < 4; i++) { vec3 d = uFwd + at.x*uRight + y*uUp; float h = terrainHeight(uCam.xz + d.xz*(uWall.x/max(d.z*uWall.y, 0.05))) - 5.0 - uCam.y; vec3 A = uFwd + at.x*uRight; y = (h*uWall.y*A.z - A.y*uWall.x)/(uUp.y*uWall.x - h*uWall.y*uUp.z); }
         at.y = max(at.y, y - one); q.y = (at.y - uRect.y)/(uRect.w - uRect.y); edge = (at.y - y)/one*0.5 + 0.5;    /* fades over two pixels */
       }
-      vUvT = vec3((cell + q)/uTiles, edge); vClamp = vec4(cell/uTiles + px, (cell + 1.0)/uTiles - px);
+      bool far = uCount < 1.5; vUvT = vec3(far ? q/uTiles : q, edge); vMax = far ? 1.0/uTiles - 0.5/vec2(textureSize(tFar, 0)) : vec2(1.0); vSlab = far ? -1 : int(aSlice + 0.5);
       gl_Position = vec4(at, c.z/c.w, 1.0);
       if (aSlice > uCount - 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    }`, COMPOSITE_FRAG = 'uniform sampler2D tSlabs; varying vec3 vUvT; flat varying vec4 vClamp; void main(){ gl_FragColor = textureLod(tSlabs, clamp(vUvT.xy, vClamp.xy, vClamp.zw), 0.0)*clamp(vUvT.z, 0.0, 1.0); }';
+    }`, COMPOSITE_FRAG = `uniform sampler2D tFar, tSlab[${SLICES}]; varying vec3 vUvT; flat varying vec2 vMax; flat varying int vSlab;
+    void main(){ vec2 uv = min(vUvT.xy, vMax); ${Array.from({ length: SLICES }, (_, i) => `if (vSlab == ${i}) gl_FragColor = textureLod(tSlab[${i}], uv, 0.0); else `).join('')}gl_FragColor = textureLod(tFar, uv, 0.0)*clamp(vUvT.z, 0.0, 1.0); }`;
 
   const makeView = (w, h, steps, amount, layer, defines) => {
     const un = {
@@ -251,38 +259,30 @@ export function createVolume(ctx, noise3) {
       uRect: u(new THREE.Vector4(-1, -1, 1, 1)), uTiles: u(new THREE.Vector2(COLS, ROWS)), uCuts: u(new Array(SLICES + 1).fill(1)), uWall: u(new THREE.Vector2()), // distance to the slab of dust when that is all there is, else 0; which way it lies along z
       uAmount: amount, uCurtainOff: curtainOff, uFogOff: fogOff,
     };
-    const [raw, soft, sum] = [0, 1, 2].map(() => makeRT(w * COLS, h * ROWS)), march = (name, code, d) => { const p = new Pass(code, un, { name, defines: { ...d, ...defines } }); p.material.vertexShader = MARCH_VERT; return p; };
-    const slabs = u(soft.texture), count = u(0);
-    const mesh = layer !== null && addMesh(ctx, g, fxMaterial('slabs', { ...un, tSlabs: slabs, uCount: count }, COMPOSITE_VERT, COMPOSITE_FRAG,
+    const raw = makeRT(w * COLS, h * ROWS), soft = makeRT(w * COLS, h * ROWS), sums = [0, 1].map(() => makeRT(w, h, { count: COLS })), defs = (name, o) => ({ name, defines: { ...o, ...defines } });
+    const march = (name, code, o) => { const p = new Pass(code, un, defs(name, o)); p.material.vertexShader = MARCH_VERT; return p; };
+    const add = sums.map((_, i) => new Pass(SUM, { uTiles: un.uTiles, tSrc: u(raw.texture), tFront: u(sums[0].textures[COLS - 1]), tMask: un.tMask }, { ...defs('volume-sum', { ROW: i + '.0' }), mrt: true }));
+    const count = u(0), mesh = layer !== null && addMesh(ctx, g, fxMaterial('slabs', { ...un, tFar: u(soft.texture), tSlab: u(sums.flatMap(t => t.textures)), uCount: count }, COMPOSITE_VERT, COMPOSITE_FRAG,
       { ...PREMULTIPLIED, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }), ORDER.VOLUME);
     if (mesh) { mesh.layers.set(layer); mesh.visible = false; }
-    return { un, raw, soft, sum, slabs, count, mesh, pass: null, near: march('volume-march', NEAR, { STEPS: steps }), far: march('volume-march-far', FAR),
-      blur: new Pass(BLUR, { tSrc: u(raw.texture), uTiles: un.uTiles }, { name: 'volume-blur' }), add: new Pass(SUM, { tSrc: u(soft.texture) }, { name: 'volume-sum' }) };
+    return { un, raw, soft, sums, add, count, mesh, near: march('volume-march', NEAR, { STEPS: steps }), far: march('volume-march-far', FAR), blur: new Pass(BLUR, { tSrc: u(raw.texture), uTiles: un.uTiles }, { name: 'volume-blur' }) };
   };
   const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASK: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {}), whole = makeView(96, 54, 3, amount, null, {});
   for (const k of ['uCam', 'uRight', 'uUp', 'uFwd', 'uRect', 'uCuts']) whole.un[k].value = main.un[k].value;
-  /** Fill the slabs of one view, which is about to be drawn into `target`. */
-  function render(v, target) {
-    if (!v.mesh.visible) return; const r = ctx.renderer, once = v.count.value > 1 && !!target?.stencilBuffer;
-    if (v === main) masking.render(r, mask);
-    v.pass.render(r, v.raw); v.blur.render(r, v.soft); if (once) v.add.render(r, v.sum);
-    v.slabs.value = (once ? v.sum : v.soft).texture; v.mesh.material.stencilWrite = once;
-  }
-  /** → null, or { texture, tiles, rect, count }: premultiplied slabs of the main view, nearest first, `tiles` to an atlas; rect: NDC min, max */
-  ctx.pipeline.weather = () => {
-    if (!main.mesh.visible) return null; const r = ctx.renderer, count = main.count.value; (count > 1 ? whole.near : whole.far).render(r, whole.raw); whole.blur.render(r, whole.soft);
-    return { texture: whole.soft.texture, tiles: whole.un.uTiles.value, rect: main.un.uRect.value, count };
-  };
-  const sky = ctx.pipeline.sky, drawSky = sky.render; sky.render = (...a) => { drawSky.apply(sky, a); render(main, U.tExterior.value.renderTarget); };
+  const ONE = new THREE.Vector2(1, 1), fill = v => { const r = ctx.renderer; if (v.count.value > 1) { v.near.render(r, v.raw); v.add.forEach((p, i) => p.render(r, v.sums[i])); } else { v.far.render(r, v.raw); v.blur.render(r, v.soft); } };
+  /** Fill the slabs of one view, which is about to be drawn. */
+  function render(v) { if (!v.mesh.visible) return; if (v === main) masking.render(ctx.renderer, mask); fill(v); v.mesh.material.stencilWrite = v.count.value > 1; }
+  /** → null, or { texture, tiles, rect, count }: all of the main view's weather, premultiplied, in 1/tiles of the texture; rect: NDC min, max */
+  ctx.pipeline.weather = () => { if (!main.mesh.visible) return null; fill(whole); return { texture: whole.count.value > 1 ? whole.sums[1].textures[COLS - 1] : whole.soft.texture, tiles: whole.count.value > 1 ? ONE : whole.un.uTiles.value, rect: main.un.uRect.value, count: 1 }; };
+  const sky = ctx.pipeline.sky, drawSky = sky.render; sky.render = (...a) => { drawSky.apply(sky, a); render(main); };
   const before = ctx.scene.onBeforeRender; // the grass has work here too
-  ctx.scene.onBeforeRender = (r, scene, camera, target) => { before.call(scene, r, scene, camera, target); if (camera !== ctx.pipeline.rearCam || !rear.mesh.visible) return; render(rear, target); r.setRenderTarget(target); };
+  ctx.scene.onBeforeRender = (r, scene, camera, target) => { before.call(scene, r, scene, camera, target); if (camera !== ctx.pipeline.rearCam || !rear.mesh.visible) return; render(rear); r.setRenderTarget(target); };
 
   // ---- per-view setup
-  /** The part of its targets a view uses: all, cut into one tile per slab, or as many texels as the far slab needs. */
+  /** The part of its targets a view uses: all, cut into one tile per slab, or as many texels as the far slab needs (w > 0). */
   function use(v, w, h) {
-    const R = v.raw, far = w > 0; w = far ? Math.min(R.width, Math.ceil(w)) : R.width; h = far ? Math.min(R.height, Math.ceil(h)) : R.height;
-    R.viewport.set(0, 0, w, h); v.soft.viewport.set(0, 0, w, h); if (far) v.un.uTiles.value.set(R.width / w, R.height / h); else v.un.uTiles.value.set(COLS, ROWS);
-    v.count.value = far ? 1 : SLICES; v.pass = far ? v.far : v.near;
+    const far = w > 0, R = v.raw; w = far ? Math.min(R.width, Math.ceil(w)) : R.width; h = far ? Math.min(R.height, Math.ceil(h)) : R.height;
+    R.viewport.set(0, 0, w, h); v.soft.viewport.set(0, 0, w, h); if (far) v.un.uTiles.value.set(R.width / w, R.height / h); else v.un.uTiles.value.set(COLS, ROWS); v.count.value = far ? 1 : SLICES;
   }
   /** width: of the picture the view ends up in, in pixels. → is there anything to see? */
   function aim(v, cam, tanY, aspect, width, moist) {
@@ -295,7 +295,7 @@ export function createVolume(ctx, noise3) {
     const line = (h, up) => { const k = Y.y * gap - h * to * Y.z; return k <= 0 ? up : -((F.y * gap - h * to * F.z) - up * Math.abs(R.y * gap - h * to * R.z)) / k; };
     r.set(-1, Math.max(-1, line(-21 - 0.005 * gap - C.y, -1)), 1, Math.min(1, line(terrainHeight(C.x + ctx.origin.x, C.z + ctx.origin.z) + DUST_TOP + 14 - C.y, 1))); if (r.w <= r.y) return false;
     cuts[0] = Math.max(0.65, 0.9 * gap / (Math.abs(F.z) + Math.abs(R.z) + Math.abs(Y.z))); cuts[1] = 60000; // nearest view depth of the wall on screen
-    const tall = (r.w - r.y) / 2 / aspect, fine = width / Math.min(2, Math.max(1, GRAIN * width / (2 * tx * gap))); use(v, fine, fine * tall); if (v === main) use(whole, whole.raw.width / COLS, whole.raw.width / COLS * tall);
+    const tall = (r.w - r.y) / 2 / aspect, fine = width / Math.min(2, Math.max(1, GRAIN * width / (2 * tx * gap))); use(v, fine, fine * tall); if (v === main) use(whole, 96, 96 * tall);
     return true;
   }
   const drift = new THREE.Vector3();
@@ -318,7 +318,7 @@ export function createVolume(ctx, noise3) {
       rc.position.set(car.x - o.x, car.y + 1.62, car.z - o.z).addScaledVector(U.uCarFwd.value, -0.4); rc.rotation.set(-0.02 - car.pitch, car.yaw + Math.PI, 0, 'YXZ'); rc.updateMatrixWorld();
       rear.mesh.visible = aim(rear, rc, Math.tan(rc.fov * Math.PI / 360), rc.aspect, U.tRear.value.image.width, moist);
     },
-    prewarm() { const r = ctx.renderer; masking.render(r, mask); for (const v of [main, rear, whole]) { v.near.render(r, v.raw); v.far.render(r, v.raw); v.blur.render(r, v.soft); v.add.render(r, v.sum); } },
+    prewarm() { const r = ctx.renderer; masking.render(r, mask); for (const v of [main, rear, whole]) { const was = v.count.value; v.count.value = SLICES; fill(v); v.count.value = 1; fill(v); v.count.value = was; } },
     main, rear,
   };
 }

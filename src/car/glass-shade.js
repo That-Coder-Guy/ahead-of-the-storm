@@ -80,9 +80,9 @@ float H(vec2 uv){ return textureLod(tState, uv, 0.0).r; }
 vec3 gD, gT, gB, gN, gIn; mat3 gTruck; float gClear;
 
 /* the film a blade leaves behind: too thin for drops, still enough to make the view swim */
-vec4 film(vec2 uv, float s){
-  vec2 m = uv*uSize; vec2 z = (textureLod(tNoise, m*vec2(3.1, 2.3), 0.0).rg - 0.5)*0.12*s + (textureLod(tNoise, m*vec2(11.0, 8.0) + 0.3, 0.0).gr - 0.5)*0.07*s;
-  vec3 k = normalize(gD - 0.33*(z.x*gT + z.y*gB)); return vec4(exteriorAt(k, 0.6 + 1.6*s), smoothstep(0.06, 0.25, s)*gClear);
+vec3 film(vec2 uv, float s){
+  vec2 m = uv*uSize; vec2 z = (textureLod(tNoise, m*vec2(3.1, 2.3), 0.0).rg - 0.5)*0.12*s + (textureLod(tNoise, m*vec2(11.0, 8.0) + 0.3, ${taps > 1 ? '1.0' : '0.0'}).gr - 0.5)*0.07*s;
+  return exteriorAt(normalize(gD - 0.33*(z.x*gT + z.y*gB)), 0.6 + 1.6*s);
 }
 /* a drop, puddle or sheet: h = heights at the centre, left, right, below, above (mm) */
 vec4 lens(float c, vec4 h, float a){
@@ -97,14 +97,18 @@ vec4 lens(float c, vec4 h, float a){
     float s = dot(d2, uKeyDir); if (s > 0.8 && vSun > 0.0) col += uKeyColor*vSun*(exp((s - 1.0)*900.0)*9.0 + exp((s - 1.0)*60.0)*0.12);
     col *= (1.0 - fres)*mix(0.96, 0.80, smoothstep(0.35, 0.9, length(g)));
   }
-  return vec4(col, a);
+  return vec4(col*a, a);
 }
-/* one look through the water at uv. Returns radiance, coverage in a */
-vec4 water(vec2 uv){
-  vec2 e = uTexel; vec4 s = textureLod(tState, uv, 0.0), h = vec4(H(uv - vec2(e.x, 0.0)), H(uv + vec2(e.x, 0.0)), H(uv - vec2(0.0, e.y)), H(uv + vec2(0.0, e.y)));
-  float a = smoothstep(0.012, 0.085, (s.r*2.0 + dot(h, vec4(1.0)))/6.0); vec4 o = vec4(0.0);
-  if (a > 0.0) o = lens(s.r, h, a); else if (s.g > 0.06 && gClear > 0.0) o = film(uv, s.g);
-  return o;
+/* what the water around uv does to the view. Radiance times coverage, coverage in a */
+vec4 water(vec2 uv, vec2 dx, vec2 dy){
+  vec2 e = uTexel; vec4 w = vec4(0.0); float thin = 0.0, veil = 0.0, n = 0.0;
+  for (int i = 0; i < ${taps}; i++) {
+    vec2 p = uv${taps === 1 ? '' : ' + (i == 0 ? dx*-0.55 - dy*0.2 : i == 1 ? dx*0.2 - dy*0.55 : i == 2 ? dx*0.55 + dy*0.2 : dy*0.55 - dx*0.2)*1.25'}; vec4 s = textureLod(tState, p, 0.0), h = vec4(H(p - vec2(e.x, 0.0)), H(p + vec2(e.x, 0.0)), H(p - vec2(0.0, e.y)), H(p + vec2(0.0, e.y)));
+    float a = smoothstep(0.012, 0.085, (s.r*2.0 + dot(h, vec4(1.0)))/6.0);
+    if (a > 0.0) w += lens(s.r, h, a); else if (s.g > 0.06) { thin += s.g; veil += smoothstep(0.06, 0.25, s.g); n++; }
+  }
+  veil *= gClear; if (veil > 0.0) w += vec4(film(uv, thin/n)*veil, veil);          /* all looks go the same way through a film, one will do */
+  return w/${taps.toFixed(1)};
 }`;
 
 /** Everything on the glass except the tint. Output is premultiplied. */
@@ -130,9 +134,7 @@ void main(){
   if (uWater > 0.5) {
     /* ---- water: a few looks per pixel, spread over the blur circle of an eye focused on the road */
     vec3 dq = toTruck*d; gD = d; gT = T; gB = B; gN = N; gIn = refract(d, -N, 1.0/1.33); gTruck = toTruck; gClear = 1.0 - hoodMask(dq, vTruck, 0.06);
-    vec2 dx = gx*uRect.zw, dy = gy*uRect.zw; vec4 w = vec4(0.0);
-    for (int i = 0; i < ${taps}; i++) { vec2 o = ${taps === 1 ? 'vec2(0.0)' : 'i == 0 ? vec2(-0.55, -0.2) : i == 1 ? vec2(0.2, -0.55) : i == 2 ? vec2(0.55, 0.2) : vec2(-0.2, 0.55)'}; vec4 c = water(uv + (dx*o.x + dy*o.y)*1.25); w += vec4(c.rgb*c.a, c.a); }
-    w /= ${taps.toFixed(1)};
+    vec4 w = water(uv, gx*uRect.zw, gy*uRect.zw);
 ${windshield ? '' : /* glsl */`    if (vUv.y < 2.0 && abs(vTruck.z) < 0.55 + 0.27 && abs(N.y) < 0.5 && abs(dot(toTruck*N, vec3(1.0, 0.0, 0.0))) > 0.5) { /* near its edges the door glass has the outer half of the frame behind it */
       vec3 q = vTruck + dq*(0.022/max(abs(dq.x), 0.05)); float y_ = (q.y - 1.100)/0.572;
       w.rgb *= mix(0.05, 1.0, smoothstep(-0.006, 0.003, min(q.z - mix(-0.798, -0.312, y_), min(mix(0.430, 0.355, y_) - q.z, 1.672 - q.y)))); }

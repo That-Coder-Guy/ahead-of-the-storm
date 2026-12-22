@@ -9,6 +9,7 @@ import { SKY_LIB } from '../core/glsl.js';
 import { ATMOS_GLSL } from '../core/atmosphere.js';
 import { Pass } from '../core/pass.js';
 import { DENSITY_GLSL } from './density.js';
+import { IDLE_GLSL, CELL } from './lead.js';
 
 /** Direction and strength of the light that reaches cloud height: the sun until even the highest tops have lost it. */
 export const CLOUD_LIGHT_GLSL = /* glsl */`
@@ -18,24 +19,28 @@ float hg(float c, float g){ float g2 = g*g; return (1.0 - g2)/(4.0*PI*pow(max(1.
 vec3 skyView(vec3 d){ return textureLod(tSkyView, dirToUV(d), 0.0).rgb; }
 `;
 
-const FRAG = SKY_LIB + ATMOS_GLSL + DENSITY_GLSL + CLOUD_LIGHT_GLSL + /* glsl */`
+const FRAG = SKY_LIB + ATMOS_GLSL + DENSITY_GLSL + CLOUD_LIGHT_GLSL + IDLE_GLSL + /* glsl */`
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oAux; layout(location = 2) out vec4 oFlash;
-uniform float uDomePass, uPix, uFrame; uniform int uSteps; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
+uniform float uDomePass, uPix, uFrame; uniform int uSteps; uniform bool uFlashOn; uniform sampler2D tLead; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
 
 const float HAZE_H = 1500.0;                       /* scale height of the haze */
 vec3 aerial(float t, float y){ float k = max(y, 1.0)/HAZE_H; return exp(-uHaze*vec3(0.50, 0.47, 0.43)*t*(1.0 - exp(-k))/k); }
 
-/* optical depth toward the light. Short steps first (they carve the lumps), then long ones for the bulk of the storm */
-float lightTau(vec3 q, vec3 L, float lod, float jit, float anv){
-  float tau = 0.0, at = 0.0, seg = 70.0, dd; bool below = q.y < ANVIL_Y - 0.5*anv - 120.0;
-  gSkipAnvil = below ? 1.0 : 0.0;
-  for (int j = 0; j < 5; j++) {
-    vec3 p = q + L*(at + seg*(j < 2 ? 0.6 : 0.35 + 0.5*jit));   /* long steps are jittered, or their ends show as contours */
-    if (p.y > 15500.0 || p.y < 0.0) break;
-    tau += cloudSigma(p, max(lod, float(j) + 5.0), j < 1 ? 2 : j < 4 ? 1 : 0, dd)*seg;
-    at += seg; seg *= 2.75; if (tau > 60.0) break;
+/* optical depth toward the light. Short steps (they carve the lumps) and long ones for the bulk of the storm. The longest goes
+   first, because under the storm it alone settles the matter. up: distance to the surface from a point ho metres above */
+float lightTau(vec3 q, vec3 L, float lod, float jit, float anv, float ho, bool lit, out float up){
+  float tau = 0.0, at = 2247.66, seg = 4003.40, dd; bool below = q.y < ANVIL_Y - 0.5*anv - 120.0; up = 0.0;
+  for (int j = 5; j >= 0; j--) {
+    bool probe = j == 5;
+    vec3 p = probe ? q + vec3(0.0, ho, 0.0) : q + L*(at + seg*(j < 2 ? 0.6 : 0.35 + 0.5*jit));   /* long steps are jittered, or their ends show as contours */
+    if (probe || (p.y < 15500.0 && p.y > 0.0)) {
+      float sig = cloudSigma(p, probe ? lod + 1.0 : max(lod, float(j) + 5.0), probe || j < 1 ? 2 : j < 4 ? 1 : 0, dd);
+      if (probe) { up = dd; if (!lit) return 0.0; gSkipAnvil = below ? 1.0 : 0.0; continue; }
+      tau += sig*seg; if (tau > 60.0) break;
+    }
+    seg /= 2.75; at -= seg;
   }
-  gSkipAnvil = 0.0;
+  gSkipAnvil = 0.0; if (tau > 60.0) return tau;
   /* the anvil is thin compared with the last steps, which would hit or miss it at random: they leave it out and it is added (and any tower poking through) where the light crosses it */
   if (below) {
     float k = (ANVIL_Y - q.y)/max(L.y, 0.02);
@@ -54,9 +59,13 @@ float lightTau(vec3 q, vec3 L, float lod, float jit, float anv){
 float daylight(float s, float x, float front, float reach){ return max(max(exp(-max(s - front, 0.0)/reach), exp(-max(23500.0 - s, 0.0)/(reach*1.6))), exp(-max(x - SOUTH_X, 0.0)/(reach*1.2))); }
 
 void main(){
-  vec3 d;
+  vec3 d; float lead = 0.0;
   if (uDomePass > 0.5) d = uvToDir(vec2(vUv.x, 0.5 + 0.5*vUv.y));
-  else { vec2 ndc = (gl_FragCoord.xy + uJit)/uRayRes*2.0 - 1.0; d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); }
+  else {
+    if (idle(ivec2(gl_FragCoord.xy), uRayRes)) { /* what comes in from beyond the edge of the last frame has no past to live on */
+      vec4 p = uPrevVP*vec4(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp, 0.0); if (all(lessThan(abs(p.xy), vec2(0.98*p.w)))) discard;
+    }
+    lead = texelFetch(tLead, ivec2(gl_FragCoord.xy)/${CELL}, 0).r*1000.0; vec2 ndc = (gl_FragCoord.xy + uJit)/uRayRes*2.0 - 1.0; d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); }
   oCol = vec4(0.0, 0.0, 0.0, 1.0); oAux = vec4(200.0, 0.0, 0.0, 0.0); oFlash = vec4(0.0);
   if (d.y < -0.06) return;                          /* always behind the ground */
   d.y = max(d.y, 0.0015); d = normalize(d);
@@ -87,7 +96,8 @@ void main(){
   vec4 fxA = vec4(uFlashPos[0].x, uFlashPos[1].x, uFlashPos[2].x, uFlashPos[3].x) + uOrigin.x, fyA = vec4(uFlashPos[0].y, uFlashPos[1].y, uFlashPos[2].y, uFlashPos[3].y),
     fzA = uStorm.x - vec4(uFlashPos[0].z, uFlashPos[1].z, uFlashPos[2].z, uFlashPos[3].z);
 
-  float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), t = 60.0*jit, T = 1.0, wT = 0.0, wS = 0.0, bow = 0.0, last = 0.0; vec3 C = vec3(0.0);
+  float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), t = lead + 60.0*jit, k = CU_LOW - ro.y, tCu = k > 0.0 ? 2.0*k/(rd.y + sqrt(rd.y*rd.y + 3.14e-7*k)) : 0.0,   /* where it enters the cumulus layer */
+     T = 1.0, wT = 0.0, wS = 0.0, bow = 0.0, last = 0.0; vec3 C = vec3(0.0);
   for (int i = 0; i < 160; i++) {
     if (i >= uSteps || t > tEnd || T < 0.012) break;
     vec3 q = ro + rd*t; q.y += t*t*7.85e-8;         /* the earth curves away */
@@ -118,8 +128,8 @@ void main(){
         bow += T*(1.0 - exp(-sr*dt))*sunny;
       }
       if (sig > 0.0) {
-        float tau = lightTau(q, L, lod, fract(jit + float(i)*0.618), anv);
         vec3 E = uCloudE*lightAt(clamp(q.y*0.001, 0.05, 15.0), uCloudKey);
+        float du, ho = 110.0 + t*0.010, tau = lightTau(q, L, lod, fract(jit + float(i)*0.618), anv, ho, E.x > 1e-6, du);
         vec3 bt = exp(-tau*vec3(1.0, 0.30, 0.085));
         float powder = 1.0 - 0.55*exp(-tau*1.6 - lump*1.2);
         float ms = (bt.x*ph.x + bt.y*ph.y*0.8 + bt.z*ph.z*0.7)*powder*mix(1.75, 2.55, smoothstep(0.25, 0.7, lump));
@@ -128,7 +138,7 @@ void main(){
         float reach = mix(1.0, daylight(q.z, q.x, 300.0, 2600.0)*0.92 + 0.08, under*step(1.0, cover));
         float ao = mix(mix(0.40, 1.15, lump), 0.20 + 1.45*lump*lump + 0.25*lump, under*step(1.0, cover));
         /* does this bit of cloud face up or down? */
-        float du, ho = 110.0 + t*0.010; cloudSigma(q + vec3(0.0, ho, 0.0), lod + 1.0, 2, du); float up = smoothstep(-1.0, 0.9, du/ho);
+        float up = smoothstep(-1.0, 0.9, du/ho);
         up = mix(0.35, up, mix(0.55, 1.0, openTop));                    /* light under the anvil comes from everywhere */
         vec3 amb = (top*max(openTop, 0.22*exp(-cover/3500.0))*mix(0.15, 0.8, up) + (side*mix(0.13, 0.55, up) + ground*mix(0.45, 0.05, up))*reach)*ao;
         amb *= mix(1.0, mix(0.22, 0.95, smoothstep(-900.0, 7500.0, base)), 1.0 - openTop);   /* darkest at the base */
@@ -139,21 +149,24 @@ void main(){
       S = (S*sig + rainC*sr)/st;
       C += w*(S*Ta + mix(hazeC, hazeU*(sig > 0.0 ? 1.0 : 0.78), mix(0.55, 1.0, 1.0 - smoothstep(200.0, 3500.0, base))*smoothstep(500.0, 3000.0, cover + rain*3000.0))*(1.0 - Ta));
       /* lightning inside the cloud: diffusion falls off fast, crevices let more out than crowns */
+      if (uFlashOn) {
       vec4 r2 = (fxA - q.x)*(fxA - q.x) + (fyA - q.y)*(fyA - q.y)*1.3 + (fzA - q.z)*(fzA - q.z);
       vec4 fc = exp(-sqrt(r2)/2600.0)/(1.0 + r2/1.6e6)*mix(1.6, 0.7, lump)*2.6 + 0.004/(1.0 + r2/6.0e7);
       vec4 fr = 0.24/(1.0 + r2/6.0e6);
       oFlash += w*lum(Ta)*(fc*sig + fr*sr)/st;
+      }
       wT += w*t; wS += w; T *= 1.0 - a;
     }
-    t += dt*(0.9 + 0.2*jit);
+    dt *= 0.9 + 0.2*jit; if (q.y < CU_LOW && t + dt > tCu) { dt = max(tCu - t, fine); last = 0.0; }
+    t += dt;
   }
   if (T < 0.02) { C /= 1.0 - T; T = 0.0; }
   oCol = vec4(min(C, 500.0), T); oAux = vec4((wS > 1e-3 ? wT/wS : 200000.0)*0.001, bow, 0.0, 0.0);
 }`;
 
-export function createMarcher(ctx, shared) {
-  const local = { uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
-  const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local }, { mrt: true });
+export function createMarcher(ctx, shared, past) {
+  const local = { uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uFlashOn: { value: false }, tLead: { value: null }, uTurn: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
+  const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local, uPrevVP: past.uPrevVP, uAge: past.uAge }, { mrt: true });
   pass.material.name = 'sky-march';
   return { pass, uniforms: local };
 }

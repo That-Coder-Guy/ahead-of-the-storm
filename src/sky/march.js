@@ -19,7 +19,19 @@ float hg(float c, float g){ float g2 = g*g; return (1.0 - g2)/(4.0*PI*pow(max(1.
 vec3 skyView(vec3 d){ return textureLod(tSkyView, dirToUV(d), 0.0).rgb; }
 `;
 
+/* light that is the same for every ray. Worked out per vertex: the march is short of registers, and these take none */
+const VERT = SKY_LIB + ATMOS_GLSL + CLOUD_LIGHT_GLSL + /* glsl */`
+out vec2 vUv; flat out vec3 vTop, vGround, vDeep, vShade;
+void main(){
+  vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0);
+  vec3 top = skyView(vec3(0.0, 1.0, 0.0))*0.5 + (skyView(normalize(vec3(0.0, 0.5, 1.0))) + skyView(normalize(vec3(0.0, 0.5, -1.0))))*0.25; vTop = mix(top, vec3(lum(top)), 0.30);
+  vGround = domeRadiance(vec3(0.0, -1.0, 0.0), 5.0);
+  /* the little daylight that soaks through ten kilometres of storm, slightly green */
+  vDeep = (uCloudE*lightAt(9.0, uCloudKey)*max(uCloudKey.y, 0.0)/PI + vTop)*0.021*vec3(0.89, 1.03, 0.99) + vec3(0.00020, 0.00025, 0.00030);
+  vec3 shade = ambient(vec3(0.0, 1.0, 0.0)); vShade = mix(shade, vec3(lum(shade)), 0.45)*0.75;
+}`;
 const FRAG = SKY_LIB + ATMOS_GLSL + DENSITY_GLSL + CLOUD_LIGHT_GLSL + IDLE_GLSL + /* glsl */`
+flat in vec3 vTop, vGround, vDeep, vShade;
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oAux; layout(location = 2) out vec4 oFlash;
 uniform float uDomePass, uPix, uFrame; uniform float uSteps; uniform bool uFlashOn; uniform sampler2D tLead; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
 
@@ -64,21 +76,25 @@ float daylight(float s, float x, float front, float reach){ return max(max(exp(-
 
 /* the ray so far */
 vec3 C = vec3(0.0); float T = 1.0, wT = 0.0, wS = 0.0, bow = 0.0;
-vec3 side, ground, rainNear, deep, hazeC, hazeU, ph; vec4 fxA, fyA, fzA;
+vec3 side, rainNear, hazeC, ph;
 /* dt metres of cloud with light S coming out of it, and of rain */
 void add(vec3 q, float t, float dt, float sig, vec3 S, float rain, float strand, float base, float lump, float cover){
   float sr = rain*PRECIP_EXT, st = sig + sr, a = 1.0 - exp(-st*dt), w = T*a; vec3 Ta = aerial(t, q.y); S *= sig;
   if (sr > 0.0) {
     /* rain near us is the colour the ground fog has; far rain is lit by its own surroundings */
-    vec3 c = mix((deep*0.95 + side*0.070*daylight(q.z, q.x, 200.0, 2300.0) + ground*0.03)*vec3(0.80, 1.0, 1.05), rainNear*0.85, 1.0 - smoothstep(700.0, 3600.0, t))*strand;
+    vec3 c = mix((vDeep*0.95 + side*0.070*daylight(q.z, q.x, 200.0, 2300.0) + vGround*0.03)*vec3(0.80, 1.0, 1.05), rainNear*0.85, 1.0 - smoothstep(700.0, 3600.0, t))*strand;
     /* sun shining into it from behind us or beside it */
     float sunny = cloudShadow(vec3(q.x - uOrigin.x, q.y, uStorm.x - q.z));
     S += (mix(c, vec3(lum(c)), 0.4) + uKeyColor*sunny*(0.045 + 0.35*ph.y))*sr;
     bow += T*(1.0 - exp(-sr*dt))*sunny;
   }
   S /= st;
+  /* blue air in front of the dark underside would read as open sky: slate grey there, as the eye sees it */
+  vec3 hazeU = mix(hazeC, vec3(lum(hazeC)), 0.70)*vec3(0.52, 0.56, 0.585);
   C += w*(S*Ta + mix(hazeC, hazeU*(sig > 0.0 ? 1.0 : 0.78), mix(0.55, 1.0, 1.0 - smoothstep(200.0, 3500.0, base))*smoothstep(500.0, 3000.0, cover + rain*3000.0))*(1.0 - Ta));
   if (uFlashOn) { /* lightning inside the cloud: diffusion falls off fast, crevices let more out than crowns */
+    vec4 fxA = vec4(uFlashPos[0].x, uFlashPos[1].x, uFlashPos[2].x, uFlashPos[3].x) + uOrigin.x, fyA = vec4(uFlashPos[0].y, uFlashPos[1].y, uFlashPos[2].y, uFlashPos[3].y),
+      fzA = uStorm.x - vec4(uFlashPos[0].z, uFlashPos[1].z, uFlashPos[2].z, uFlashPos[3].z);
     vec4 r2 = (fxA - q.x)*(fxA - q.x) + (fyA - q.y)*(fyA - q.y)*1.3 + (fzA - q.z)*(fzA - q.z);
     vec4 fc = exp(-sqrt(r2)/2600.0)/(1.0 + r2/1.6e6)*mix(1.6, 0.7, lump)*2.6 + 0.004/(1.0 + r2/6.0e7);
     vec4 fr = 0.24/(1.0 + r2/6.0e6);
@@ -104,26 +120,16 @@ void main(){
   /* dual-lobe phase for three orders of scattering, each flatter and less attenuated than the last */
   ph = vec3(mix(hg(mu, 0.80), hg(mu, -0.20), 0.42), mix(hg(mu, 0.45), hg(mu, -0.12), 0.45), mix(hg(mu, 0.2), hg(mu, -0.05), 0.5));
   vec3 sky = skyView(d);
-  vec3 top = skyView(vec3(0.0, 1.0, 0.0))*0.5 + (skyView(normalize(vec3(0.0, 0.5, 1.0))) + skyView(normalize(vec3(0.0, 0.5, -1.0))))*0.25;
   /* faces we can see look back at us, so they are lit by the part of the sky behind the camera */
-  side = domeRadiance(normalize(vec3(-d.x, 0.30, -d.z)), 5.5); ground = domeRadiance(vec3(0.0, -1.0, 0.0), 5.0);
-  side = mix(side, vec3(lum(side)), 0.72); top = mix(top, vec3(lum(top)), 0.30);
-  rainNear = precipColor(d);
-  /* the little daylight that soaks through ten kilometres of storm, slightly green */
-  deep = (uCloudE*lightAt(9.0, uCloudKey)*max(uCloudKey.y, 0.0)/PI + top)*0.021*vec3(0.89, 1.03, 0.99) + vec3(0.00020, 0.00025, 0.00030);
-  rainNear = max(rainNear, deep*1.25);              /* rain scatters what little there is; without this the feedback through the dome dies out */
+  side = domeRadiance(normalize(vec3(-d.x, 0.30, -d.z)), 5.5); side = mix(side, vec3(lum(side)), 0.72);
+  rainNear = max(precipColor(d), vDeep*1.25);       /* rain scatters what little there is; without this the feedback through the dome dies out */
 
   /* haze under the storm is not sunlit */
   float jit = ign(gl_FragCoord.xy + 5.588238*mod(uFrame, 64.0));
   float lit = 0.0; for (int i = 0; i < 6; i++) { vec3 P = uCamPos + d*(2700.0*(float(i) + jit) + 200.0); P.y = min(P.y, 2500.0); lit += cloudShadow(P)*0.5; }
-  vec3 shade = ambient(vec3(0.0, 1.0, 0.0)); shade = min(mix(shade, vec3(lum(shade)), 0.45)*0.75, sky);
+  vec3 shade = min(vShade, sky);
   /* a twilight sky glows far beyond the storm, not in the air in front of it: only haze that sees the sun takes its colour */
   hazeC = mix(shade, mix(sky, vec3(lum(sky)), 0.5), lit/3.0*uAirLit);
-  /* blue air in front of the dark underside would read as open sky: slate grey there, as the eye sees it */
-  hazeU = mix(hazeC, vec3(lum(hazeC)), 0.70)*vec3(0.52, 0.56, 0.585);
-
-  fxA = vec4(uFlashPos[0].x, uFlashPos[1].x, uFlashPos[2].x, uFlashPos[3].x) + uOrigin.x; fyA = vec4(uFlashPos[0].y, uFlashPos[1].y, uFlashPos[2].y, uFlashPos[3].y);
-  fzA = uStorm.x - vec4(uFlashPos[0].z, uFlashPos[1].z, uFlashPos[2].z, uFlashPos[3].z);
 
   float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), t = lead.x + 60.0*jit, n = lead.y, served = 1.0, tau = 0.0, du = 0.0, last = 0.0;
   for (int i = 0; i < 160; i++) {
@@ -165,9 +171,9 @@ void main(){
     /* does this bit of cloud face up or down? */
     float up = smoothstep(-1.0, 0.9, du/ho);
     up = mix(0.35, up, mix(0.55, 1.0, openTop));                    /* light under the anvil comes from everywhere */
-    vec3 amb = (top*max(openTop, 0.22*exp(-cover/3500.0))*mix(0.15, 0.8, up) + (side*mix(0.13, 0.55, up) + ground*mix(0.45, 0.05, up))*reach)*ao;
+    vec3 amb = (vTop*max(openTop, 0.22*exp(-cover/3500.0))*mix(0.15, 0.8, up) + (side*mix(0.13, 0.55, up) + vGround*mix(0.45, 0.05, up))*reach)*ao;
     amb *= mix(1.0, mix(0.22, 0.95, smoothstep(-900.0, 7500.0, base)), 1.0 - openTop);   /* darkest at the base */
-    S = (E*ms + amb*mix(vec3(1.0), vec3(0.90, 1.01, 0.98), under*(1.0 - openTop))) + deep*(1.0 - openTop)*mix(0.5, 1.7, lump);
+    S = (E*ms + amb*mix(vec3(1.0), vec3(0.90, 1.01, 0.98), under*(1.0 - openTop))) + vDeep*(1.0 - openTop)*mix(0.5, 1.7, lump);
     S *= mix(1.0, mix(0.28, 1.0, smoothstep(-500.0, 0.0, base))*mix(0.75, 1.25, lump), step(1.0, cover));   /* the hollow underside of the shelf */
     if (dust > 0.0) S *= mix(vec3(1.0), vec3(0.62, 0.48, 0.34), dust);
     add(q, t, dt, sig, S, rain, strand, base, lump, cover);
@@ -180,6 +186,6 @@ void main(){
 export function createMarcher(ctx, shared, past) {
   const local = { uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uFlashOn: { value: false }, tLead: { value: null }, uTurn: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
   const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local, uPrevVP: past.uPrevVP, uAge: past.uAge }, { mrt: true });
-  pass.material.name = 'sky-march';
+  pass.material.name = 'sky-march'; pass.material.vertexShader = VERT;
   return { pass, uniforms: local };
 }

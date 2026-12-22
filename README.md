@@ -2,13 +2,15 @@
 
 A first-person driving game set on the mostly empty grass plains of Nebraska as a thunderstorm rolls in. It runs in the browser. Everything you see and hear is generated in code: there are no image, model or sound files in the game.
 
+**[Play it in your browser](https://that-coder-guy.github.io/ahead-of-the-storm/)**
+
 ![Driving toward the storm at 8:42 PM](screenshots/opening-drive.png)
 
 | Heavy rain | Night, with the optional tornado |
 |---|---|
 | ![Heavy rain on the windshield](screenshots/in-the-rain.png) | ![A moonlit tornado](screenshots/tornado-night.png) |
 
-## Run it
+## Run it locally
 
 You need [Node.js](https://nodejs.org) and an internet connection (three.js and the menu font load from public servers).
 
@@ -53,5 +55,5 @@ Gamepads and touch screens are supported in code but have not been tested on rea
 [ARCHITECTURE.md](ARCHITECTURE.md) explains the coordinates, rendering, storm model and modules. The test tools need `npm install` and Microsoft Edge; set `BROWSER_PATH` to use another Chromium browser.
 
 - `node tools/shot.mjs --out shots/a.png --q "tod=20&storm=6"` renders a screenshot and prints console errors
-- `node tools/smoke.mjs` plays the real game for a couple of minutes and reports errors and frame times
+- `node tools/smoke.mjs` plays the real game for a couple of minutes and reports errors and frame times; `node tools/smoke.mjs 30 <url>` does the same for a hosted copy
 - `node tools/preload.mjs` refreshes the preload list in `index.html` after adding or removing a source file

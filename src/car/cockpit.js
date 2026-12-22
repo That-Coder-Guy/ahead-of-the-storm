@@ -56,7 +56,7 @@ export async function create(ctx) {
 
   // ---- what the driver sees of all that. A wheel turns, so for it he may be anywhere around its axis
   const cull = !ctx.params.cam, views = [driverView(cabin.geometry, cabinMat, truck, { cull, order: -3 }), driverView(body.geometry, bodyMat, truck, { cull, order: -1 })];
-  const wheelSeen = new THREE.Mesh(new THREE.BufferGeometry(), cabinMat); wheelSeen.geometry.attributes = wheel.geometry.attributes; wheelSeen.geometry.setIndex(wheel.geometry.index); wheelSeen.matrixAutoUpdate = wheelSeen.frustumCulled = false; wheelSeen.matrix = wheel.matrix; wheelSeen.renderOrder = -4; truck.add(wheelSeen); wheel.layers.set(31);
+  const wheelSeen = new THREE.Mesh(new THREE.BufferGeometry(), cabinMat); wheelSeen.geometry.attributes = wheel.geometry.attributes; wheelSeen.geometry.setIndex(wheel.geometry.index); wheelSeen.matrixAutoUpdate = wheelSeen.frustumCulled = false; wheelSeen.matrix = wheel.matrix; wheelSeen.renderOrder = -4; truck.add(wheelSeen); wheel.layers.disable(LAYER.MAIN);
   if (cull) { const e = new THREE.Vector3(...EYE).applyMatrix4(wheelM.clone().invert()), r = Math.hypot(e.x, e.y); wheelSeen.geometry.setIndex(new THREE.BufferAttribute(facingOnly(wheel.geometry, Array.from({ length: 48 }, (_, i) => [Math.cos(i / 48 * 2 * Math.PI) * r, Math.sin(i / 48 * 2 * Math.PI) * r, e.z]), [0.33, 0.33, 0.26]), 1)); }
   ctx.pipeline.occlude(views.flatMap(v => v.meshes));
 

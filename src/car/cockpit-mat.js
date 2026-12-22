@@ -76,19 +76,11 @@ const CABIN_VWORLD = /* glsl */`
     vE = mix(vec3(lum(E)), E, 0.68); vD = D/dl; vOpen = o; vB = texelFetch(tCabLight, ivec2(8, 0), 0).rgb; vCloud = cloudShadow(wp.xyz); }
 #endif`;
 
-/* Work the shared lighting does for nothing here: a shadow lookup where the surface faces away from the sun, and the truck's own
-   headlights, whose light starts ahead of everything in this scene. */
-const NEEDLESS = /* glsl */`
-float litSide(vec3 P, vec3 N){ return dot(N, uKeyDir) > 0.0 ? shadowMaps(P, N) : 0.0; }
-vec3 noLamp(out vec3 L){ L = vec3(0.0); return vec3(0.0); }
-#define shadowMaps(P, N) litSide(P, N)
-#define headlightAt(P, i, L) noLamp(L)
-`;
 // Reflections: which window does the mirror ray leave through? Everything else is dim interior.
 const CABIN_AMBIENT = /* glsl */`
 ${PARS}
 varying vec3 vE, vD, vT, vB; varying float vOpen, vCloud;
-vec3 gN0; float gAO, gSO;   /* unperturbed normal, diffuse and specular visibility, set in the surface hook */
+vec3 gN0; float gSpec = 1.0;   /* unperturbed normal, a share of the reflections; set in the surface hook */
 float rectMask(vec2 p, vec2 lo, vec2 hi, float s){ vec2 a = smoothstep(lo - s, lo + s, p), b = 1.0 - smoothstep(hi - s, hi + s, p); return a.x*a.y*b.x*b.y; }
 float windowMask(vec3 p, vec3 d, float rough){
   float m = 0.0, w = 0.012 + rough*0.22;
@@ -100,15 +92,14 @@ float windowMask(vec3 p, vec3 d, float rough){
 }
 vec3 ambientDiffuse(vec3 P, vec3 N){
   float k = 1.0 + 1.25*dot(N - gN0, vD);                        /* relief shades against the main light direction */
-  return (vE*max(k, 0.15) + vB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(2.3, 1.0, uNight)/gAO;     /* a driver's eyes open up to the shade in here more than one exposure can */
+  return (vE*max(k, 0.15) + vB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(2.3, 1.0, uNight);     /* a driver's eyes open up to the shade in here more than one exposure can */
 }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){
   vec3 rt = normalize(mat3(uTruckInv)*R); float m = windowMask(vT, rt, rough); float vis = sat(vOpen*5.0 + 0.1);
   /* window glass and a camera balanced for the interior take the edge off a deep blue sky */
   vec3 sky = m > 0.004 ? domeRadiance(R, 0.8 + rough*7.0) : vec3(0.0); if (rt.z < 0.0) sky += beamGlow()*0.6*smoothstep(0.12, -0.22, rt.y);
-  sky = mix(vec3(lum(sky)), sky, 0.62); return mix(vB*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis)/gSO;
+  sky = mix(vec3(lum(sky)), sky, 0.62); return mix(vB*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
 }
-${NEEDLESS}#define cloudShadow(P) vCloud
 `;
 
 const CABIN_FRAG = /* glsl */`
@@ -127,6 +118,18 @@ float detailNormal(vec3 p, inout vec3 n, float layer, float amount, inout float 
 ${SPEC_AA}`;
 // Glow from the instrument panel and the radio on whatever faces them, and another driver's headlights sweeping through the windows.
 const SPILL = /* glsl */`
+/* how much of the reflections a hemisphere this closed leaves */
+float glossOpen(float ao, float rough, float NoV){ return sat(pow(NoV + ao, exp2(-16.0*rough - 1.0)) - 1.0 + ao); }
+/* shadeSurface() without what does nothing in here: vOpen already dims the light through the windows, so no second occlusion, and the truck's
+   own headlights start ahead of everything in this scene */
+vec3 shadeCabin(Surface s, vec3 P, vec3 V){
+  vec3 N = s.normal, c = s.albedo*(1.0 - s.metalness), F0 = mix(vec3(0.04*s.specular), s.albedo, s.metalness); float NoV = max(abs(dot(N, V)), 1e-3);
+  vec3 eb = envBRDF(F0, s.roughness, NoV); vec3 col = c*ambientDiffuse(P, N);
+  if (gSpec > 0.0) col += ambientSpecular(P, reflect(-V, N), s.roughness)*eb*gSpec;
+  if (dot(N, uKeyDir) > 0.0) { float sh = shadowMaps(P, N)*vCloud; if (sh > 0.0) col += directLight(s, V, uKeyDir, uKeyColor*sh); }
+  if (dot(uFlashI, vec4(1.0)) > 0.0) col += (c/PI + eb*0.25)*flashInCab(P, N)*s.ao;
+  return col;
+}
 vec3 instrumentSpill(vec3 p, vec3 n){
   if (uCabinLight <= 0.0) return vec3(0.0);
   vec3 c = vec3(-0.40, 1.145, -0.675) - p; float r2 = dot(c, c); vec3 d = c*inversesqrt(r2);
@@ -156,8 +159,7 @@ const CABIN_SURFACE = /* glsl */`
   float up = sat((mat3(uTruckInv)*s.normal).y); float du = vCol.a*up*up*(0.55 + 0.5*smoothstep(0.30, 0.80, big))*(1.15 - 0.5*cav);
   s.albedo = mix(s.albedo, vec3(0.25, 0.225, 0.185), du*0.20); s.roughness = mix(s.roughness, 0.95, du*0.6);
   float NoV0 = max(abs(dot(s.normal, V)), 1e-3);
-  s.ao = clamp(vOpen, 0.02, 1.0); gAO = s.ao;
-  gSO = max(sat(pow(NoV0 + s.ao, exp2(-16.0*s.roughness - 1.0)) - 1.0 + s.ao), 0.02);
+  s.ao = clamp(vOpen, 0.02, 1.0); float gloss = glossOpen(s.ao, s.roughness, NoV0);
   s.emissive = s.albedo*(1.0 - 0.75*s.metalness)*instrumentSpill(vT, mat3(uTruckInv)*s.normal) + oncoming(P, s.normal, V, s.albedo, s.metalness, s.roughness);
 `;
 
@@ -166,13 +168,22 @@ export function createCabinMaterial(extra = {}) {
   return createWorldMaterial({
     name: 'cabin', cabin: true, fog: false, uniforms: { ...C, ...(extra.uniforms || {}) }, ambient: CABIN_AMBIENT,
     vertexPars: CABIN_VERT + (extra.vertexPars || ''), vertexLocal: extra.vertexLocal, vertexWorld: CABIN_VWORLD + (extra.vertexWorld || ''),
-    fragmentPars: '#ifndef DEPTH_ONLY\n' + CABIN_FRAG + SPILL + (extra.fragmentPars || '') + '\n#endif', surface: CABIN_SURFACE + (extra.surface || ''), afterLight: extra.afterLight, side: extra.side, defines: extra.defines,
+    fragmentPars: '#ifndef DEPTH_ONLY\n' + CABIN_FRAG + SPILL + (extra.fragmentPars || '') + '\n#endif', unlit: true,
+    surface: CABIN_SURFACE + (extra.surface || '') + /* only the most closed-in corners lose their shine */ `gSpec *= ${extra.surface ? 'glossOpen(s.ao, s.roughness, NoV0)' : 'gloss'}/max(gloss, 0.02); s.emissive += shadeCabin(s, P, V);`, afterLight: extra.afterLight, side: extra.side, defines: extra.defines,
   });
 }
 
 /** The load bed, truck space: inner faces of the four walls and the floor. Shared by the builder and the shader's occlusion. */
 export const BED = { x: 0.862, z0: 0.800, z1: 2.672, floor: 0.778, rim: 1.236 };
 const g = x => x.toFixed(3);
+/* Work the shared lighting does for nothing here: a shadow lookup where the surface faces away from the sun, and the truck's own
+   headlights, whose light starts ahead of everything in this scene. */
+const NEEDLESS = /* glsl */`
+float litSide(vec3 P, vec3 N){ return dot(N, uKeyDir) > 0.0 ? shadowMaps(P, N) : 0.0; }
+vec3 noLamp(out vec3 L){ L = vec3(0.0); return vec3(0.0); }
+#define shadowMaps(P, N) litSide(P, N)
+#define headlightAt(P, i, L) noLamp(L)
+`;
 /** Light reaching the inside of the bed is worked out from its box shape: sky left over between the walls, and the walls' own shade. */
 const BODY_AMBIENT = /* glsl */`
 float gCoat = 1.0, gBed = 0.0, gSun = 1.0;                        /* share of the mirrored sky kept, inside the bed, sun past the bed walls; set in the surface hook */

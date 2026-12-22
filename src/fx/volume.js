@@ -31,10 +31,18 @@ void main(){
   vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0);
   vSky = ambient(vec3(0.,1.,0.)); vGround = terrainHeight(uCam.xz); vBeamUp = cross(normalize(cross(uHeadDir, vec3(0.,1.,0.))), uHeadDir);
 }`;
+// 1 in the mask: nothing this texel could contribute to is in sight. uRect: NDC rectangle covered by a tile (min, max)
+const MASKED = /* glsl */`
+uniform vec4 uRect;
+#ifdef MASK
+uniform sampler2D tMask; bool masked(vec2 ndc){ return textureLod(tMask, ndc*0.5 + 0.5, 0.0).r > 0.5; }
+#else
+bool masked(vec2 ndc){ return false; }
+#endif
+`;
 const MARCH = SKY_LIB + LOBE_GLSL + VIEW + /* glsl */`
-uniform sampler3D tNoise3; uniform sampler2D tMask;
-flat varying vec3 vSky, vBeamUp; flat varying float vGround;
-uniform vec4 uRect;                                 /* NDC rectangle covered by a tile: min, max */
+uniform sampler3D tNoise3;
+${MASKED}flat varying vec3 vSky, vBeamUp; flat varying float vGround;
 uniform vec2 uTiles; uniform float uCuts[${SLICES + 1}];
 uniform vec4 uAmount;                               /* dust, rain, fog, frame jitter */
 uniform vec3 uCurtainOff, uFogOff;
@@ -80,9 +88,7 @@ void main(){
   vec3 d = uFwd + ndc.x*uRight + ndc.y*uUp; float len = length(d); vec3 dir = d/len;
   float a = uCuts[i], b = uCuts[i + 1];
   gl_FragColor = vec4(0.0);
-#ifdef MASKED
-  if (textureLod(tMask, ndc*0.5 + 0.5, 0.0).r > 0.5) return;
-#endif
+  if (masked(ndc)) return;
   bool wetAir = uAmount.y + uAmount.z > 0.001;
   /* clip to the storm slab (when only dust is about), to the top of the layer and to the ground */
   if (!wetAir) {
@@ -161,20 +167,22 @@ void main(){
 }`;
 
 // 3×3 tent inside each tile: dissolves the sampling dither
-const BLUR = /* glsl */`uniform sampler2D tSrc; uniform vec2 uTiles;
+const BLUR = MASKED + /* glsl */`uniform sampler2D tSrc; uniform vec2 uTiles;
 void main(){
+  gl_FragColor = vec4(0.0); if (masked(mix(uRect.xy, uRect.zw, fract(vUv*uTiles)))) return;
   vec2 px = 1.0/vec2(textureSize(tSrc, 0)), c = floor(vUv*uTiles)/uTiles, lo = c + 0.5*px, hi = c + 1.0/uTiles - 0.5*px; vec4 s = vec4(0.0);
   for (int j = -1; j <= 1; j += 2) for (int i = -1; i <= 1; i += 2) s += textureLod(tSrc, clamp(vUv + vec2(float(i), float(j))*0.75*px, lo, hi), 0.0);
   gl_FragColor = s*0.25;
 }`;
 // each slab together with everything in front of it
-const SUM = /* glsl */`uniform sampler2D tSrc;
+const SUM = MASKED + /* glsl */`uniform sampler2D tSrc;
 void main(){
   ivec2 px = ivec2(gl_FragCoord.xy), tile = textureSize(tSrc, 0)/ivec2(${COLS}, ${ROWS}), cell = px/tile; px -= cell*tile; vec4 s = vec4(0.0);
+  gl_FragColor = s; if (masked(mix(uRect.xy, uRect.zw, (vec2(px) + 0.5)/vec2(tile)))) return;
   for (int i = cell.x + cell.y*${COLS}; i >= 0; i--) { vec4 c = texelFetch(tSrc, px + ivec2(i % ${COLS}, i/${COLS})*tile, 0); s = c + s*(1.0 - c.a); }
   gl_FragColor = s;
 }`;
-// 1 where a texel, its blur and its filtering all end up behind the cab
+// where a texel, its blur and its filtering all end up behind the cab
 const MASK = /* glsl */`uniform sampler2D tHidden; uniform vec2 uReach;
 void main(){
   float m = 1.0; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) m = min(m, textureLod(tHidden, vUv + vec2(float(i), float(j))*0.5*uReach, 0.0).r);
@@ -216,9 +224,9 @@ export function createVolume(ctx, noise3) {
       { ...PREMULTIPLIED, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }), ORDER.VOLUME);
     mesh.layers.set(layer); mesh.visible = false;
     return { un, raw, soft, sum, slabs, count, mesh, pass: null, near: march('volume-march', steps), far: march('volume-march-far', 26),
-      blur: new Pass(BLUR, { tSrc: u(raw.texture), uTiles: un.uTiles }, { name: 'volume-blur' }), add: new Pass(SUM, { tSrc: u(soft.texture) }, { name: 'volume-sum' }) };
+      blur: new Pass(BLUR, { ...un, tSrc: u(raw.texture) }, { name: 'volume-blur', defines }), add: new Pass(SUM, { ...un, tSrc: u(soft.texture) }, { name: 'volume-sum', defines }) };
   };
-  const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASKED: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {});
+  const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASK: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {});
   /** Fill the slabs of one view, which is about to be drawn into `target`. */
   function render(v, target) {
     if (!v.mesh.visible) return; const r = ctx.renderer, once = v.count.value > 1 && !!target?.stencilBuffer;

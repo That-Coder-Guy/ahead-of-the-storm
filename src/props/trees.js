@@ -209,7 +209,7 @@ function bake(ctx, geos, atlas) {
 
 /** pause: awaited between the slow steps so that the page can breathe while loading */
 export async function createTrees(ctx, { near = [150, 185] } = {}, pause) {
-  const atlas = leafAtlas(ctx.quality.name === 'low' ? 512 : 1024), geos = []; for (const t of TREES) { await pause(); geos.push(t.make()); }
+  await pause(); const atlas = leafAtlas(ctx.quality.name === 'low' ? 512 : 1024), geos = []; for (const t of TREES) { await pause(); geos.push(t.make()); }
   await pause(); const b = bake(ctx, geos, atlas), msaa = ctx.quality.msaa > 0;
   const cols = TREES.flatMap(t => [new THREE.Vector3(...t.leaf), new THREE.Vector3(...t.bark)]);
   const card = new THREE.BufferGeometry(); card.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3)); card.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); card.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); card.setIndex([0, 1, 2, 0, 2, 3]); card.computeBoundingSphere();

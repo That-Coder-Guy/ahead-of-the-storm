@@ -29,12 +29,17 @@ void main(){
   float px = pixelAt(dist), dia = uDia[L]*(0.75 + 0.6*fract(aSeed.w*3.7));
   float width = max(dia, px*1.15);
   vec3 side = cross(normalize(tail + vec3(1e-4)), V); side = normalize(side + vec3(1e-4, 0.0, 0.0));
-  vec3 W = mix(A, B, position.y) + side*position.x*width*0.5;
-  W += normalize(tail + vec3(1e-4))*(position.y - 0.5)*width;       /* seen end-on it is still a dot, not nothing */
+  vec3 axis = tail + normalize(tail + vec3(1e-4))*width;            /* seen end-on it is still a dot, not nothing */
+  float streak = length(tail - V*dot(tail, V));                     /* apparent length */
+  vec2 q = position.xy;                                             /* across −1…1, along 0…1 */
+#ifdef COVERAGE
+  /* one big triangle around the streak, with room for whole pixels (see the fragment shader) */
+  q = vec2(q.x*(1.0 + 1.8*px/width), 0.5 + (q.y - 0.5)*(1.0 + min(1.8*px/(streak + 0.2*width), 6.0)));
+#endif
+  vec3 W = P + axis*(q.y - 0.5) + side*q.x*width*0.5;
   gl_Position = projectionMatrix*(viewMatrix*vec4(W, 1.0));
 
   vec3 edge = 1.0 - smoothstep(0.38, 0.5, abs(rel)/box);
-  float streak = length(tail - V*dot(tail, V));                     /* apparent length */
   /* A drop covers dia/streak of the exposure. Raised to a gentler power: the eye integrates less than the arithmetic says */
   float cover = pow(clamp(dia/(streak + dia), 0.0, 1.0), 0.62)*(dia/width);
   float near = smoothstep(0.9, 2.6, dist);
@@ -46,23 +51,32 @@ void main(){
   light += flashIrradiance(P, vec3(0.,1.,0.))*0.32;
   light += uKeyColor*cloudShadow(P)*0.035*min(lobe(dot(V, uKeyDir), 0.75), 14.0);
   if (uHeadlight > 0.001) { vec3 L0, L1; vec3 E = headlightAt(P, 0, L0) + headlightAt(P, 1, L1); light += E*(0.40/(1.0 + 0.45*E.r))*E.r/(E.r + 0.10); }
-  a = min(a, 0.55); vCol = vec4(light*a, a); vQ = position.xy;
+  a = min(a, 0.55); vCol = vec4(light*a, a); vQ = q;
 }`;
+// Blending into a multisampled picture is cheap for pixels covered whole and dear for the rest, and a streak is only a pixel or
+// two wide. So with MSAA the triangle is larger than the streak and the share of the pixel it covers is worked out here.
 const FRAG = /* glsl */`
 varying vec4 vCol; varying vec2 vQ;
-void main(){ float e = max(1.0 - vQ.x*vQ.x, 0.0), /* MSAA can extrapolate past the edge */
-     l = smoothstep(0.0, 0.3, vQ.y)*smoothstep(1.0, 0.7, vQ.y); gl_FragColor = vCol*(e*l*1.35); }`;
+void main(){
+  float e = 1.0 - vQ.x*vQ.x; if (min(e, min(vQ.y, 1.0 - vQ.y)) <= 0.0) discard;
+#ifdef COVERAGE
+  vec2 h = 1.0/max(vec2(length(vec2(dFdx(vQ.x), dFdy(vQ.x))), 2.0*length(vec2(dFdx(vQ.y), dFdy(vQ.y)))), 1e-4), c = vec2(vQ.x, vQ.y*2.0 - 1.0)*h;  /* half size and place in pixels */
+  vec2 k = clamp(min(c + 0.5, h) - max(c - 0.5, -h), 0.0, 1.0); e *= k.x*k.y;
+#endif
+  gl_FragColor = vCol*(e*smoothstep(0.0, 0.3, vQ.y)*smoothstep(1.0, 0.7, vQ.y)*1.35);
+}`;
 
 export function createRain(ctx, env) {
   const n = Math.round(COUNT * ctx.quality.rain), layer = new Float32Array(n);
   for (let i = 0; i < n; i++) { const r = (i * 0.618034) % 1; layer[i] = r < LAYERS[0].share ? 0 : r < LAYERS[0].share + LAYERS[1].share ? 1 : 2; } // any prefix has the right mix
   const g = quadGeometry(0, { aSeed: [4, randoms(n, 4, 1)], aLayer: [1, layer] });
+  const whole = ctx.quality.msaa > 0; if (whole) { g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 3, 0, 0, -1, 2, 0]), 3)); g.setIndex([0, 1, 2]); }
   const V = () => LAYERS.map(() => new THREE.Vector3()), u = value => ({ value });
   const un = {
     uBox: u(LAYERS.map(l => new THREE.Vector3(...l.box))), uOff: u(V()), uVel: u(V()), uDia: u(LAYERS.map(l => l.d)),
     uExposure: u(1 / 60), uSlant: u(1), uCamVel: u(new THREE.Vector3()), uTruckInv: env.uTruckInv,
   };
-  const mesh = addMesh(ctx, g, fxMaterial('rain', un, VERT, FRAG, PREMULTIPLIED), ORDER.RAIN);
+  const mesh = addMesh(ctx, g, fxMaterial('rain', un, VERT, FRAG, { ...PREMULTIPLIED, defines: whole ? { COVERAGE: '' } : {} }), ORDER.RAIN);
   const travelled = LAYERS.map(() => [0, 0, 0]);
   return {
     mesh,

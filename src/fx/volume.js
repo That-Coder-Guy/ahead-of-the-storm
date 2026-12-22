@@ -16,13 +16,15 @@
 import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
 import { SKY_LIB } from '../core/glsl.js';
+import { terrainHeight } from '../core/world.js';
 import { LAYER } from '../core/pipeline.js';
 import { Pass, makeRT } from '../core/pass.js';
 import { fxMaterial, addMesh, PREMULTIPLIED, ORDER, LOBE_GLSL, mod, sstep } from './common.js';
 
 const SLICES = 8, COLS = 4, ROWS = 2;
 const NEAR_CUTS = [0.65, 9, 20, 38, 70, 130, 260, 560, 2000];
-const DUST_TOP = 360, FRONT_LEAD = 440;             // tallest dust; how far ahead (m) of the gust front the wall can reach
+const DUST_TOP = 360, FRONT_LEAD = 440, BACK = 1900;   // tallest dust; how far (m) ahead of and behind the gust front it can be
+const GRAIN = 6;                                    // the far wall is drawn with texels of this many metres, but of one to two pixels
 const CURTAIN = 160, CURTAIN_Y = 96, FOG_CELL = 256;  // the drifting noise repeats after this many metres
 
 const VIEW = 'uniform vec3 uCam, uRight, uUp, uFwd;               /* right and up are scaled by tan(half fov) */\n';
@@ -33,7 +35,7 @@ void main(){
   vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0);
   vSky = ambient(vec3(0.,1.,0.)); vGround = terrainHeight(uCam.xz); vBeamUp = cross(normalize(cross(uHeadDir, vec3(0.,1.,0.))), uHeadDir);
 }`;
-const MARCH = SKY_LIB + LOBE_GLSL + VIEW + /* glsl */`
+const DUST = SKY_LIB + LOBE_GLSL + VIEW + /* glsl */`
 uniform sampler3D tNoise3; uniform sampler2D tMask;
 uniform vec4 uRect;                                 /* NDC rectangle covered by a tile: min, max */
 flat varying vec3 vSky, vBeamUp; flat varying float vGround;
@@ -47,9 +49,10 @@ float dustDensity(vec3 q, bool fine, out float crease){
   float t = uStorm.w;
   /* the head rolls: air rises up the leading face and is thrown back over the top */
   vec3 a = vec3(q.x + 2.0*t, q.y - 5.0*t, q.z)/vec3(640.0, 420.0, 640.0);
+  float lobes = textureLod(tNoise, vec2(q.x/2600.0, 0.37 + t*0.0006), 0.0).r, e = q.z + ${FRONT_LEAD}.0 - 120.0 - (lobes - 0.5)*330.0;
+  if (q.y > (185.0 + 190.0*lobes)*mix(1.0, 0.42, smoothstep(150.0, 1100.0, e - 218.0))) return 0.0;   /* above the top worked out below, whatever lo is (lo.g stays under 0.93) */
   vec2 lo = textureLod(tNoise3, a + vec3(0.13, 0.4, 0.0), 0.0).rg;
-  float lobes = textureLod(tNoise, vec2(q.x/2600.0, 0.37 + t*0.0006), 0.0).r;
-  float e = q.z + ${FRONT_LEAD}.0 - 120.0 - (lobes - 0.5)*330.0 + (lo.r - 0.5)*300.0 + (lo.g - 0.45)*150.0;
+  e += (lo.r - 0.5)*300.0 + (lo.g - 0.45)*150.0;
   float top = (95.0 + 190.0*lobes + 170.0*(lo.g - 0.4))*mix(1.0, 0.42, smoothstep(150.0, 1100.0, e));
   e -= max(q.y - top*0.45, 0.0)*0.9;                /* the top leans back */
   if (e < 0.0 || q.y > top) return 0.0;
@@ -61,7 +64,56 @@ float dustDensity(vec3 q, bool fine, out float crease){
   }
   return d*0.0100*(0.35 + 1.3*lo.r);
 }
+/* light on the dust. What all of a ray shares: */
+vec3 gUp, gBack, gSun, gL3; float gRoof, gLobe;
+void dustLight(vec3 dir, float under){
+  /* light that has bounced about inside thick dust loses much of its own colour; the dust's takes over */
+  gUp = mix(vec3(lum(vSky)), vSky, 0.6); gBack = ambient(normalize(vec3(-dir.x, 0.05, -dir.z))); gBack = mix(vec3(lum(gBack)), gBack, 0.6); gSun = mix(vec3(lum(uKeyColor)), uKeyColor, 0.65);
+  gRoof = mix(0.76, 1.0, under);                    /* the shelf overhead hides half the sky from the dust */
+  /* where most light comes from: the sun if it reaches the dust, otherwise the open sky ahead of the storm */
+  gL3 = normalize(mix(vec3(0.15, 0.75, 0.65), vec3(uKeyDir.x, max(uKeyDir.y, 0.15), uKeyDir.z), sat(lum(uKeyColor*under)/(lum(uKeyColor*under) + 4.0*lum(gUp) + 1e-6))));
+  gLobe = 0.55 + 0.16*min(lobe(dot(dir, uKeyDir), 0.55), 5.0);
+}
+/* and what is thrown back at one place. The directional derivative of density towards the light gives the billows their shape */
+vec3 dustGlow(vec3 q, vec3 p, float crease, vec3 flash){
+  float cr, d = uAmount.x*dustDensity(q + vec3(gL3.x, gL3.y, -gL3.z)*45.0, true, cr);
+  float shade = exp(-d*170.0)*(0.45 + 0.55*crease), ao = mix(0.68, 1.0, smoothstep(0.0, 150.0, q.y));
+  return vec3(0.73, 0.52, 0.31)*((gUp*0.70 + gBack*0.55)*gRoof*ao*(0.42 + 0.72*shade) + gSun*cloudShadow(p)*(0.10 + 0.40*shade)*gLobe + flash*0.085*(0.25 + 1.0*shade));
+}
+/* dust and the air between us and it: light, 1 − transmittance, and w, the distance of the dust weighted by how much of it is seen */
+vec4 throughAir(vec3 dir, vec3 acc, float T, float dist, vec3 up){
+  vec3 Th = exp(-uHaze*dist); acc = acc*Th + mix(hazeColor(dir), up, 0.75)*(1.0 - Th)*(1.0 - T);   /* the wall stands in front of the bright horizon the dome knows about */
+  float tau = dist > 150.0 ? precipTau(uCam, uCam + dir*dist) : 0.0; if (tau > 0.001) { float k = exp(-tau); acc = acc*k; T = 1.0 - (1.0 - T)*k; }   /* rain only matters when the wall is seen from behind, through the storm */
+  return vec4(acc, 1.0 - T);
+}
+`;
 
+// Nothing but the wall, far away: one slab. Its smallest billows are some metres wide, so the picture is kept only as fine as that
+// (see aim), and a ray ends where the dust has swallowed it, mostly a few steps in.
+const FAR = DUST + /* glsl */`
+void main(){
+  vec2 ndc = mix(uRect.xy, uRect.zw, vUv);
+  gl_FragColor = vec4(0.0);
+#ifdef MASK
+  if (textureLod(tMask, ndc*0.5 + 0.5, 0.0).r > 0.5) return;   /* nothing this texel could contribute to is in sight */
+#endif
+  vec3 d = uFwd + ndc.x*uRight + ndc.y*uUp; float len = length(d); vec3 dir = d/len;
+  float s0 = stormS(uCam.xz), k = abs(d.z) < 1e-4 ? 1e-4 : -d.z, ta = (-${FRONT_LEAD}.0 - s0)/k, tb = (${BACK}.0 - s0)/k, a = max(uCuts[0], min(ta, tb)), b = max(ta, tb);    /* s = s0 + k t */
+  float top = vGround + ${DUST_TOP + 14}.0;
+  if (d.y > 1e-4) b = min(b, (top - uCam.y)/d.y); else if (uCam.y > top) a = max(a, (uCam.y - top)/max(-d.y, 1e-4));
+  b = min(b, a + 2600.0/len);
+  if (b <= a || uCam.y + d.y*a < terrainHeight(uCam.xz + d.xz*a) - 5.0 - 0.005*a) return;   /* a little lower than the picture will show: see COMPOSITE_VERT */
+  float gy = terrainHeight(uCam.xz + d.xz*(a + b)*0.5), steps = ceil((b - a)*len/65.0), dt = (b - a)/steps, ds = dt*len, j = fract(ign(gl_FragCoord.xy) + uAmount.w), T = 1.0, dist = 0.0;
+  vec3 mid = uCam + d*mix(a, b, 0.5), flash = flashIrradiance(mid, vec3(0.,1.,0.)), acc = vec3(0.0); dustLight(dir, cloudShadow(mid));
+  for (float n = 0.0; n < steps && T > 0.01; n++) {
+    float t = a + (n + j)*dt, crease; vec3 p = uCam + d*t, q = vec3(p.x + uOrigin.x, p.y - gy, stormS(p.xz));
+    float ext = uAmount.x*dustDensity(q, true, crease); if (ext <= 1e-6) continue;
+    float w = T*(1.0 - exp(-ext*ds)); acc += w*dustGlow(q, p, crease, flash); dist += w*t*len; T -= w;
+  }
+  float w = 1.0 - T; if (w > 1e-4) gl_FragColor = T > 0.01 ? throughAir(dir, acc, T, dist/w, gUp) : throughAir(dir, acc/w, 0.0, dist/w, gUp);
+}`;
+
+const NEAR = DUST + /* glsl */`
 /* ---- drifting water: rain curtains (thick sheets seen as veils) and ground fog */
 float curtainDensity(vec3 p, float h){
   vec3 q = vec3(p.x, h, p.z) + uCurtainOff;
@@ -89,7 +141,7 @@ void main(){
   /* clip to the storm slab (when only dust is about), to the top of the layer and to the ground */
   if (!wetAir) {
     float s0 = stormS(uCam.xz), k = abs(d.z) < 1e-4 ? 1e-4 : -d.z;    /* s = s0 + k t */
-    float ta = (-${FRONT_LEAD}.0 - s0)/k, tb = (1900.0 - s0)/k;
+    float ta = (-${FRONT_LEAD}.0 - s0)/k, tb = (${BACK}.0 - s0)/k;
     a = max(a, min(ta, tb)); b = min(b, max(ta, tb));
   }
   float gc = vGround, top = gc + 14.0 + (uAmount.x > 0.001 ? ${DUST_TOP}.0 : 60.0);
@@ -104,31 +156,18 @@ void main(){
   float dt = (b - a)/float(STEPS), ds = dt*len;
   float mu = dot(dir, uKeyDir);
   vec3 mid = uCam + d*mix(a, b, 0.5);
-  /* light that has bounced about inside thick dust loses much of its own colour; the dust's takes over */
-  vec3 up = mix(vec3(lum(vSky)), vSky, 0.6), back = vec3(0.0), sun = vec3(0.0), L3 = vec3(0.0);
-  float under = cloudShadow(mid), roof = 1.0;
-  vec3 key = uKeyColor*under, flash = flashIrradiance(mid, vec3(0.,1.,0.));
-  if (uAmount.x > 0.001) {
-    back = ambient(normalize(vec3(-dir.x, 0.05, -dir.z))); back = mix(vec3(lum(back)), back, 0.6); sun = mix(vec3(lum(uKeyColor)), uKeyColor, 0.65);
-    roof = mix(0.76, 1.0, under);                   /* the shelf overhead hides half the sky from the dust */
-    /* where most light comes from: the sun if it reaches the dust, otherwise the open sky ahead of the storm */
-    L3 = normalize(mix(vec3(0.15, 0.75, 0.65), vec3(uKeyDir.x, max(uKeyDir.y, 0.15), uKeyDir.z), sat(lum(key)/(lum(key) + 4.0*lum(up) + 1e-6))));
-  }
+  float under = cloudShadow(mid); vec3 key = uKeyColor*under, flash = flashIrradiance(mid, vec3(0.,1.,0.));
+  if (uAmount.x > 0.001) dustLight(dir, under);
   vec3 rainCol = wetAir ? precipColor(dir)*1.06 : vec3(0.0);
   vec3 acc = vec3(0.0); float T = 1.0, sDist = 0.0, w = 0.0;
   for (int n = 0; n < STEPS; n++) {
     float t = a + (float(n) + j)*dt; vec3 p = uCam + d*t; float h = p.y - gy;
     float sd = 0.0, sr = 0.0, sf = 0.0; vec3 e = vec3(0.0);
     if (uAmount.x > 0.001) {
-      vec3 q = vec3(p.x + uOrigin.x, h, stormS(p.xz)); float cr, cr1;
+      vec3 q = vec3(p.x + uOrigin.x, h, stormS(p.xz)); float cr;
       sd = uAmount.x*dustDensity(q, true, cr);
       if (a < 250.0) { float v = textureLod(tNoise3, (p + uCurtainOff).zyx/vec3(53.3333, 48.0, 40.0), 0.0).r; sd *= 0.12 + 1.75*smoothstep(0.34, 0.68, v); } /* gusts streaming past */
-      if (sd > 1e-6) {
-        /* light: directional derivative of density towards the sun gives the billows their shape */
-        float d1 = uAmount.x*dustDensity(q + vec3(L3.x, L3.y, -L3.z)*45.0, true, cr1);
-        float shade = exp(-d1*170.0)*(0.45 + 0.55*cr), ao = mix(0.68, 1.0, smoothstep(0.0, 150.0, h));
-        e += sd*vec3(0.73, 0.52, 0.31)*((up*0.70 + back*0.55)*roof*ao*(0.42 + 0.72*shade) + sun*cloudShadow(p)*(0.10 + 0.40*shade)*(0.55 + 0.16*min(lobe(mu, 0.55), 5.0)) + flash*0.085*(0.25 + 1.0*shade));
-      }
+      if (sd > 1e-6) e += sd*dustGlow(q, p, cr, flash);
     }
     if (wetAir) {
       sr = curtainDensity(p, h); sf = uAmount.z > 0.001 ? fogDensity(p, h) : 0.0;
@@ -152,21 +191,14 @@ void main(){
     } else for (int n = 0; n < 8; n++) { vec3 p = uCam + d*(a + (float(n) + j)*dq); vec3 e = headlightAt(p, 0, L0) + headlightAt(p, 1, L1); E += e*e.r/(e.r + 0.25); }   /* stray light outside the beam is too weak to matter */
     acc += E*dq*len*m*0.06;
   }
-  /* air between us and it. Rain attenuation only matters when the wall is seen from behind, through the storm */
-  if (w > 1e-4) {
-    float L = sDist/w; vec3 Th = exp(-uHaze*L); vec3 P = uCam + dir*L;
-    vec3 hazeCol = mix(hazeColor(dir), up, 0.75);   /* the wall stands in front of the bright horizon the dome knows about */
-    acc = acc*Th + hazeCol*(1.0 - Th)*(1.0 - T);
-    float tau = L > 150.0 ? precipTau(uCam, P) : 0.0; if (tau > 0.001) { float k = exp(-tau); acc = acc*k; T = 1.0 - (1.0 - T)*k; }
-  }
-  gl_FragColor = vec4(acc, 1.0 - T);
+  gl_FragColor = w > 1e-4 ? throughAir(dir, acc, T, sDist/w, mix(vec3(lum(vSky)), vSky, 0.6)) : vec4(acc, 1.0 - T);
 }`;
 
 // 3×3 tent inside each tile: dissolves the sampling dither
 const BLUR = /* glsl */`uniform sampler2D tSrc; uniform vec2 uTiles;
 void main(){
-  vec2 px = 1.0/vec2(textureSize(tSrc, 0)), c = floor(vUv*uTiles)/uTiles, lo = c + 0.5*px, hi = c + 1.0/uTiles - 0.5*px; vec4 s = vec4(0.0);
-  for (int j = -1; j <= 1; j += 2) for (int i = -1; i <= 1; i += 2) s += textureLod(tSrc, clamp(vUv + vec2(float(i), float(j))*0.75*px, lo, hi), 0.0);
+  vec2 px = 1.0/vec2(textureSize(tSrc, 0)), uv = gl_FragCoord.xy*px, c = floor(uv*uTiles)/uTiles, lo = c + 0.5*px, hi = c + 1.0/uTiles - 0.5*px; vec4 s = vec4(0.0);
+  for (int j = -1; j <= 1; j += 2) for (int i = -1; i <= 1; i += 2) s += textureLod(tSrc, clamp(uv + vec2(float(i), float(j))*0.75*px, lo, hi), 0.0);
   gl_FragColor = s*0.25;
 }`;
 // each slab together with everything in front of it
@@ -191,37 +223,43 @@ export function createVolume(ctx, noise3) {
   const masking = new Pass(MASK, { tHidden: U.tHidden, uReach: u(new THREE.Vector2(3.3 / TW, 3.3 / TH)) }, { name: 'volume-mask' });
 
   // ---- compositing quads
-  const g = new THREE.InstancedBufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]), 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+  const g = new THREE.InstancedBufferGeometry(), COLUMNS = 64, corners = [], order = []; // a quad in columns: the far wall's lower edge follows the land
+  for (let i = 0; i <= COLUMNS; i++) { corners.push(i / COLUMNS, 0, 0, i / COLUMNS, 1, 0); if (i) { const k = i * 2; order.push(k - 2, k, k + 1, k - 2, k + 1, k - 1); } }
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(corners), 3)); g.setIndex(order);
   g.setAttribute('aSlice', new THREE.InstancedBufferAttribute(new Float32Array(SLICES).map((_, i) => SLICES - 1 - i), 1)); // far to near
   g.instanceCount = SLICES;
-  const COMPOSITE_VERT = /* glsl */`
-    attribute float aSlice; uniform vec4 uRect; uniform vec2 uTiles; uniform float uCount, uCuts[${SLICES + 1}]; uniform sampler2D tSlabs;
-    varying vec2 vUvT; flat varying vec4 vClamp;
+  const COMPOSITE_VERT = SKY_LIB + VIEW + /* glsl */`
+    attribute float aSlice; uniform vec4 uRect; uniform vec2 uTiles, uWall; uniform float uCount, uCuts[${SLICES + 1}]; uniform sampler2D tSlabs;
+    varying vec3 vUvT; flat varying vec4 vClamp;
     void main(){
       vec4 c = projectionMatrix*vec4(0.0, 0.0, -max(uCuts[int(aSlice + 0.5)], 0.64), 1.0);
-      vec2 cell = vec2(mod(aSlice, uTiles.x), floor(aSlice/uTiles.x + 0.001)), px = 0.5/vec2(textureSize(tSlabs, 0)); vUvT = (cell + position.xy)/uTiles;
-      vClamp = vec4(cell/uTiles + px, (cell + 1.0)/uTiles - px);
-      gl_Position = vec4(mix(uRect.xy, uRect.zw, position.xy), c.z/c.w, 1.0);
+      vec2 cell = vec2(mod(aSlice, uTiles.x), floor(aSlice/uTiles.x + 0.001)), px = 0.5/vec2(textureSize(tSlabs, 0)), q = position.xy; vec2 at = mix(uRect.xy, uRect.zw, q); float edge = 9.0;
+      if (uWall.x > 0.0) {                          /* the far wall stops 5 m below the land where it begins, and shows land lying further away under that line */
+        float y = at.y, one = 2.0/uRes.y;
+        for (int i = 0; i < 4; i++) { vec3 d = uFwd + at.x*uRight + y*uUp; float h = terrainHeight(uCam.xz + d.xz*(uWall.x/max(d.z*uWall.y, 0.05))) - 5.0 - uCam.y; vec3 A = uFwd + at.x*uRight; y = (h*uWall.y*A.z - A.y*uWall.x)/(uUp.y*uWall.x - h*uWall.y*uUp.z); }
+        at.y = max(at.y, y - one); q.y = (at.y - uRect.y)/(uRect.w - uRect.y); edge = (at.y - y)/one*0.5 + 0.5;    /* fades over two pixels */
+      }
+      vUvT = vec3((cell + q)/uTiles, edge); vClamp = vec4(cell/uTiles + px, (cell + 1.0)/uTiles - px);
+      gl_Position = vec4(at, c.z/c.w, 1.0);
       if (aSlice > uCount - 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    }`, COMPOSITE_FRAG = 'uniform sampler2D tSlabs; varying vec2 vUvT; flat varying vec4 vClamp; void main(){ gl_FragColor = textureLod(tSlabs, clamp(vUvT, vClamp.xy, vClamp.zw), 0.0); }';
+    }`, COMPOSITE_FRAG = 'uniform sampler2D tSlabs; varying vec3 vUvT; flat varying vec4 vClamp; void main(){ gl_FragColor = textureLod(tSlabs, clamp(vUvT.xy, vClamp.xy, vClamp.zw), 0.0)*clamp(vUvT.z, 0.0, 1.0); }';
 
   const makeView = (w, h, steps, amount, layer, defines) => {
     const un = {
       ...U, tNoise3: u(noise3), tMask: u(mask.texture), uCam: u(new THREE.Vector3()), uRight: u(new THREE.Vector3()), uUp: u(new THREE.Vector3()), uFwd: u(new THREE.Vector3()),
-      uRect: u(new THREE.Vector4(-1, -1, 1, 1)), uTiles: u(new THREE.Vector2(COLS, ROWS)), uCuts: u(new Array(SLICES + 1).fill(1)),
+      uRect: u(new THREE.Vector4(-1, -1, 1, 1)), uTiles: u(new THREE.Vector2(COLS, ROWS)), uCuts: u(new Array(SLICES + 1).fill(1)), uWall: u(new THREE.Vector2()), // distance to the slab of dust when that is all there is, else 0; which way it lies along z
       uAmount: amount, uCurtainOff: curtainOff, uFogOff: fogOff,
     };
-    const [raw, soft, sum] = [0, 1, 2].map(() => makeRT(w * COLS, h * ROWS)), march = (name, steps) => { const p = new Pass(MARCH, un, { name, defines: { STEPS: steps, ...defines } }); p.material.vertexShader = MARCH_VERT; return p; };
+    const [raw, soft, sum] = [0, 1, 2].map(() => makeRT(w * COLS, h * ROWS)), march = (name, code, d) => { const p = new Pass(code, un, { name, defines: { ...d, ...defines } }); p.material.vertexShader = MARCH_VERT; return p; };
     const slabs = u(soft.texture), count = u(0);
-    const mesh = layer !== null && addMesh(ctx, g, fxMaterial('slabs', { tSlabs: slabs, uCount: count, uRect: un.uRect, uTiles: un.uTiles, uCuts: un.uCuts }, COMPOSITE_VERT, COMPOSITE_FRAG,
+    const mesh = layer !== null && addMesh(ctx, g, fxMaterial('slabs', { ...un, tSlabs: slabs, uCount: count }, COMPOSITE_VERT, COMPOSITE_FRAG,
       { ...PREMULTIPLIED, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }), ORDER.VOLUME);
     if (mesh) { mesh.layers.set(layer); mesh.visible = false; }
-    return { un, raw, soft, sum, slabs, count, mesh, pass: null, near: march('volume-march', steps), far: march('volume-march-far', 26),
+    return { un, raw, soft, sum, slabs, count, mesh, pass: null, near: march('volume-march', NEAR, { STEPS: steps }), far: march('volume-march-far', FAR),
       blur: new Pass(BLUR, { tSrc: u(raw.texture), uTiles: un.uTiles }, { name: 'volume-blur' }), add: new Pass(SUM, { tSrc: u(soft.texture) }, { name: 'volume-sum' }) };
   };
   const main = makeView(TW, TH, q < 0.5 ? 3 : 4, amount, LAYER.NO_MIRROR, { MASK: '' }), rear = makeView(192, 48, 3, rearAmount, LAYER.MIRROR_ONLY, {}), whole = makeView(128, 72, 3, amount, null, {});
-  for (const k of ['uCam', 'uRight', 'uUp', 'uFwd', 'uRect', 'uTiles', 'uCuts']) whole.un[k].value = main.un[k].value;
+  for (const k of ['uCam', 'uRight', 'uUp', 'uFwd', 'uRect', 'uCuts']) whole.un[k].value = main.un[k].value;
   /** Fill the slabs of one view, which is about to be drawn into `target`. */
   function render(v, target) {
     if (!v.mesh.visible) return; const r = ctx.renderer, once = v.count.value > 1 && !!target?.stencilBuffer;
@@ -232,25 +270,31 @@ export function createVolume(ctx, noise3) {
   /** → null, or { texture, tiles, rect, count }: premultiplied slabs of the main view, nearest first, `tiles` to an atlas; rect: NDC min, max */
   ctx.pipeline.weather = () => {
     if (!main.mesh.visible) return null; const r = ctx.renderer, count = main.count.value; (count > 1 ? whole.near : whole.far).render(r, whole.raw); whole.blur.render(r, whole.soft);
-    return { texture: whole.soft.texture, tiles: main.un.uTiles.value, rect: main.un.uRect.value, count };
+    return { texture: whole.soft.texture, tiles: whole.un.uTiles.value, rect: main.un.uRect.value, count };
   };
   const sky = ctx.pipeline.sky, drawSky = sky.render; sky.render = (...a) => { drawSky.apply(sky, a); render(main, U.tExterior.value.renderTarget); };
   const before = ctx.scene.onBeforeRender; // the grass has work here too
   ctx.scene.onBeforeRender = (r, scene, camera, target) => { before.call(scene, r, scene, camera, target); if (camera !== ctx.pipeline.rearCam || !rear.mesh.visible) return; render(rear, target); r.setRenderTarget(target); };
 
   // ---- per-view setup
-  function aim(v, cam, tanY, aspect, pitch, moist) {
-    const e = cam.matrixWorld.elements, un = v.un, tx = tanY * aspect;
-    un.uCam.value.copy(cam.position); un.uRight.value.set(e[0], e[1], e[2]).multiplyScalar(tx); un.uUp.value.set(e[4], e[5], e[6]).multiplyScalar(tanY); un.uFwd.value.set(-e[8], -e[9], -e[10]);
-    const s = U.uStorm.value.x - cam.position.z, gap = Math.max(-FRONT_LEAD - s, s - 1900); // distance to the slab of dust
-    const far = !moist && gap > 260, cuts = un.uCuts.value, r = un.uRect.value;
-    if (far) {
-      const el = Math.atan(DUST_TOP / gap); // elevation of the highest dust → only that band of the screen is marched
-      r.set(-1, Math.max(-1, Math.tan(-pitch - 0.05) / tanY - 0.25), 1, Math.min(1, Math.tan(Math.min(1.3, el - pitch)) / tanY * 1.35 + 0.12));
-      if (r.w <= r.y) return false;
-      const fz = Math.abs(e[10]) + tx * Math.abs(e[2]) + tanY * Math.abs(e[6]); cuts[0] = Math.max(0.65, 0.9 * gap / fz); // nearest view depth of the wall on screen
-      cuts[1] = 60000; un.uTiles.value.set(1, 1); v.count.value = 1; v.pass = v.far;
-    } else { r.set(-1, -1, 1, 1); NEAR_CUTS.forEach((c, i) => { cuts[i] = c; }); un.uTiles.value.set(COLS, ROWS); v.count.value = SLICES; v.pass = v.near; }
+  /** The part of its targets a view uses: all, cut into one tile per slab, or as many texels as the far slab needs. */
+  function use(v, w, h) {
+    const R = v.raw, far = w > 0; w = far ? Math.min(R.width, Math.ceil(w)) : R.width; h = far ? Math.min(R.height, Math.ceil(h)) : R.height;
+    R.viewport.set(0, 0, w, h); v.soft.viewport.set(0, 0, w, h); if (far) v.un.uTiles.value.set(R.width / w, R.height / h); else v.un.uTiles.value.set(COLS, ROWS);
+    v.count.value = far ? 1 : SLICES; v.pass = far ? v.far : v.near;
+  }
+  /** width: of the picture the view ends up in, in pixels. → is there anything to see? */
+  function aim(v, cam, tanY, aspect, width, moist) {
+    const e = cam.matrixWorld.elements, un = v.un, tx = tanY * aspect, R = un.uRight.value, Y = un.uUp.value, F = un.uFwd.value, C = cam.position;
+    un.uCam.value.copy(C); R.set(e[0], e[1], e[2]).multiplyScalar(tx); Y.set(e[4], e[5], e[6]).multiplyScalar(tanY); F.set(-e[8], -e[9], -e[10]);
+    const s = U.uStorm.value.x - C.z, ahead = -FRONT_LEAD - s, gap = Math.max(ahead, s - BACK), cuts = un.uCuts.value, r = un.uRect.value; // gap: distance to the slab of dust
+    if (moist || gap <= 260) { r.set(-1, -1, 1, 1); NEAR_CUTS.forEach((c, i) => { cuts[i] = c; }); un.uWall.value.set(0, 0); use(v, 0); if (v === main) use(whole, 0); return true; }
+    const to = ahead > 0 ? -1 : 1; un.uWall.value.set(gap, to); if (to * F.z + Math.abs(R.z) + Math.abs(Y.z) <= 0) return false; // looking away from it
+    // The slab starts at a plane, so what lies under its top there, and above the lowest land, is a band of the screen with straight edges
+    const line = (h, up) => { const k = Y.y * gap - h * to * Y.z; return k <= 0 ? up : -((F.y * gap - h * to * F.z) - up * Math.abs(R.y * gap - h * to * R.z)) / k; };
+    r.set(-1, Math.max(-1, line(-21 - 0.005 * gap - C.y, -1)), 1, Math.min(1, line(terrainHeight(C.x + ctx.origin.x, C.z + ctx.origin.z) + DUST_TOP + 14 - C.y, 1))); if (r.w <= r.y) return false;
+    cuts[0] = Math.max(0.65, 0.9 * gap / (Math.abs(F.z) + Math.abs(R.z) + Math.abs(Y.z))); cuts[1] = 60000; // nearest view depth of the wall on screen
+    const tall = (r.w - r.y) / 2 / aspect, fine = width / Math.min(2, Math.max(1, GRAIN * width / (2 * tx * gap))); use(v, fine, fine * tall); if (v === main) use(whole, whole.raw.width / COLS, whole.raw.width / COLS * tall);
     return true;
   }
   const drift = new THREE.Vector3();
@@ -268,10 +312,10 @@ export function createVolume(ctx, noise3) {
       curtainOff.value.set(mod(o.x - drift.x, CURTAIN), mod(-drift.y, CURTAIN_Y), mod(o.z - drift.z, CURTAIN));
       fogOff.value.set(mod(o.x - drift.x * 0.5, FOG_CELL), ctx.time * 0.15, mod(o.z - drift.z * 0.5, FOG_CELL));
       const moist = rain + fog > 0;
-      const fwdY = -camera.matrixWorld.elements[9]; main.mesh.visible = aim(main, camera, Math.tan(camera.fov * Math.PI / 360), camera.aspect, Math.asin(fwdY), moist);
+      main.mesh.visible = aim(main, camera, Math.tan(camera.fov * Math.PI / 360), camera.aspect, pipeline.width, moist);
       const rc = pipeline.rearCam; // same pose the pipeline will give it this frame
       rc.position.set(car.x - o.x, car.y + 1.62, car.z - o.z).addScaledVector(U.uCarFwd.value, -0.4); rc.rotation.set(-0.02 - car.pitch, car.yaw + Math.PI, 0, 'YXZ'); rc.updateMatrixWorld();
-      rear.mesh.visible = aim(rear, rc, Math.tan(rc.fov * Math.PI / 360), rc.aspect, -0.02 - car.pitch, moist);
+      rear.mesh.visible = aim(rear, rc, Math.tan(rc.fov * Math.PI / 360), rc.aspect, U.tRear.value.image.width, moist);
     },
     prewarm() { const r = ctx.renderer; masking.render(r, mask); for (const v of [main, rear, whole]) { v.near.render(r, v.raw); v.far.render(r, v.raw); v.blur.render(r, v.soft); v.add.render(r, v.sum); } },
     main, rear,

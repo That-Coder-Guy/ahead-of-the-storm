@@ -33,7 +33,7 @@ void main(){
 const FRAG = SKY_LIB + ATMOS_GLSL + DENSITY_GLSL + CLOUD_LIGHT_GLSL + IDLE_GLSL + /* glsl */`
 flat in vec3 vTop, vGround, vDeep, vShade;
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oAux; layout(location = 2) out vec4 oFlash;
-uniform float uDomePass, uPix, uFrame; uniform float uSteps; uniform bool uFlashOn; uniform sampler2D tLead; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
+uniform float uLow, uDomePass, uPix, uFrame; uniform float uSteps; uniform bool uFlashOn; uniform sampler2D tLead; uniform vec2 uRayRes, uJit; uniform vec3 uRight, uUp, uFwd;
 
 const float SERVE = 0.06;
 const float HAZE_H = 1500.0;                       /* scale height of the haze */
@@ -104,15 +104,15 @@ void add(vec3 q, float t, float dt, float sig, vec3 S, float rain, float strand,
 }
 
 void main(){
-  vec3 d; vec2 lead = vec2(0.0);
+  vec3 d; vec3 lead = vec3(0.0, 0.0, 1.0e6);
   if (uDomePass > 0.5) d = uvToDir(vec2(vUv.x, 0.5 + 0.5*vUv.y));
   else {
     if (idle(ivec2(gl_FragCoord.xy), uRayRes)) { /* what comes in from beyond the edge of the last frame has no past to live on */
       vec4 p = uPrevVP*vec4(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp, 0.0); if (all(lessThan(abs(p.xy), vec2(0.98*p.w)))) discard;
     }
-    lead = texelFetch(tLead, ivec2(gl_FragCoord.xy)/${CELL}, 0).rg*vec2(1000.0, 1.0); vec2 ndc = (gl_FragCoord.xy + uJit)/uRayRes*2.0 - 1.0; d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); }
+    lead = texelFetch(tLead, ivec2(gl_FragCoord.xy)/${CELL}, 0).rgb*vec3(1000.0, 1.0, 1000.0); vec2 ndc = (gl_FragCoord.xy + uJit)/uRayRes*2.0 - 1.0; d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); }
   oCol = vec4(0.0, 0.0, 0.0, 1.0); oAux = vec4(200.0, 0.0, 0.0, 0.0); oFlash = vec4(0.0);
-  if (d.y < -0.06) return;                          /* always behind the ground */
+  if (d.y < uLow) return;                           /* always behind the ground */
   d.y = max(d.y, 0.0015); d = normalize(d);
 
   vec3 ro = vec3(uCamPos.x + uOrigin.x, uCamPos.y, uStorm.x - uCamPos.z), rd = vec3(d.x, d.y, -d.z);
@@ -131,7 +131,7 @@ void main(){
   /* a twilight sky glows far beyond the storm, not in the air in front of it: only haze that sees the sun takes its colour */
   hazeC = mix(shade, mix(sky, vec3(lum(sky)), 0.5), lit/3.0*uAirLit);
 
-  float tEnd = min(130000.0, (16200.0 - ro.y)/d.y), t = lead.x + 60.0*jit, n = lead.y, served = 1.0, tau = 0.0, du = 0.0, last = 0.0, tCu = cuEntry(ro.y, d.y);
+  float tEnd = min(min(130000.0, lead.z), (16200.0 - ro.y)/d.y), t = lead.x + 60.0*jit, n = lead.y, served = 1.0, tau = 0.0, du = 0.0, last = 0.0, tCu = reachesHeight(CU_LOW, ro.y, d.y);
   for (int i = 0; i < 160; i++) {
     /* on to the next sample inside cloud. A loop of its own, so that neighbouring rays light theirs side by side */
     vec3 q; float lod, sig, dt, rain, strand; bool cloud = false;
@@ -189,7 +189,7 @@ void main(){
 }`;
 
 export function createMarcher(ctx, shared, past) {
-  const local = { uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uFlashOn: { value: false }, tLead: { value: null }, uTurn: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
+  const local = { uLow: { value: 0 }, uDomePass: { value: 0 }, uPix: { value: 0.001 }, uFrame: { value: 0 }, uFlashOn: { value: false }, tLead: { value: null }, uTurn: { value: 0 }, uSteps: { value: 72 }, uRayRes: { value: new THREE.Vector2() }, uJit: { value: new THREE.Vector2() }, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } };
   const pass = new Pass(FRAG, { ...U, ...ctx.atmosphere.lut, ...shared, ...local, uPrevVP: past.uPrevVP, uAge: past.uAge }, { mrt: true });
   pass.material.name = 'sky-march'; pass.material.vertexShader = VERT;
   return { pass, uniforms: local };

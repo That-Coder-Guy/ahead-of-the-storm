@@ -8,7 +8,7 @@ import { IDLE_GLSL } from './lead.js';
 
 const FRAG = SKY_LIB + IDLE_GLSL + /* glsl */`
 layout(location = 0) out vec4 oCol; layout(location = 1) out vec4 oFlash;
-uniform sampler2D tCur, tAux, tFlash, tHist, tHistF; uniform vec2 uRayRes, uJit, uHistRes; uniform float uDiv; uniform vec4 uFlashKeep; uniform bool uFlashOn;
+uniform sampler2D tCur, tAux, tFlash, tHist, tHistF; uniform vec2 uRayRes, uJit, uHistRes; uniform float uDiv, uLow; uniform vec4 uFlashKeep; uniform bool uFlashOn;
 uniform vec3 uRight, uUp, uFwd, uShift;
 /* Catmull-Rom in 9 bilinear taps: repeated reprojection does not blur the clouds away */
 vec4 history(vec2 uv){
@@ -24,7 +24,7 @@ vec4 history(vec2 uv){
 void main(){
   vec2 rp = vUv*uRayRes - uJit; ivec2 c = ivec2(floor(rp)), hi = ivec2(uRayRes) - 1;
   vec3 d = normalize(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp);
-  if (d.y < -0.08) { oCol = vec4(0.0, 0.0, 0.0, 1.0); oFlash = vec4(0.0); return; }     /* ground: the march leaves it empty too */
+  if (d.y < uLow*2.0) { oCol = vec4(0.0, 0.0, 0.0, 1.0); oFlash = vec4(0.0); return; }     /* ground: the march leaves it empty too */
   if (hidden(vUv) && idle(clamp(c, ivec2(0), hi), uRayRes)) {
     vec4 q = uPrevVP*vec4(d*max(texelFetch(tAux, clamp(c, ivec2(0), hi), 0).r, 0.1)*1000.0 + uShift, 1.0); vec2 uv = q.xy/q.w*0.5 + 0.5;
     oCol = history(uv); oFlash = textureLod(tHistF, uv, 0.0); return;

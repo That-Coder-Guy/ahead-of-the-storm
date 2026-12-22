@@ -32,7 +32,7 @@ export async function create(ctx) {
   };
   const temporal = createTemporal(ctx);
   const marcher = createMarcher(ctx, shared, temporal.local), mu = marcher.uniforms, lead = createLead(ctx, shared, mu);
-  temporal.init({ uRight: mu.uRight, uUp: mu.uUp, uFwd: mu.uFwd, uRayRes: mu.uRayRes, uJit: mu.uJit, uTurn: mu.uTurn, uFlashOn: mu.uFlashOn });
+  temporal.init({ uRight: mu.uRight, uUp: mu.uUp, uFwd: mu.uFwd, uRayRes: mu.uRayRes, uJit: mu.uJit, uTurn: mu.uTurn, uLow: mu.uLow, uFlashOn: mu.uFlashOn });
   const shadow = createCloudShadow(ctx, shared);
   const bg = createBackground(ctx, shared), stars = createStars(ctx, bg);
 
@@ -86,7 +86,9 @@ export async function create(ctx) {
     const u = temporal.local, I = U.uFlashI.value;
     // a flash channel that moved belongs to a new bolt: forget its accumulated glow
     U.uFlashPos.value.forEach((p, i) => { const x = p.x + ctx.origin.x, z = p.z - U.uStorm.value.x, f = flashAt[i]; const same = Math.abs(f.x - x) + Math.abs(f.y - p.y) + Math.abs(f.z - z) < 30; f.set(x, p.y, z); const now = I.getComponent(i) > 0; u.uFlashKeep.value.setComponent(i, same && lit[i] ? 1 : 0); lit[i] = now; });
-    lead.render(2 * Math.tan(ctx.camera.fov * Math.PI / 360) / H * DIV);
+    // the land reaches 24 km or more in all directions and is never lower than -16 m. A few rays below that are still in use at the horizon
+    const between = 2 * Math.tan(ctx.camera.fov * Math.PI / 360) / H * DIV; mu.uLow.value = -(Math.max(ctx.camera.position.y, 0) + 16) / 24000 - 3 * between;
+    lead.render(between);
     for (let i = 0; i < n; i++) {
       frame++; mu.uTurn.value = frame % 8; mu.uFrame.value = frame % 1024; mu.uDomePass.value = 0; mu.uSteps.value = STEPS; mu.uFlashOn.value = I.x + I.y + I.z + I.w > 0; mu.uRayRes.value.set(ray.width, ray.height);
       mu.uJit.value.set(halton(frame % 32 + 1, 2) - 0.5, halton(frame % 32 + 1, 3) - 0.5); u.uDiv.value = DIV;

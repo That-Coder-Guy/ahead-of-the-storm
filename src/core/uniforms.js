@@ -100,3 +100,21 @@ export const U = {
   tHidden: u(BLACK),                 // r = 1 where solid parts of the cab hide the outside view, shrunk by a few pixels; half size, nearest
   tRear: u(BLACK),                   // rear-view render (already flipped like a mirror)
 };
+
+const WIDTH = { 0x1406: 1, 0x8b50: 2, 0x8b51: 3, 0x8b52: 4 }, seen = new WeakSet(); // float, vec2, vec3, vec4
+/** three.js remembers what it last sent for a single uniform, but flattens and sends every array again with every material, though they
+    change once a frame or never. This gives the arrays of all finished programs the same memory. */
+export function rememberArrays(programs) {
+  for (const p of programs) {
+    if (seen.has(p) || !p.isReady()) continue; seen.add(p);
+    for (const u of p.getUniforms().seq) {
+      const w = u.size && WIDTH[u.type]; if (!w) continue;
+      const send = u.setValue, n = u.size, last = new Float32Array(n * w).fill(NaN), now = new Float32Array(n * w);
+      u.setValue = function (gl, v) {
+        if (v[0]?.toArray) for (let i = 0; i < n; i++) v[i].toArray(now, i * w); else for (let i = 0; i < now.length; i++) now[i] = v[i];
+        let i = 0; while (i < now.length && now[i] === last[i]) i++; if (i === now.length) return;
+        last.set(now); send.call(this, gl, v);
+      };
+    }
+  }
+}

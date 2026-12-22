@@ -1,6 +1,6 @@
 // Frame graph: sky → irradiance → shadow maps → rear view → exterior (HDR, MSAA) → cockpit (HDR, MSAA) → post.
 import * as THREE from 'three';
-import { U, BLACK } from './uniforms.js';
+import { U, BLACK, rememberArrays } from './uniforms.js';
 import { SKY_LIB } from './glsl.js';
 import { Pass, makeRT } from './pass.js';
 import { createDefaultSky } from './sky-default.js';
@@ -190,7 +190,7 @@ export function createPipeline(ctx) {
       ctx.bus.emit('resize', { width: W, height: H });
     },
     render() {
-      const cp = U.uCamPos.value;
+      const cp = U.uCamPos.value; rememberArrays(renderer.info.programs);
       scene.matrixWorldAutoUpdate = cockpit.matrixWorldAutoUpdate = false; scene.updateMatrixWorld(); cockpit.updateMatrixWorld();
       cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
       camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix(); hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();

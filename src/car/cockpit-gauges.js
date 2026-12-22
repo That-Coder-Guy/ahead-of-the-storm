@@ -55,7 +55,7 @@ export function createGauges(ctx, targets) {
   const pBase = CLUSTER_FACE.clone(); let pPos = 0;
 
   // ---- clear lens over the cluster: only its reflections are drawn
-  const lensMat = createCabinMaterial({ surface: 's.albedo = vec3(0.0); s.roughness = 0.20; s.emissive = vec3(0.0); vec2 lq = vLocal.xy*31.0; float smear = texture2D(tNoise, lq*vec2(0.5, 0.9)).r; s.roughness += 0.10*smoothstep(0.3, 0.9, smear); s.albedo = vec3(0.005)*(0.6 + 0.8*smear); gSO /= 0.20*(0.35 + 0.65*smoothstep(-0.02, 0.055, vLocal.y));' });
+  const lensMat = createCabinMaterial({ surface: 's.albedo = vec3(0.0); s.roughness = 0.20; s.emissive = vec3(0.0); vec2 lq = vLocal.xy*31.0; float smear = texture2D(tNoise, lq*vec2(0.5, 0.9)).r; s.roughness += 0.10*smoothstep(0.3, 0.9, smear); s.albedo = vec3(0.005)*(0.6 + 0.8*smear); gSpec = 0.20*(0.35 + 0.65*smoothstep(-0.02, 0.055, vLocal.y));' });
   lensMat.transparent = true; // the lens leans so that the brow keeps most of the windshield out of it: a soft sheen at the top, never a bar over the numerals
   lensMat.blending = THREE.CustomBlending; lensMat.blendSrc = THREE.OneFactor; lensMat.blendDst = THREE.OneFactor; lensMat.depthWrite = false;
   const lens = add(b => b.add(grid(24, 10, (u, v) => { const x = (u - 0.5) * CLUSTER.w * 0.985, y = (v - 0.5) * CLUSTER.h * 0.97; return [x, y, 0.030 - 0.010 * (2 * v - 1) ** 2 - 0.02 * (1 - v)]; }), { c: [0, 0, 0], r: 0.09, l: 4, s: 0, d: 0 }), lensMat, truck, CLUSTER_FACE); lens.renderOrder = 20;

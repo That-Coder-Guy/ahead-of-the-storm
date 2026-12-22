@@ -51,12 +51,14 @@ export function bakeWindows(renderer, targets, casters, { directions = 384, res 
   const avg = new Float32Array(8);
   for (const t of targets) {
     const n = t.geometry.attributes.position.count, ix = t.geometry.index.array, nn = t.geometry.attributes.normal.array;
+    const edges = new Uint32Array(ix.length * 2), share = new Float32Array(n).fill(1); let ne = 0; // neighbours with a similar normal only, so creases stay crisp
+    for (let i = 0; i < ix.length; i++) { const p = ix[i], q = ix[i % 3 === 2 ? i - 2 : i + 1]; if (nn[p * 3] * nn[q * 3] + nn[p * 3 + 1] * nn[q * 3 + 1] + nn[p * 3 + 2] * nn[q * 3 + 2] < 0.9) continue; edges[ne++] = p * 4; edges[ne++] = q * 4; share[p] += 0.5; share[q] += 0.5; }
     [0, 1].forEach(k => {
       let a = out[k].slice(t.offset * 4, (t.offset + n) * 4);
-      for (let pass = 0; pass < 2; pass++) { // neighbours with a similar normal only, so creases stay crisp
-        const b = a.slice(), s = new Float32Array(n).fill(1);
-        for (let i = 0; i < ix.length; i += 3) for (let e = 0; e < 3; e++) { const p = ix[i + e], q = ix[i + (e + 1) % 3]; if (nn[p * 3] * nn[q * 3] + nn[p * 3 + 1] * nn[q * 3 + 1] + nn[p * 3 + 2] * nn[q * 3 + 2] < 0.9) continue; for (let m = 0; m < 4; m++) { b[p * 4 + m] += a[q * 4 + m] * 0.5; b[q * 4 + m] += a[p * 4 + m] * 0.5; } s[p] += 0.5; s[q] += 0.5; }
-        for (let i = 0; i < n; i++) for (let m = 0; m < 4; m++) b[i * 4 + m] /= s[i]; a = b;
+      for (let pass = 0; pass < 2; pass++) {
+        const b = a.slice();
+        for (let i = 0; i < ne; i += 2) { const p = edges[i], q = edges[i + 1]; b[p] += a[q] * 0.5; b[p + 1] += a[q + 1] * 0.5; b[p + 2] += a[q + 2] * 0.5; b[p + 3] += a[q + 3] * 0.5; b[q] += a[p] * 0.5; b[q + 1] += a[p + 1] * 0.5; b[q + 2] += a[p + 2] * 0.5; b[q + 3] += a[p + 3] * 0.5; }
+        for (let i = 0; i < n; i++) for (let m = 0; m < 4; m++) b[i * 4 + m] /= share[i]; a = b;
       }
       for (let i = 0; i < n; i++) for (let m = 0; m < 4; m++) avg[k * 4 + m] += a[i * 4 + m] / count;
       t.geometry.setAttribute('aW' + k, new THREE.BufferAttribute(a, 4));

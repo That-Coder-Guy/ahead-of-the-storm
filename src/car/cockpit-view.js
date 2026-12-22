@@ -1,0 +1,59 @@
+// Draw only what the driver can see. After the light bake, triangles that face away from everywhere his head can be are left out.
+// The rest is put in order: three bands (roof, middle, floor), each sorted by direction around the head and, within a direction, nearest first,
+// so that little is shaded twice. A band is one draw call that covers just the directions in view.
+import * as THREE from 'three';
+import { EYE } from '../core/dims.js';
+
+const HEAD = [0.24, 0.19, 0.19];               // how far the eye strays from EYE on each axis (view.js)
+const BINS = 32, BANDS = [0.55, -0.62], RUN = 48; // directions per turn; elevations between the bands, rad; triangles that stay together
+const TAU = Math.PI * 2;
+
+/** Leave out what faces away from every eye point. eyes: [[x, y, z]…] in the space of the geometry, each with the reach of the head around it. */
+export function facingOnly(g, eyes = [EYE], reach = HEAD) {
+  const p = g.attributes.position.array, ix = g.index.array, out = new Uint32Array(ix.length); let n = 0;
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, r = Math.abs(x) * reach[0] + Math.abs(y) * reach[1] + Math.abs(z) * reach[2];
+    for (const e of eyes) if (x * (e[0] - p[a]) + y * (e[1] - p[a + 1]) + z * (e[2] - p[a + 2]) + r > 0) { out[n++] = ix[i]; out[n++] = ix[i + 1]; out[n++] = ix[i + 2]; break; }
+  }
+  return out.slice(0, n);
+}
+
+/** Splits a mesh that stands still in truck space into bands. Returns their meshes and aim(planes), to be called before drawing with viewPlanes(). */
+export function driverView(geometry, material, parent, { cull = true, order = 0 } = {}) {
+  const p = geometry.attributes.position.array, ix = cull ? facingOnly(geometry) : geometry.index.array, runs = []; let run = null;
+  for (let i = 0; i < ix.length; i += 3) {
+    let x = -EYE[0] * 3, y = -EYE[1] * 3, z = -EYE[2] * 3; for (let k = 0; k < 3; k++) { const o = ix[i + k] * 3; x += p[o]; y += p[o + 1]; z += p[o + 2]; }
+    const flat = Math.hypot(x, z), e = Math.atan2(y, flat), key = (e > BANDS[0] ? 0 : e > BANDS[1] ? 1 : 2) * BINS + Math.min(BINS - 1, Math.floor((Math.atan2(x, -z) / TAU + 0.5) * BINS));
+    if (!run || run.key !== key || run.n === RUN) runs.push(run = { key, at: i, n: 0, d: 0 }); run.n++; run.d += Math.hypot(flat, y);
+  }
+  for (const r of runs) r.d /= r.n; runs.sort((a, b) => a.key - b.key || a.d - b.d);
+  const meshes = [], bands = []; let k = 0;
+  for (let b = 0; b < 3; b++) {
+    const start = [0], boxes = [], idx = [];
+    for (let j = 0; j < BINS; j++) { const box = new THREE.Box3(), v = new THREE.Vector3(); for (; k < runs.length && runs[k].key === b * BINS + j; k++) for (let i = runs[k].at, e = i + runs[k].n * 3; i < e; i++) { idx.push(ix[i]); box.expandByPoint(v.fromArray(p, ix[i] * 3)); } boxes.push(box); start.push(idx.length); }
+    if (!idx.length) continue;
+    const g = new THREE.BufferGeometry(), all = new Uint32Array(idx.length * 2); all.set(idx); all.set(idx, idx.length); // twice around, so that any arc of directions is one stretch
+    for (const n in geometry.attributes) g.setAttribute(n, geometry.attributes[n]); g.setIndex(new THREE.BufferAttribute(all, 1));
+    for (let j = 1; j <= BINS; j++) start.push(idx.length + start[j]);
+    const m = new THREE.Mesh(g, material); m.frustumCulled = false; m.renderOrder = order; parent.add(m); meshes.push(m); bands.push({ m, start, boxes });
+  }
+  return { meshes, aim(planes) {
+    for (const { m, start, boxes } of bands) { // the arc is everything but the longest gap
+      let gap = 0, end = 0, len = 0; for (let j = 0; j < BINS * 2; j++) { if (seen(planes, boxes[j % BINS])) len = 0; else if (++len > gap) { gap = len; end = j + 1; } }
+      const a = end % BINS, n = Math.max(BINS - gap, 0); m.geometry.setDrawRange(start[a], start[a + n] - start[a]); m.visible = n > 0;
+    }
+  } };
+}
+const seen = (planes, box) => { if (box.isEmpty()) return false; for (let k = 0; k < 4; k++) { const q = planes[k]; if (q.normal.x * (q.normal.x > 0 ? box.max.x : box.min.x) + q.normal.y * (q.normal.y > 0 ? box.max.y : box.min.y) + q.normal.z * (q.normal.z > 0 ? box.max.z : box.min.z) + q.constant < 0) return false; } return true; };
+
+const frustum = new THREE.Frustum(), M = new THREE.Matrix4();
+/** Planes of the view in truck space; the first four are its sides. (Near and far differ between the passes.) */
+export const viewPlanes = (camera, truck) => frustum.setFromProjectionMatrix(M.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(truck.matrixWorld)).planes;
+
+/** Run f(renderer) when the outside picture is finished and the cockpit is about to be drawn. */
+export function beforeCockpit(ctx, f) {
+  const s = ctx.cockpit, list = s.userData.before ||= [];
+  if (!list.length) s.onBeforeRender = (r, scene, camera, target) => { if (camera !== ctx.camera) return; for (const g of list) g(r, camera); r.setRenderTarget(target); };
+  list.push(f);
+}

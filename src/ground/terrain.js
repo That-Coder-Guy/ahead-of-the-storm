@@ -51,7 +51,7 @@ const SURFACE = /* glsl */`
   float grass = l.cover;
   if (grass > 0.004) {
     vec3 g = alb*mix(1.0, 0.62, wet);
-    vec3 lit = grassShade(g, T, N, 1.0, 0.75*(1.0 - 0.6*l.dry)*(1.0 - 0.5*low), geo*seen, ao, 0.7 + 1.0*wet, P, V);
+    vec3 lit = grassShade(g, T, N, 1.0, 0.75*(1.0 - 0.6*l.dry)*(1.0 - 0.5*low), geo*seen, ao, 0.7 + 1.0*wet, flashIrradiance(P, vec3(0.0, 1.0, 0.0)), P, V);
     if (under > 0.004) {
       vec3 thatch = mix(vec3(0.150, 0.115, 0.062), alb/max(strokes, 0.2)*0.75, 0.55 - strawy*0.5)*strokes*mix(1.0, 0.55, wet);
       float shade = mix(0.75, 0.20, smoothstep(0.08, 0.5, l.h));

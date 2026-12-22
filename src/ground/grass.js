@@ -8,10 +8,10 @@ import * as THREE from 'three';
 import { LIGHTING_GLSL } from '../core/glsl.js';
 import { hash } from '../core/world.js';
 import { LAYER } from '../core/pipeline.js';
-import { TileLayer, PLANT_GLSL, deal, plantTexture } from './tiles.js';
-import { VERTEX_SHADOWS, TRUCK_GAP, vertexLit } from './shared.js';
+import { TileLayer, Nursery, PLANT_GLSL, deal, plantTexture } from './tiles.js';
+import { VERTEX_SHADOWS, TRUCK_GAP } from './shared.js';
 import { createForbs } from './forbs.js';
-import { G, landGLSL, PALE_GLSL, STAND_GLSL, CANOPY_GLSL, MOTTLE, CLUMP } from './land.js';
+import { G, landGLSL, PALE_GLSL, STAND_GLSL, CANOPY_GLSL, MOTTLE, CLUMP, HEADS } from './land.js';
 
 /*  size    tile edge, m
  *  cells   the tile is culled in cells × cells pieces
@@ -32,30 +32,26 @@ export const BANDS = [
 const REAR_BAND = { name: 'rear', size: 8, cells: 2, density: 20, segs: 2, fade: [-2, -1, 28, 70], px: 1.3, width: 1.8 };
 
 const VERGE_REACH = 1.7;                             // the short mown strip keeps its dense blades this much further out
-const VERT_PARS = /* glsl */`
+
+/* The first half of the work: one blade. In tPlants: root x, z | rndA, rndB | rndC, rank/2, all 16 bit */
+const BLADE = {
+  pars: /* glsl */`
 #define VERGE_REACH ${VERGE_REACH.toFixed(2)}
-vec2 shadowSeed;
-${VERTEX_SHADOWS}
-${LIGHTING_GLSL}
 ${landGLSL(true)}
 ${PALE_GLSL}
 ${STAND_GLSL}
-${CANOPY_GLSL}
 ${PLANT_GLSL}
 uniform vec4 uFade; uniform vec3 uBand; uniform float uDetail; /* uBand: tile size, minimum pixels, width factor; uDetail: run-time share of the blades */
 ${TRUCK_GAP}
-`;
-
-/* position = (side -1..1, t along the blade, blade of the chunk); a blade in tPlants: root x, z | rndA, rndB | rndC, rank/2, all 16 bit */
-const VERT_WORLD = /* glsl */`
-  int way = int(aTile.z); uvec4 blade = plantAt((way >> 4) + int(position.z)); way &= 15;
+`,
+  main: /* glsl */`
+  int way = int(aTile.z); uvec4 blade = plantAt((way >> 4) + plant); way &= 15;
   vec2 rr = unpack16(blade.z); float rank = rr.y*2.0, seed = aTile.w, reach = way >= 8 ? VERGE_REACH : 1.0;   /* short mown grass needs its dense blades further out */
-  vec2 spot = unpack16(blade.x), p = aTile.xy + orient(spot, way & 7)*uBand.x;
+  vec2 p = aTile.xy + orient(unpack16(blade.x), way & 7)*uBand.x;
   float dist = distance(p, uCamPos.xz);
   float dens = smoothstep(uFade.x, uFade.y, dist)*(1.0 - smoothstep(uFade.z*reach, uFade.w*reach, dist))*uDetail;
   if (dens*1.15 <= rank || offScreen(vec3(p.x, uCarPos.y, p.y), 2.0 + 0.03*dist)) DROP
-  vec2 rn = unpack16(blade.y); float rA = fract(rn.x + seed*3.17), rB = fract(rn.y + seed*5.31), rC = fract(rr.x + seed*7.73), side = position.x, t = position.y;
-  shadowSeed = spot*917.0 + 13.0;
+  vec2 rn = unpack16(blade.y); float rA = fract(rn.x + seed*3.17), rB = fract(rn.y + seed*5.31), rC = fract(rr.x + seed*7.73);
   Land l = landAt(p);
   if (l.kind == 1.0) { /* young corn: blades gather into plants along the rows */
     float c0 = l.rowAxis > 0.5 ? p.x + uOrigin.x : p.y + uOrigin.z; float c1 = (floor(c0/0.762) + 0.5)*0.762 - c0;
@@ -71,13 +67,13 @@ const VERT_WORLD = /* glsl */`
   vec2 qw = p + uOrigin.xy + l.warp; float clump = ${CLUMP}, melt = pow(smoothstep(4.0, 60.0, dist), 0.8);
 
   /* ---- what kind of blade */
-  float dry = step(rC, l.dry);                              /* last year's straw */
-  float head = l.kind == 2.0 ? step(rB, 0.55) : l.kind == 0.0 && l.h > 0.22 ? step(rB, 0.025 + 0.04*l.fresh) : 0.0; /* seed head on a thin culm */
-  float len = l.h*mix(0.62, 1.22, rA*rA*0.5 + rB*0.5)*mix(1.0, 1.12, dry)*max(1.0 + clump*(l.kind == 1.0 ? 0.0 : 1.1)*smoothstep(0.10, 0.36, l.h), 0.45); float wid = mix(0.0036, 0.0078, rB);
-  vec3 alb = mix(l.green, l.straw, dry);
-  if (l.kind == 1.0) { wid = mix(0.022, 0.050, rA); len = l.h*mix(0.7, 1.25, rA); }
-  if (dry > 0.5) wid *= 0.62;
-  if (head > 0.5) { len = l.h*mix(1.15, 1.55, rA); wid = 0.0026; }
+  bool corn = l.kind == 1.0, wheat = l.kind == 2.0, dry = rC <= l.dry;                      /* dry: last year's straw */
+  bool head = wheat ? rB <= 0.55 : l.kind == 0.0 && l.h > 0.22 ? rB <= 0.025 + 0.04*l.fresh : false; /* seed head on a thin culm */
+  float len = l.h*mix(0.62, 1.22, rA*rA*0.5 + rB*0.5)*(dry ? 1.12 : 1.0)*max(1.0 + clump*(corn ? 0.0 : 1.1)*smoothstep(0.10, 0.36, l.h), 0.45); float wid = mix(0.0036, 0.0078, rB);
+  vec3 alb = dry ? l.straw : l.green;
+  if (corn) { wid = mix(0.022, 0.050, rA); len = l.h*mix(0.7, 1.25, rA); }
+  if (dry) wid *= 0.62;
+  if (head) { len = l.h*mix(1.15, 1.55, rA); wid = 0.0026; }
   wid *= mix(1.3, 1.0, smoothstep(0.10, 0.34, l.h));
   len *= mix(0.25, 1.0, grow);
   float gap = truckGap(p); if (gap < 0.45) { len *= mix(0.10, 1.0, smoothstep(0.0, 0.45, gap)); if (gap < 0.0) len = min(len, 0.05); }
@@ -85,70 +81,104 @@ const VERT_WORLD = /* glsl */`
   /* ---- shape: a constant-curvature arc. Bend vector = own droop + wind */
   vec4 w = grassWind(p);
   float az = rA*61.0 + rC*17.0; vec2 own = vec2(cos(az), sin(az));
-  float stiff = head > 0.5 ? 0.65 : dry > 0.5 ? 0.75 : 1.0;
-  float droop = l.kind == 1.0 ? mix(1.0, 2.0, rB) : head > 0.5 ? 0.22 : mix(0.22, 1.05, rB*rC + 0.3*rA)*stiff;
+  float stiff = head ? 0.65 : dry ? 0.75 : 1.0;
+  float droop = corn ? mix(1.0, 2.0, rB) : head ? 0.22 : mix(0.22, 1.05, rB*rC + 0.3*rA)*stiff;
   float thrash = w.w*0.011*(0.35 + 0.65*w.z);
-  float ph = rA*40.0 + dot(p + uOrigin.xy, vec2(0.7976700, 0.5000777)); float fl = sin(uTime*(5.0 + 5.0*rB) + ph)*0.7 + sin(uTime*(11.0 + 6.0*rC) + ph*1.7 + t*2.0)*0.3;
-  vec2 bend = own*droop*(1.0 - 0.45*w.z) + w.xy*stiff*(0.75 + 0.5*rA) + (w.xy*0.45 + vec2(-w.y, w.x)*0.35 + own*0.15)*thrash*fl;
+  float ph = rA*40.0 + dot(p + uOrigin.xy, vec2(0.7976700, 0.5000777));
+  vec2 shake = (w.xy*0.45 + vec2(-w.y, w.x)*0.35 + own*0.15)*thrash;
+  vec2 bend = own*droop*(1.0 - 0.45*w.z) + w.xy*stiff*(0.75 + 0.5*rA) + shake*sin(uTime*(5.0 + 5.0*rB) + ph)*0.7;
   if (gap < 0.6) { vec2 away = normalize(p - uCarPos.xz + 1e-4); bend += away*0.9*(1.0 - smoothstep(0.0, 0.6, gap)); }
-  float th = max(length(bend), 0.03); vec2 bd = bend/th; th = min(th, 2.2);
-  /* wind pushes the whole stem over from its foot; droop only curls the upper part */
-  float a0 = th*0.42*sat(length(w.xy)*stiff/th*0.9), k = max(th - a0, 0.02), a = a0 + k*t;
-  float hx = len*(cos(a0) - cos(a))/k, hy = len*(sin(a) - sin(a0))/k;
   vec3 root = vec3(p.x, groundHeight(p) - 0.015, p.y);
-  vec3 c = root + vec3(bd.x*hx, max(hy, 0.0), bd.y*hx);
-  vec3 T = vec3(bd.x*sin(a), cos(a), bd.y*sin(a));
-
-  /* ---- width: the blade's own facing close up, turned toward the viewer as it approaches a pixel */
-  vec3 Vv = normalize(uCamPos - c); float d3 = distance(uCamPos, c);
-  float faz = az*1.7 + 1.0; vec3 Wo = vec3(cos(faz), 0.0, sin(faz)); Wo = normalize(Wo - T*dot(Wo, T));
-  vec3 Wv = normalize(cross(T, Vv)); if (dot(Wo, Wv) < 0.0) Wo = -Wo;
-  float need = (uMirror > 0.5 ? 0.00177 : uPx)*uBand.y*d3; float natural = wid*uBand.z*inversesqrt(uDetail); float face = smoothstep(0.35, 1.0, need/natural);
-  vec3 W = normalize(mix(Wo, Wv, max(face, 0.25)));
-  float prof = t < 0.35 ? mix(0.62, 1.0, t/0.35) : pow(max(1.0 - (t - 0.35)/0.65, 0.0), 0.75);
-  if (l.kind == 1.0 && t < 0.3) prof *= mix(0.30, 1.0, t/0.3);
-  float tip = 0.0;
-  if (head > 0.5) { tip = smoothstep(0.62, 0.74, t); prof = mix(0.8, l.kind == 2.0 ? 3.0 : 1.7, tip)*(1.0 - 0.92*smoothstep(0.80, 1.0, t)); }
-  float ww = max(natural*prof, need*sqrt(min(prof, 1.0)))*mix(0.35, 1.0, grow);
-  at = c + W*(side*0.5*ww);
 
   /* ---- colour */
   float r2 = fract(rA*7.0 + rC*3.0);
   float calm = 1.0 - 0.8*melt;
   alb *= mix(1.0, mix(0.70, 1.36, r2), calm);
   alb = mix(alb, alb*vec3(1.22, 1.02, 0.72), (rB - 0.3)*0.6*calm);
-  float tone = (${MOTTLE})*(1.0 + clump*CLUMP_TONE); alb *= tone;
+  float tone = (${MOTTLE})*(1.0 + clump*CLUMP_TONE), wet = stormWet(p), soak = mix(1.0, 0.62, wet), dull = mix(0.78, 1.0, smoothstep(0.12, 0.34, l.h))*soak;    /* turf is duller, as in the terrain shader */
+  alb *= tone*dull;
+  bool browned = !dry && r2 > 0.55 && !corn; vec3 tip = browned ? l.straw*0.9*tone*dull : vec3(0.0);
+  if (head) { browned = false; tip = (wheat ? vec3(0.36, 0.265, 0.125) : mix(vec3(0.310, 0.258, 0.122), vec3(0.240, 0.192, 0.105), r2))*dull; }
+  vec3 P = root + vec3(0.0, len*0.5, 0.0), Vv = normalize(uCamPos - P);
+  Stand st = standAt(l, w, vec3(0.0, 1.0, 0.0), Vv, dist, landAlbedo(l), tone, 0.0);
+
+  /* ---- light and air that do not change along a blade */
+  float closed = smoothstep(0.05, 0.30, l.h)*l.cover, flash = flashIrradiance(P, vec3(0.0, 1.0, 0.0)).b;
+  A = uvec4(floatBitsToUint(root.xz), packHalf2x16(vec2(root.y - uCamPos.y, mod(ph*1.7 + uTime*(11.0 + 6.0*rC), 6.2831853))), packHalf2x16(vec2(max(len, 1e-3), wid*uBand.z*inversesqrt(uDetail))));
+  B = uvec4(packHalf2x16(bend), packHalf2x16(shake), packHalf2x16(w.xy), packHalf2x16(vec2(max(mix(min(len, l.h), l.h, l.cover*l.cover), 0.03), mod(az*1.7 + 1.0, 6.2831853))));
+  C = uvec4(packColour(alb), packColour(tip), packColour(st.alb*soak), packColour(applyFog(vec3(0.0), P)));
+  D = uvec4(packHalf2x16(vec2(precipTau(uCamPos, P), flash)), pack8(vec4(closed, cloudShadow(P), w.z, (1.0 - 0.6*l.dry)*(1.0 - 0.5*st.low))), pack8(vec4(clump*0.5 + 0.5, l.heads, tone*soak*0.25, wet)),
+    pack8(vec4(grow, r2, fract(rA*17.0 + rC*9.0), (float(head) + 2.0*float(wheat) + 4.0*float(corn) + 8.0*float(dry) + 16.0*float(browned))/255.0)));
+`,
+};
+
+/* The second half: one vertex of a blade, t along it, side -1..1 */
+const VERTEX = {
+  pars: /* glsl */`
+vec2 shadowSeed; uniform vec3 uBand; uniform float uPx;
+#define HEADS ${HEADS}
+${VERTEX_SHADOWS}
+${LIGHTING_GLSL}
+${PALE_GLSL}
+${CANOPY_GLSL}
+`,
+  main: /* glsl */`
+  vec2 a_ = unpackHalf2x16(A.z), b_ = unpackHalf2x16(A.w), c_ = unpackHalf2x16(B.w), d_ = unpackHalf2x16(D.x), wind = unpackHalf2x16(B.z); vec4 e_ = unpack8(D.y), f_ = unpack8(D.z), g_ = unpack8(D.w);
+  vec3 root = vec3(uintBitsToFloat(A.x), a_.x + uCamPos.y, uintBitsToFloat(A.y)); float len = b_.x, natural = b_.y, full = c_.x, faz = c_.y, closed = e_.x, up = e_.z, clump = f_.x*2.0 - 1.0, wet = f_.w, grow = g_.x, r2 = g_.y;
+  int kind = int(g_.w*255.0 + 0.5); bool head = (kind & 1) != 0, wheat = (kind & 2) != 0, corn = (kind & 4) != 0, dry = (kind & 8) != 0, browned = (kind & 16) != 0; shadowSeed = g_.yz*vec2(937.0, 651.0);
+  float dist = distance(root.xz, uCamPos.xz), melt = pow(smoothstep(4.0, 60.0, dist), 0.8), calm = 1.0 - 0.8*melt;
+
+  vec2 bend = unpackHalf2x16(B.x) + unpackHalf2x16(B.y)*0.3*sin(a_.y + t*2.0);
+  float th = max(length(bend), 0.03); vec2 bd = bend/th; th = min(th, 2.2);
+  /* wind pushes the whole stem over from its foot; droop only curls the upper part */
+  float a0 = th*0.42*sat(length(wind)*(head ? 0.65 : dry ? 0.75 : 1.0)/th*0.9), k = max(th - a0, 0.02), a = a0 + k*t;
+  float hx = len*(cos(a0) - cos(a))/k, hy = len*(sin(a) - sin(a0))/k;
+  vec3 c = root + vec3(bd.x*hx, max(hy, 0.0), bd.y*hx);
+  vec3 T = vec3(bd.x*sin(a), cos(a), bd.y*sin(a));
+
+  /* ---- width: the blade's own facing close up, turned toward the viewer as it approaches a pixel */
+  vec3 Vv = normalize(uCamPos - c); float d3 = distance(uCamPos, c);
+  vec3 Wo = vec3(cos(faz), 0.0, sin(faz)); Wo = normalize(Wo - T*dot(Wo, T));
+  vec3 Wv = normalize(cross(T, Vv)); if (dot(Wo, Wv) < 0.0) Wo = -Wo;
+  float need = (uMirror > 0.5 ? 0.00177 : uPx)*uBand.y*d3, face = smoothstep(0.35, 1.0, need/natural);
+  vec3 W = normalize(mix(Wo, Wv, max(face, 0.25)));
+  float prof = t < 0.35 ? mix(0.62, 1.0, t/0.35) : pow(max(1.0 - (t - 0.35)/0.65, 0.0), 0.75);
+  if (corn && t < 0.3) prof *= mix(0.30, 1.0, t/0.3);
+  float tip = 0.0;
+  if (head) { tip = smoothstep(0.62, 0.74, t); prof = mix(0.8, wheat ? 3.0 : 1.7, tip)*(1.0 - 0.92*smoothstep(0.80, 1.0, t)); }
+  float ww = max(natural*prof, need*sqrt(min(prof, 1.0)))*mix(0.35, 1.0, grow);
+  at = c + W*(side*0.5*ww);
+
+  /* ---- colour along the blade */
+  vec3 alb = unpackColour(C.x), end = unpackColour(C.y);
   alb = mix(alb*mix(vec3(0.95, 0.80, 0.62), vec3(1.0), smoothstep(0.0, 0.35, t)), alb*vec3(1.12, 1.05, 0.95), 0.25*t);
-  if (dry < 0.5 && r2 > 0.55 && l.kind != 1.0) alb = mix(alb, l.straw*0.9*tone, 0.6*(1.0 - 0.6*melt)*smoothstep(0.72, 1.0, t));      /* browned tips */
-  if (tip > 0.0) alb = mix(alb, l.kind == 2.0 ? vec3(0.36, 0.265, 0.125) : mix(vec3(0.310, 0.258, 0.122), vec3(0.240, 0.192, 0.105), r2), tip);
-  alb = windPale(alb, w.z*smoothstep(0.1, 0.5, t));
-  alb *= mix(0.78, 1.0, smoothstep(0.12, 0.34, l.h));                                         /* turf is duller, as in the terrain shader */
-  float wet = stormWet(p); alb *= mix(1.0, 0.62, wet);
+  if (browned) alb = mix(alb, end, 0.6*(1.0 - 0.6*melt)*smoothstep(0.72, 1.0, t));
+  if (tip > 0.0) alb = mix(alb, end, tip);
+  alb = windPale(alb, up*smoothstep(0.1, 0.5, t));
 
   /* ---- light */
   vec3 N = normalize(cross(W, T)); if (dot(N, Vv) < 0.0) N = -N; N = normalize(N + W*side*0.35);
-  float mean = max(melt, 0.25);
-  vec3 P = at;
-  float hh = sat(hy/max(mix(min(len, l.h), l.h, l.cover*l.cover), 0.03));     /* where the stand thins out nothing is left to shade a short blade */ float depth = max(1.0 - hh, 0.0);
-  float Ly = max(uKeyDir.y, 0.0) + 0.16; float closed = smoothstep(0.05, 0.30, l.h)*l.cover;
-  float sun = exp(-0.62*depth*closed/Ly); sun = mix(sun, 1.0, 0.35*pow(sat(dot(Vv, uKeyDir)), 8.0));
+  float mean = max(melt, 0.25), hh = sat(hy/full), depth = 1.0 - hh;     /* where the stand thins out nothing is left to shade a short blade */
+  float Ly = max(uKeyDir.y, 0.0) + 0.16, down = pow(sat(dot(Vv, uKeyDir)), 8.0);
+  float sun = mix(exp(-0.62*depth*closed/Ly), 1.0, 0.35*down);
   /* neighbours throw shadows across each blade at a different height: crisp light and shade instead of a smooth ramp */
-  float shade = smoothstep(-0.12, 0.12, t - fract(rA*17.0 + rC*9.0)*0.95); sun *= mix(1.0, mix(0.35, 1.22, shade), closed*calm);
+  sun *= mix(1.0, mix(0.35, 1.22, smoothstep(-0.12, 0.12, t - g_.z*0.95)), closed*calm);
   float ao = mix(1.0, 0.22 + 0.78*pow(hh, 0.85), closed*0.95);
-  float thru = 0.75*(1.0 - 0.6*max(dry, tip));
-  if (melt > 0.0) {
-    Stand st = standAt(l, w, vec3(0.0, 1.0, 0.0), Vv, dist, landAlbedo(l), tone, clump*0.6);
+  float thru = 0.75*(1.0 - 0.6*max(float(dry), tip));
+  if (melt > 0.0) { /* standAt() of land.js for a level stand */
     float lift = mix(1.0, mix(0.66, 1.16, hh)*mix(0.93, 1.07, r2), 1.0 - 0.7*smoothstep(130.0, 380.0, dist));      /* tops catch the light, feet stay in shade; what is left of one blade's own colour */
-    st.alb = mix(st.alb, HEADS*tone, 0.38*l.heads*smoothstep(0.55, 1.0, t));      /* the haze of seed heads over a tall stand */
-    alb = mix(alb, st.alb*mix(1.0, 0.62, wet), melt*0.92); T = normalize(mix(T, st.T, melt));
-    sun = mix(sun, st.seen*lift, melt); ao = mix(ao, st.ao*lift, melt); thru = mix(thru, 0.75*(1.0 - 0.6*l.dry)*(1.0 - 0.5*st.low), melt);
+    float Sy = max(uKeyDir.y, 0.0) + 0.10, Vy = max(Vv.y, 0.0) + 0.03;
+    vec3 stand = mix(unpackColour(C.z), HEADS*f_.z*4.0, 0.38*f_.y*smoothstep(0.55, 1.0, t));      /* the haze of seed heads over a tall stand */
+    alb = mix(alb, stand, melt*0.92); T = normalize(mix(T, normalize(vec3(wind.x, 1.35 + cos(length(wind))*0.4, wind.y)), melt));
+    sun = mix(sun, mix(Sy/(Sy + Vy), 1.0, 0.6*down)*lift, melt); ao = mix(ao, mix(0.92, 0.55, sat(Vy*1.4))*(1.0 + clump*0.3)*lift, melt); thru = mix(thru, 0.75*e_.w, melt);
   }
-  sun *= shadowMaps(P, vec3(0.0, 1.0, 0.0))*cloudShadow(P);
-  float gloss = mix((dry > 0.5 ? 0.5 : 1.0) + 1.2*wet, 0.7 + wet, melt);
-  vCol = applyFog(grassShade(alb, T, N, mean, thru, sun, ao, gloss, P, Vv), P);
-`;
+  sun *= shadowMaps(at, vec3(0.0, 1.0, 0.0))*e_.y;
+  float gloss = mix((dry ? 0.5 : 1.0) + 1.2*wet, 0.7 + wet, melt);
+  vCol = grassShade(alb, T, N, mean, thru, sun, ao, gloss, d_.y*vec3(0.74, 0.84, 1.0), at, Vv)*exp(-uHaze*d3 - d_.x) + unpackColour(C.w);
+`,
+};
 
-/** The blades of one tile, and the mesh of one chunk of them */
+/** The blades of one tile, dealt into chunks */
 function bladeTile(band, count, chunk) {
   const key = band.segs * 1000 + band.size, blades = [], bits = v => Math.min(65535, Math.round(v * 65535));
   // bunch grass: about half of the blades stand in tufts of a hand's width, the rest fill in
@@ -163,38 +193,30 @@ function bladeTile(band, count, chunk) {
   }
   const { order, cells } = deal(blades, band.cells, chunk), tex = new Uint32Array(order.length * 4).fill(0xffffffff);
   order.forEach((i, k) => { if (i < 0) return; const b = blades[i]; tex[k * 4] = bits(b.x) + bits(b.z) * 65536; tex[k * 4 + 1] = bits(b.a) + bits(b.b) * 65536; tex[k * 4 + 2] = bits(b.c) + bits(b.rank / 2) * 65536; });
-  const pos = [], idx = [], n = band.segs * 2 + 1;
-  for (let b = 0; b < chunk; b++) {
-    for (let s = 0; s < band.segs; s++) { const t = Math.pow(s / band.segs, 0.9), a = b * n + s * 2; pos.push(-1, t, b, 1, t, b); idx.push(a, a + 1, a + 2); if (s < band.segs - 1) idx.push(a + 2, a + 1, a + 3); }
-    pos.push(0, 1, b);
-  }
-  const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
-  return { geometry: g, ranks: cells, blades: plantTexture(tex) };
+  return { ranks: cells, blades: plantTexture(tex) };
 }
 
 export function createGrass(ctx) {
   const q = ctx.quality.grass, lean = q < 0.5, group = new THREE.Group(); ctx.scene.add(group);
   const reach = Math.min(1, 0.42 + 0.58 * q);          // lower quality also pulls the bands in: the terrain shader takes over earlier
   G.uGrassFar.value = BANDS[3].fade[3] * reach;
-  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), uDetail = { value: 1 };
+  const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), uDetail = { value: 1 }, nursery = new Nursery(ctx.renderer);
   const makeBand = (b, i) => {
     const count = Math.max(8, Math.round(b.density * b.size * b.size * (i ? q : Math.max(q, 0.4)) * (lean && i === 2 ? 0.75 : 1))), segs = lean ? Math.min(b.segs, i > 2 ? 1 : 2) : b.segs;
     const fade = i === 0 ? b.fade : b.fade.map(d => (d > 0 ? d * reach : d));
-    const chunk = Math.round(288 / (2 * segs + 1)), { geometry, ranks, blades } = bladeTile({ ...b, segs }, count, chunk);
-    const material = vertexLit({
-      name: 'grass-' + b.name, pars: VERT_PARS, vertex: VERT_WORLD,
-      uniforms: { ...G, uDetail, tPlants: { value: blades }, uFade: { value: new THREE.Vector4(...fade) }, uBand: { value: new THREE.Vector3(b.size, b.px * (ctx.quality.msaa ? 1 : 1.3), b.width * Math.pow(Math.min(q, 1), -0.55)) } },
-    });
-    return new TileLayer({ name: b.name, size: b.size, cells: b.cells, chunk, ranks, fade, geometry, material, order: i, vergeReach: i === 0 ? VERGE_REACH : 1, layer: b.name === 'rear' ? LAYER.MIRROR_ONLY : LAYER.NO_MIRROR }).addTo(group);
+    const chunk = 360 / (2 * segs + 1), { ranks, blades } = bladeTile({ ...b, segs }, count, chunk);
+    const uniforms = { ...G, uDetail, tPlants: { value: blades }, uFade: { value: new THREE.Vector4(...fade) }, uBand: { value: new THREE.Vector3(b.size, b.px * (ctx.quality.msaa ? 1 : 1.3), b.width * Math.pow(Math.min(q, 1), -0.55)) } };
+    return new TileLayer({ name: b.name, size: b.size, cells: b.cells, chunk, ranks, fade, order: i, vergeReach: i === 0 ? VERGE_REACH : 1, mask: b.name === 'rear' ? LAYER.MIRROR_ONLY : LAYER.NO_MIRROR, layer: attr => nursery.layer(b.name, segs, chunk, uniforms, BLADE, VERTEX, attr) }).addTo(group);
   };
-  const bands = (lean ? BANDS.slice(0, 4) : BANDS).map(makeBand);
-  bands.push(createForbs(q, uDetail).addTo(group));
+  const blades = (lean ? BANDS.slice(0, 4) : BANDS).map(makeBand), bands = [...blades, createForbs(q, uDetail).addTo(group)];
   // the rear-view camera of pipeline.js, posed here too because it is only moved while rendering
   const rear = ctx.quality.mirror ? makeBand(REAR_BAND, 5) : null, rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 1000);
   if (rear) ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
+  // just before the outside is drawn, when the shadows and the sky of this frame are ready
+  ctx.scene.onBeforeRender = (r, s, camera) => { if (camera === ctx.camera) nursery.sow(blades, camera); else if (rear && camera === ctx.pipeline.rearCam) nursery.sow([rear], camera); };
 
   return {
-    bands, group,
+    bands, group, nursery,
     /** Share of the modelled blades that is drawn, 0.2..1. Cheap enough to change every frame; the remaining blades widen a little. */
     get detail() { return uDetail.value; }, set detail(v) { uDetail.value = Math.min(1, Math.max(0.2, v)); },
     update(camera) {

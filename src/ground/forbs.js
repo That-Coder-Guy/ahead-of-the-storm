@@ -53,7 +53,7 @@ const WORLD = /* glsl */`
   float wet = stormWet(p); alb *= mix(1.0, 0.72, wet);
   float over = smoothstep(0.5, 1.0, v.y/max(l.h, 0.1));
   float Ly = max(uKeyDir.y, 0.0) + 0.16, sun = exp(-0.62*(1.0 - over)/Ly)*shadowMaps(P, vec3(0.0, 1.0, 0.0))*cloudShadow(P);
-  vCol = applyFog(grassShade(alb, normalize(vec3(ld.x*sin(ang), 1.0, ld.y*sin(ang))), N, 0.55, 0.8, sun, mix(0.35, 1.0, over), 0.6 + wet, P, Vv), P);
+  vCol = applyFog(grassShade(alb, normalize(vec3(ld.x*sin(ang), 1.0, ld.y*sin(ang))), N, 0.55, 0.8, sun, mix(0.35, 1.0, over), 0.6 + wet, flashIrradiance(P, vec3(0.0, 1.0, 0.0)), P, Vv), P);
 `;
 
 function build(count) {

@@ -14,19 +14,22 @@ float truckGap(vec2 p){
   return length(max(a, 0.0)) + min(max(a.x, a.y), 0.0);
 }`;
 
+export const LIT_FRAGMENT = 'centroid varying vec3 vCol; void main(){ gl_FragColor = vec4(max(vCol, 0.0), 1.0); }';   // centroid: thin triangles must not extrapolate under MSAA
+export const WORLD_PARS = UNIFORMS_GLSL + WORLD_GLSL + COMMON_GLSL;
+
 /** A surface that is lit entirely in the vertex shader, haze included: `vertex` sets vec3 `at` (render space) and vCol, or leaves early through DROP. */
 export function vertexLit({ name, uniforms, pars, vertex }) {
   return new THREE.ShaderMaterial({
     name, uniforms: { ...U, ...uniforms }, side: THREE.DoubleSide,
-    vertexShader: `${UNIFORMS_GLSL}${WORLD_GLSL}${COMMON_GLSL}
+    vertexShader: `${WORLD_PARS}
 #define DROP { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
-centroid varying vec3 vCol;                /* centroid: thin triangles must not extrapolate under MSAA */
+centroid varying vec3 vCol;
 ${pars}
 void main(){
   vCol = vec3(0.0); vec3 at;
 ${vertex}
   gl_Position = projectionMatrix*(viewMatrix*vec4(at, 1.0));
 }`,
-    fragmentShader: 'centroid varying vec3 vCol; void main(){ gl_FragColor = vec4(max(vCol, 0.0), 1.0); }',
+    fragmentShader: LIT_FRAGMENT,
   });
 }

@@ -52,9 +52,11 @@ export function bloomAt(x, z) {
 /** metre-scale brightness mottling, shared by blades and terrain. `qw` = q + Land.warp, which breaks up the tiling */
 export const MOTTLE = `1.0 + (LN(${uv(27, 65, 1, 'qw')}).r - 0.5)*0.85 + (LN(${uv(7.3, -28, 1, 'qw')}).r - 0.5)*0.55`;
 
+export const HEADS = 'vec3(0.300, 0.238, 0.142)';       // albedo of ripening seed heads
+
 /** @param {boolean} vertex true for vertex shaders, which have no implicit derivatives */
 export const landGLSL = vertex => /* glsl */`
-#define HEADS vec3(0.300, 0.238, 0.142)
+#define HEADS ${HEADS}
 #define CLUMP_TONE 0.85
 #define CLOVER_MIN ${CLOVER_MIN}
 #define PARCEL ${PARCEL.toFixed(3)}
@@ -228,8 +230,8 @@ vec3 leafScatter(vec3 alb, vec3 T, vec3 N, float mean, float thru, vec3 V, vec3 
   float r1 = (sp + (PI - ph)*cp)*0.25*sl, t1 = (sp - ph*cp)*0.25*sl;
   return alb/PI*(mix(r0, r1, mean) + LEAF_T*thru*mix(t0, t1, mean));
 }
-/* wet: 0..1, sun: visibility of the key light inside the stand, ao: sky visibility */
-vec3 grassShade(vec3 alb, vec3 T, vec3 N, float mean, float thru, float sun, float ao, float gloss, vec3 P, vec3 V){
+/* sun: visibility of the key light inside the stand, ao: sky visibility, flash: lightning */
+vec3 grassShade(vec3 alb, vec3 T, vec3 N, float mean, float thru, float sun, float ao, float gloss, vec3 flash, vec3 P, vec3 V){
   vec3 c = leafScatter(alb, T, N, mean, thru, V, uKeyDir)*uKeyColor*sun;
   vec3 up = vec3(0.0, 1.0, 0.0);
   vec3 nv = normalize(V - T*dot(T, V) + up*0.55);
@@ -240,7 +242,7 @@ vec3 grassShade(vec3 alb, vec3 T, vec3 N, float mean, float thru, float sun, flo
   c += uKeyColor*sun*gloss*F*pow(max(1.0 - th*th, 0.0), 14.0)*0.42;
   float graz = pow(1.0 - sat(abs(V.y)), 4.0);
   c += domeRadiance(normalize(vec3(-V.x, 0.35, -V.z)), 6.0)*(0.012 + 0.030*graz)*gloss*ao;
-  c += alb/PI*flashIrradiance(P, up)*ao;
+  c += alb/PI*flash*ao;
   if (uHeadlight > 0.001) for (int i = 0; i < 2; i++) { vec3 L; vec3 E = headlightAt(P, i, L); if (E.x > 1e-5) c += leafScatter(alb, T, N, mean, thru, V, L)*E*(0.25 + 0.5*ao); }
   return c;
 }

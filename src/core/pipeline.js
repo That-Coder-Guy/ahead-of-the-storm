@@ -128,15 +128,19 @@ export function createPipeline(ctx) {
   // ---------------------------------------------------------------- what the cab hides
   // Four pixels in ten of the view ahead end up behind the dash, the hood, a pillar or the roof. The cab's outline is drawn
   // small, shrunk by a few pixels so no edge is touched, and stamped into the outside picture at zero depth: nothing gets
-  // shaded there. Drops on the glass that look at such a place see the sky dome instead.
+  // shaded there. Drops on the glass that look at such a place see the sky dome instead, through the mean of
+  // the rain curtains that fx/volume.js hangs in front of the sky.
   const hideScene = new THREE.Scene(), hideMat = new THREE.ShaderMaterial({ name: 'occluder', depthTest: false, depthWrite: false, vertexShader: 'void main(){ gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(1.0); }' });
   hideScene.name = 'occluder'; hideScene.matrixWorldAutoUpdate = false; let outline = null, hidden = null;
   const shrink = new Pass(/* glsl */`uniform sampler2D tSrc; uniform vec2 uTexel;
     void main(){ float m = textureLod(tSrc, vUv, 0.0).r; if (m > 0.0) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) m = min(m, textureLod(tSrc, vUv + vec2(float(i), float(j))*uTexel*1.5, 0.0).r); gl_FragColor = vec4(step(0.999, m)); }`,
     { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }, { name: 'occluder-shrink' });
-  const stamp = new Pass(SKY_LIB + /* glsl */`uniform sampler2D tHidden; uniform vec3 uRight, uUp, uFwd;
-    void main(){ if (texture2D(tHidden, vUv).r < 0.5) discard; vec2 q = vUv*2.0 - 1.0; gl_FragColor = vec4(domeRadiance(normalize(uFwd + q.x*uRight + q.y*uUp), 4.0), 1.0); }`,
-    { ...U, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-stamp' });
+  const stamp = new Pass(SKY_LIB + /* glsl */`uniform sampler2D tHidden; uniform vec3 uRight, uUp, uFwd; flat varying vec4 vRain; flat varying vec3 vVeil;
+    void main(){ if (texture2D(tHidden, vUv).r < 0.5) discard; vec2 q = vUv*2.0 - 1.0; vec3 d = normalize(uFwd + q.x*uRight + q.y*uUp), c = domeRadiance(d, 4.0);
+      if (vRain.a > 0.0) { float mu = dot(d, uKeyDir), lobe = min(0.51/pow(1.49 - 1.4*mu, 1.5), 8.0), T = exp(-vRain.a*(d.y > 0.0 ? min(47.0/max(d.y, 1e-3), 1200.0) : min(1.6/max(-d.y, 1e-3), 1200.0)));
+        c = mix(vVeil + domeRadiance(normalize(vec3(d.x, 0.12, d.z)), 5.0)*0.37 + vRain.rgb*lobe, c, T); }
+      gl_FragColor = vec4(c, 1.0); }`,
+    { ...U, uRight: { value: new THREE.Vector3() }, uUp: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() } }, { name: 'occluder-stamp', vertex: { head: SKY_LIB + 'flat varying vec4 vRain; flat varying vec3 vVeil;', main: 'float r_ = stormRain(uCarPos.xz); vRain = vec4(uKeyColor*cloudShadow(uCamPos)*0.10, r_ > 0.02 ? r_*0.0095 : 0.0); vVeil = ambient(vec3(0.0, 1.0, 0.0))*vec3(0.42, 0.455, 0.465);' } });
   // drawn as part of the scene: a pass of its own would resolve the multisampled target twice
   stamp.mesh.layers.set(LAYER.NO_MIRROR); stamp.mesh.renderOrder = -2000; scene.add(stamp.mesh);
   Object.assign(stamp.material, { depthTest: true, depthWrite: true, depthFunc: THREE.AlwaysDepth }); stamp.material.vertexShader = stamp.material.vertexShader.replace('vec4(position.xy, 0.0, 1.0)', 'vec4(position.xy, -1.0, 1.0)');

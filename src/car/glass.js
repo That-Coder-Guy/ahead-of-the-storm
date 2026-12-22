@@ -61,8 +61,7 @@ export async function create(ctx) {
   const group = new THREE.Group(); group.name = 'glass'; truck.add(group); const mats = [];
   const addPane = (name, geo, water, o) => {
     const m = createGlassMaterials(water, { taps: Q.taps, dirt, shared, tGlare, dual, uWater: wet[water === front ? 0 : 1], ...o }); mats.push({ m: m.main, water });
-    const main = new THREE.Mesh(geo, m.main); main.name = name; main.renderOrder = 21; main.frustumCulled = name !== 'windshield'; group.add(main);
-    if (m.tint) { const tint = new THREE.Mesh(geo, m.tint); tint.name = name + '-tint'; tint.renderOrder = 20; tint.frustumCulled = main.frustumCulled; group.add(tint); }
+    for (const [mat, tail, order] of [[m.tint, '-tint', 20], [m.main, '', 21], [m.open, '-open', 21]]) if (mat) { const pane = new THREE.Mesh(geo, mat); pane.name = name + tail; pane.renderOrder = order; pane.frustumCulled = name !== 'windshield'; group.add(pane); }
     return { geo, m };
   };
   const ws = addPane('windshield', paneGeometry(WINDSHIELD.point, 40, 24), front, { windshield: true, rect: [0, 0, GW, GH] });
@@ -72,7 +71,9 @@ export async function create(ctx) {
   const glare = new THREE.Scene(), pane = new THREE.Mesh(ws.geo, ws.m.glare); let glareRT = null; glare.add(pane); glare.matrixWorldAutoUpdate = false; pane.frustumCulled = false;
   const fit = ({ width, height }) => { glareRT?.dispose(); glareRT = makeRT((width + 1) >> 1, (height + 1) >> 1); tGlare.value = glareRT.texture; ws.m.glare.uniforms.uFull.value.set(width, height); };
   fit(ctx.pipeline); ctx.bus.on('resize', fit); renderer.compile(glare, ctx.camera);
-  beforeCockpit(ctx, (r, camera) => { pane.matrixWorld.copy(truck.matrixWorld); r.setRenderTarget(glareRT); r.clear(true, false, false); r.render(glare, camera); });
+  // whatever is blended over the outside picture ahead of the glass (antenna, splashes on the hood) takes its pixels out of the open ones
+  let marked = false; const mark = () => { marked = true; ctx.cockpit.traverse(o => { const m = o.material; if (m?.transparent && o.renderOrder <= 20 && !m.stencilWrite) Object.assign(m, { stencilWrite: true, stencilRef: 0, stencilZPass: THREE.ReplaceStencilOp }); }); };
+  beforeCockpit(ctx, (r, camera) => { if (!marked) mark(); pane.matrixWorld.copy(truck.matrixWorld); r.setRenderTarget(glareRT); r.clear(true, false, false); r.render(glare, camera); });
 
   /** the part of the side atlas worth simulating for where the driver looks: always the left door, the others when he turns his head */
   function inView() { const y = ctx.view ? ctx.view.look[0] : 0, h = (ctx.settings.fov || 62) / 57.3 * 0.9; const r = Math.cos(y) < Math.cos(2.1 - h), right = y - h < -0.7 || y + h > 5.4; return r ? [0, 0, ...ATLAS.size] : right ? [0, 0, ATLAS.size[0], ATLAS.rearY] : [0, 0, ATLAS.split, ATLAS.rearY]; }

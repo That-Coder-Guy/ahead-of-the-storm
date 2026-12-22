@@ -111,8 +111,8 @@ vec4 water(vec2 uv, vec2 dx, vec2 dy){
   return w/${taps.toFixed(1)};
 }`;
 
-/** Everything on the glass except the tint. Output is premultiplied. */
-function shade({ windshield, taps, dual }) {
+/** Everything on the glass except the tint. Output is premultiplied; open: the finished picture, with what is outside seen through the tint. */
+function shade({ windshield, taps, dual, open }) {
   return /* glsl */`
 #define CABIN
 ${windshield ? '#define WINDSHIELD' : ''}
@@ -179,7 +179,7 @@ ${windshield ? /* glsl */`
   }
 ${windshield ? `  o *= 1.0 - frit(vUv);   /* the ceramic border is on the inside, it hides all of this */
 ` : ''}  o = clamp(o, vec4(0.0), vec4(400.0, 400.0, 400.0, 1.0)); if (!(o.r + o.g + o.b + o.a >= 0.0)) o = vec4(0.0);
-  ${dual ? 'gl_FragColor = vec4(o.rgb, 1.0); behind = vec4(T_*(1.0 - o.a), 1.0);' : 'gl_FragColor = o;'}
+  ${open ? 'gl_FragColor = vec4(o.rgb + T_*(1.0 - o.a)*texelFetch(tExterior, ivec2(gl_FragCoord.xy), 0).rgb, 1.0);' : dual ? 'gl_FragColor = vec4(o.rgb, 1.0); behind = vec4(T_*(1.0 - o.a), 1.0);' : 'gl_FragColor = o;'}
 }`;
 }
 
@@ -230,12 +230,15 @@ export function createGlassMaterials(water, { windshield, taps, rect, dirt, shar
     tState: { value: water.texture }, tDirt: { value: dirt }, uTexel: water.u.uTexel, uSize: water.u.uSize, uMM: { value: water.mm },
     uRect: { value: new THREE.Vector4(rect[0] / aw, rect[1] / ah, rect[2] / aw, rect[3] / ah) }, uWetBody: C.uWetBody, uWater, ...(windshield ? { tGlare } : {}), ...shared,
   };
-  const base = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation };
+  const base = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc };
+  // Blending into a multisampled HDR target costs more than all the shading on dry glass. Where nothing but the outside is behind the pane
+  // (marked by the pipeline's copy) the finished picture is written instead; the blending pair is left with the hood and the like.
   const look = { name: windshield ? 'windshield' : 'side-glass', uniforms: { ...U, ...own }, ...base, blendSrc: THREE.OneFactor }, vert = VERT(windshield), frag = shade({ windshield, taps, dual });
   const main = dual ? new THREE.RawShaderMaterial({ ...look, glslVersion: THREE.GLSL3, vertexShader: RAW.vert + vert, fragmentShader: RAW.frag + frag, blendDst: STAND_IN })
     : new THREE.ShaderMaterial({ ...look, vertexShader: vert, fragmentShader: frag, blendDst: THREE.OneMinusSrcAlphaFactor });
   if (dual) main.onBeforeRender = blendTwo;
+  const open = new THREE.ShaderMaterial({ ...look, name: look.name + '-open', vertexShader: vert, fragmentShader: shade({ windshield, taps, open: true }), blending: THREE.NoBlending, stencilFunc: THREE.EqualStencilFunc });
   const tint = !dual && new THREE.ShaderMaterial({ name: 'glass-tint', uniforms: { uCamPos: U.uCamPos }, vertexShader: TINT_VERT, fragmentShader: TINT(windshield), ...base, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
   const glare = windshield && new THREE.ShaderMaterial({ name: 'windshield-glare', uniforms: { ...U, ...own, uFull: { value: new THREE.Vector2(1, 1) } }, vertexShader: VERT(true), fragmentShader: GLARE, side: THREE.DoubleSide, blending: THREE.NoBlending, depthTest: false, depthWrite: false });
-  return { main, tint, glare };
+  return { main, tint, glare, open };
 }

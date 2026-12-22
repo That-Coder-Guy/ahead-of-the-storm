@@ -163,8 +163,9 @@ export function createPipeline(ctx) {
   const flip = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vec2(1.0 - vUv.x, vUv.y), 0.0).rgb, 1.0); }', { tSrc: { value: rearRaw.texture } }, { name: 'mirror-flip' });
   const rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 30000); rearCam.layers.enable(LAYER.MIRROR_ONLY);
   const post = createPost(ctx), mirrors = [], frustum = new THREE.Frustum(), view = new THREE.Matrix4(); let looked = false;
-  // the outside picture behind the cab: after everything solid in the cockpit, before the glass, and only where nothing solid stands
-  const copy = new THREE.Mesh(bg.geometry, new THREE.ShaderMaterial({ name: 'copy', uniforms: U, depthWrite: false, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }', fragmentShader: 'uniform sampler2D tExterior; void main(){ gl_FragColor = vec4(texelFetch(tExterior, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }' }));
+  // The outside picture behind the cab: after everything solid in the cockpit, before the glass, and only where nothing solid stands.
+  // Those places are marked in the stencil: there the glass knows what is behind it and need not blend (glass.js).
+  const copy = new THREE.Mesh(bg.geometry, new THREE.ShaderMaterial({ name: 'copy', uniforms: U, depthWrite: false, stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }', fragmentShader: 'uniform sampler2D tExterior; void main(){ gl_FragColor = vec4(texelFetch(tExterior, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }' }));
   copy.frustumCulled = false; copy.renderOrder = 1000; cockpit.add(copy);
 
   const pipe = {
@@ -184,7 +185,7 @@ export function createPipeline(ctx) {
       const w = Math.max(2, Math.round(s.x * pipe.scale)), h = Math.max(2, Math.round(s.y * pipe.scale));
       if (w === W && h === H && ext) return;
       W = w; H = h; ext?.dispose(); main?.dispose();
-      ext = makeRT(W, H, { depth: true, stencil: true, samples: ctx.quality.msaa, mips: true }); main = makeRT(W, H, { depth: true, samples: ctx.quality.msaa });
+      ext = makeRT(W, H, { depth: true, stencil: true, samples: ctx.quality.msaa, mips: true }); main = makeRT(W, H, { depth: true, stencil: true, samples: ctx.quality.msaa });
       U.tExterior.value = ext.texture; outline?.dispose(); hidden?.dispose(); const small = { type: THREE.UnsignedByteType, format: THREE.RedFormat }; outline = makeRT(W >> 1, H >> 1, small); hidden = makeRT(W >> 1, H >> 1, { ...small, min: THREE.NearestFilter, mag: THREE.NearestFilter }); U.tHidden.value = hidden.texture; post.resize(W, H, s.x, s.y);
       ctx.bus.emit('resize', { width: W, height: H });
     },
@@ -210,7 +211,7 @@ export function createPipeline(ctx) {
       const wipe = ctx.quality.msaa > 0;
       renderer.setRenderTarget(ext); renderer.clear(wipe, true, true);
       renderer.render(scene, camera);
-      renderer.setRenderTarget(main); renderer.clear(wipe, true, false);
+      renderer.setRenderTarget(main); renderer.clear(wipe, true, true);
       camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix();
       renderer.render(cockpit, camera);
       camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();

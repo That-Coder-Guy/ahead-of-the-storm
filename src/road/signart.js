@@ -63,7 +63,7 @@ function texture(canvas, aniso) {
 
 export function createSignArt(ctx) {
   const aniso = Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy());
-  const mk = (w, h, willReadFrequently = false) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { alpha: false, willReadFrequently }); };
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.getContext('2d', { alpha: false, willReadFrequently: true }); }; // painted by the CPU: the graphics card is busy compiling, and flush() reads back
   const g = mk(SIZE, SIZE); g.fillStyle = '#888'; g.fillRect(0, 0, SIZE, SIZE);
   // shelf packing with a gutter; art bleeds past the edge so mip levels stay clean
   const art = {}; let x = 0, y = 0, row = 0;
@@ -75,7 +75,7 @@ export function createSignArt(ctx) {
   }
   if (y + row > SIZE) console.warn('road signs: atlas overflow');
 
-  const d = mk(DYN.W, DYN.H, true); d.fillStyle = GREEN; d.fillRect(0, 0, DYN.W, DYN.H);
+  const d = mk(DYN.W, DYN.H); d.fillStyle = GREEN; d.fillRect(0, 0, DYN.W, DYN.H);
   const cell = (cx, cy, pw, ph, size) => ({ ...size, shape: 0, turn: 0, dyn: 1, rect: [cx / DYN.W, 1 - (cy + ph) / DYN.H, pw / DYN.W, ph / DYN.H] });
   const slots = { marker: [], plate: [], towns: [] }, shown = {}, fresh = [];   // fresh: rectangles painted since the last flush
   const paint = (key, value, cx, cy, pw, ph, size, draw) => {

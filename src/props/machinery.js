@@ -24,9 +24,13 @@ const PUMP_VERT = /* glsl */`{
   else if (part == 4.0) pos.y -= 3.75*be;
 }`;
 
-export function createMachinery(ctx) {
-  const mills = new Pool(ctx, B.windmillHead(), propMaterial({ name: 'props:windmill', vertexLocal: MILL_VERT }), 12, { near: true, far: true });
-  const pumps = new Pool(ctx, B.pumpjack(), propMaterial({ name: 'props:pumpjack', vertexPars: 'vec2 rotYZ(vec2 v, float c, float s){ return vec2(v.x*c + v.y*s, v.y*c - v.x*s); }', vertexLocal: PUMP_VERT }), 10, { near: true, far: true });
+export const machineMaterials = () => [
+  propMaterial({ name: 'props:windmill', vertexLocal: MILL_VERT }),
+  propMaterial({ name: 'props:pumpjack', vertexPars: 'vec2 rotYZ(vec2 v, float c, float s){ return vec2(v.x*c + v.y*s, v.y*c - v.x*s); }', vertexLocal: PUMP_VERT }),
+];
+export function createMachinery(ctx, [mill, pump]) {
+  const mills = new Pool(ctx, B.windmillHead(), mill, 12, { near: true, far: true });
+  const pumps = new Pool(ctx, B.pumpjack(), pump, 10, { near: true, far: true });
   const blades = new LineBatch(ctx, 420, 1, 'props:turbines', 0); let time = 0; const air = [0, 0];
   const WHITE = [0.62, 0.63, 0.63], FAR = 40000;
 

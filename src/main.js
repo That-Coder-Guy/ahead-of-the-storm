@@ -13,6 +13,7 @@ import { createDefaultGround } from './core/ground-default.js';
 import { createAdaptive, createGpuTimer, createPacer } from './core/adaptive.js';
 import { QUALITY, createLearner, gpuName, guessQuality } from './core/quality.js';
 import { Pass } from './core/pass.js';
+import { dismiss } from './props/aside.js';
 export { QUALITY };
 
 // ---------------------------------------------------------------- settings
@@ -50,9 +51,11 @@ const bus = {
   emit(n, d) { for (const f of handlers[n] || []) { try { f(d); } catch (e) { console.error(`handler for "${n}"`, e); } } },
 };
 
-const progress = (t, f) => { bus.emit('progress', { text: t, fraction: f }); const a = document.getElementById('load-text'), b = document.getElementById('load-bar'); if (a) a.textContent = t; if (b) b.style.transform = `scaleX(${f})`; };
+// While the graphics process is held up it shows nothing new, and a page that has something to show would have to wait for it
+let held = 0, latest = null; const hold = until => { held++; until.finally(() => { if (!--held && latest) progress(...latest); }); };
+const progress = (t, f) => { bus.emit('progress', { text: t, fraction: f }); latest = held ? [t, f] : null; if (held) return; const a = document.getElementById('load-text'), b = document.getElementById('load-bar'); if (a) a.textContent = t; if (b) b.style.transform = `scaleX(${f})`; };
 
-const MODULES = { // name → path; each exports async create(ctx) → { update(dt)?, prewarm?() }
+const MODULES = { // name → path; each exports async create(ctx) → { update(dt)?, prewarm?() }, and perhaps begin(ctx), see below
   sky: './sky/index.js', ground: './ground/index.js', road: './road/index.js', props: './props/index.js',
   cockpit: './car/cockpit.js', glass: './car/glass.js', fx: './fx/index.js', audio: './audio/index.js', ui: './ui/index.js',
 };
@@ -78,11 +81,13 @@ const turn = () => new Promise(r => { turns.push(r); port.port2.postMessage(0); 
 
 async function boot() {
   const canvas = document.getElementById('view'); if (test) document.getElementById('loading').remove();
+  document.createElement('canvas').getContext('2d', { willReadFrequently: true }).fillRect(0, 0, 1, 1); // the first 2D canvas of a page calls the graphics process, which is about to be busy for seconds
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
   renderer.autoClear = false; renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = false; renderer.info.autoReset = false; renderer.debug.checkShaderErrors = test; // the check forces a slow synchronous link
   if (!renderer.extensions.has('EXT_color_buffer_float') && !renderer.extensions.has('EXT_color_buffer_half_float')) throw new Error('This graphics card cannot draw HDR images (EXT_color_buffer_float is missing).');
-  renderer.extensions.has('OES_texture_float_linear');
-  const gpu = gpuName(renderer.getContext()); let learn = null;
+  for (const x of ['OES_texture_float_linear', 'WEBGL_blend_func_extended']) renderer.extensions.has(x); renderer.capabilities.getMaxAnisotropy(); // asked now: once the driver compiles, each question waits for it
+  // An idle graphics process looks only every 150 to 400 ms whether a program or a fence is ready. A flush wakes it
+  const gl = renderer.getContext(), nudge = setInterval(() => gl.flush(), 4); const gpu = gpuName(gl); let learn = null;
   if (settings.autoQuality && !test) {
     const l = settings.learned; settings.quality = l?.gpu === gpu && QUALITY[l.quality] ? l.quality : guessQuality(renderer.getContext());
     learn = createLearner(gpu, settings.quality, l, x => { settings.learned = x; save(); });
@@ -145,15 +150,30 @@ async function boot() {
     for (; known < Pass.all.length; known++) if (!Pass.done.has(Pass.all[known].material)) passes.add(Pass.all[known].mesh.clone());
     for (const s of [ctx.scene, ctx.cockpit, passes]) renderer.compile(s, ctx.camera); waiting.push(...ctx.shadows.compile());
   };
-  // The sky waits for its programs, and the others are built meanwhile. Direct3D compiles the cloud shader once more at its first
-  // draw (it has several targets) and does nothing else for a second: that draw goes out while there is still something to build.
-  const order = ['sky', 'ground', 'road', 'fx', 'props', 'glass', 'cockpit', 'audio', 'ui'].filter(n => names.includes(n)); let i = 0, sky = null, drawn = test; if (!test) compile();
+  // begin(ctx) hands out the work that others can do while the page is busy building: it starts workers and names the materials,
+  // { plain, instanced }, whose programs take the driver longest. It runs before any create(), except that of the sky.
+  const early = new THREE.Scene(), nothing = new THREE.BufferGeometry();
+  const begin = async n => {
+    const m = await loading[n]; if (!m.begin) return; const { plain = [], instanced = [] } = m.begin(ctx) || {}; if (test) return;
+    for (const x of plain) early.add(new THREE.Mesh(nothing, x)); for (const x of instanced) early.add(new THREE.InstancedMesh(nothing, x, 1)); renderer.compile(early, ctx.camera); early.clear();
+  };
+  // wait for the graphics process without blocking the page: it works through everything the modules have queued up
+  const drained = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); for (let k = 0; k < 1500; k++) { await (k < 40 ? turn() : new Promise(r => setTimeout(r, 4))); if (gl.clientWaitSync(f, 0, 0) !== gl.TIMEOUT_EXPIRED) break; } gl.deleteSync(f); };
+  // Direct3D compiles a shader with several targets once more at its first draw, and the graphics process does nothing else
+  // meanwhile. Those draws go out as soon as their programs are ready, while there is still something to build; the clouds take
+  // by far the longest, so near the end they wait until every program has been asked for.
+  const ready = name => Pass.all.every(({ mesh: { material: m } }) => !m.name.startsWith(name) || renderer.properties.get(m).currentProgram?.isReady()), first = test ? [] : [
+    { of: 'ground', name: 'sow-', draw: g => { ctx.view.update(1 / 60); g.prewarm(); g.grass.sow(ctx.camera); } },
+    { of: 'fx', name: 'volume-', draw: f => f.parts.volume.prewarm() },
+    { of: 'sky', name: 'sky-', draw: () => { ctx.atmosphere.update(); ctx.pipeline.sky.render(); }, long: true },
+  ];
+  const drawFirst = more => { for (const d of [...first]) { const m = ctx.modules[d.of]; if (!m || (d.long && !more) || !ready(d.name)) continue; first.splice(first.indexOf(d), 1); d.draw(m); hold(drained()); } };
+  const order = ['sky', 'ground', 'road', 'fx', 'glass', 'cockpit', 'props', 'audio', 'ui'].filter(n => names.includes(n)); let i = 0, sky = null; if (!test) compile();
   for (const n of order) {
-    progress(labels[n], 0.1 + 0.55 * i++ / names.length); await breathe(drawn || !sky ? 0 : 12);
-    if (!drawn && ctx.modules.sky) { drawn = true; ctx.atmosphere.update(); ctx.pipeline.sky.render(); renderer.getContext().flush(); }
-    try { const made = (await loading[n]).create(ctx).then(m => { ctx.modules[n] = m || {}; }); if (n === 'sky') { sky = made; sky.catch(() => {}); } else await made; if (!test) compile(); } catch (e) { console.error(`module "${n}" failed:`, e); }
+    progress(labels[n], 0.1 + 0.55 * i / names.length); await breathe(first.length ? 12 : 0); drawFirst(i++ < order.length - 3);
+    try { const made = (await loading[n]).create(ctx).then(m => { ctx.modules[n] = m || {}; }); if (n === 'sky') { sky = made; sky.catch(() => {}); } else await made; if (n === order[0]) for (const k of ['road', 'cockpit', 'props']) if (names.includes(k)) await begin(k); if (!test) compile(); } catch (e) { console.error(`module "${n}" failed:`, e); }
   }
-  try { await sky; } catch (e) { console.error('module "sky" failed:', e); }
+  try { await sky; } catch (e) { console.error('module "sky" failed:', e); } drawFirst(true);
   if (!ctx.modules.ground) { ctx.modules.ground = createDefaultGround(ctx); if (!names.includes('ground')) names.unshift('ground'); }
   ctx.storm.place(settings.stormKm * 1000, true); if (!test && !settings.driven) { ctx.storm.noiseX = FIRST_STORM; ctx.storm.sample(); }
   if (params.speed) ctx.car.setSpeed(num('speed')); if (params.auto) { ctx.car.autopilot = true; ctx.car.cruise = num('speed') || 27; }
@@ -184,15 +204,13 @@ async function boot() {
   progress('Compiling shaders', 0.7); await breathe();
   ctx.view.update(1 / 60); ctx.storm.writeUniforms(); ctx.atmosphere.update();
   compile();
-  const bar = setInterval(() => { const l = renderer.info.programs, k = l.filter(p => p.isReady()).length; progress('Compiling shaders', 0.7 + 0.24 * k / Math.max(1, l.length)); }, 120);
+  const bar = setInterval(() => { drawFirst(true); const l = renderer.info.programs, k = l.filter(p => p.isReady()).length; progress('Compiling shaders', 0.7 + 0.24 * k / Math.max(1, l.length)); }, 40);
   try { await Promise.all([ctx.scene, ctx.cockpit, passes].map(s => renderer.compileAsync(s, ctx.camera)).concat(waiting)); } catch (e) { console.warn('compileAsync', e); }
   clearInterval(bar); for (const job of Pass.later) job(); ctx.state.skyJump++; // a sky drawn before its tables existed starts over
   for (const n of names) { try { await ctx.modules[n]?.prewarm?.(); } catch (e) { console.error(`${n}.prewarm`, e); } }
-  // wait for the graphics process without blocking the page: it works through everything the modules have queued up
-  const gl = renderer.getContext(), drained = async () => { const f = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); for (let k = 0; k < 1500; k++) { await (k < 40 ? turn() : new Promise(r => setTimeout(r, 4))); if (gl.clientWaitSync(f, 0, 0) !== gl.TIMEOUT_EXPIRED) break; } gl.deleteSync(f); };
   if (!test) { try { await drained(); let k = 0; await ctx.pipeline.warm(() => (++k % 8 ? turn() : drained()), f => progress('Rolling out', 0.94 + 0.05 * f)); await drained(); } catch (e) { console.warn('warm-up', e); } }
   progress('Rolling out', 0.99); await breathe();
-  tick(1 / 60); tick(1 / 60); bus.emit('snapExposure'); progress('Ready', 1);
+  tick(1 / 60); tick(1 / 60); clearInterval(nudge); dismiss(); bus.emit('snapExposure'); progress('Ready', 1);
   document.body.classList.add('ready'); bus.emit('ready');
 
   if (test) {

@@ -18,6 +18,8 @@ uniform sampler2D tHidden; uniform mat4 uPrevVP; uniform float uAge; uniform int
 bool hidden(vec2 uv){ return textureLod(tHidden, uv, 0.0).r > 0.5; }
 /* is it this tile's turn to rest? */
 bool rests(ivec2 ray){ ivec2 t = ray >> 3; return uRest && ((t.x + t.y + uTurn) & 1) == 0; }
+/* was this direction on last frame's screen, at least this many rays from its edge? */
+bool seen(vec3 d, vec2 res, float margin){ vec4 p = uPrevVP*vec4(d, 0.0); return all(lessThan(abs(p.xy), (1.0 - 2.0*margin/res)*p.w)); }
 /* is this ray of the low-resolution picture left as it was? */
 bool idle(ivec2 ray, vec2 res){
   if (rests(ray)) return true; ivec2 t = ray >> 3; if (!uRest || (t.x*3 + t.y*5 + uTurn) % 8 == 1) return false;

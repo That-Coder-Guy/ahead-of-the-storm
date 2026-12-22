@@ -108,7 +108,7 @@ void main(){
   if (uDomePass > 0.5) d = uvToDir(vec2(vUv.x, 0.5 + 0.5*vUv.y));
   else {
     if (idle(ivec2(gl_FragCoord.xy), uRayRes)) { /* what comes in from beyond the edge of the last frame has no past to live on */
-      vec4 p = uPrevVP*vec4(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp, 0.0); if (all(lessThan(abs(p.xy), vec2(0.98*p.w)))) discard;
+      if (seen(uFwd + (vUv.x*2.0 - 1.0)*uRight + (vUv.y*2.0 - 1.0)*uUp, uRayRes, 4.0)) discard;
     }
     lead = texelFetch(tLead, ivec2(gl_FragCoord.xy)/${CELL}, 0).rgb*vec3(1000.0, 1.0, 1000.0); vec2 ndc = (gl_FragCoord.xy + uJit)/uRayRes*2.0 - 1.0; d = normalize(uFwd + ndc.x*uRight + ndc.y*uUp); }
   oCol = vec4(0.0, 0.0, 0.0, 1.0); oAux = vec4(200.0, 0.0, 0.0, 0.0); oFlash = vec4(0.0);

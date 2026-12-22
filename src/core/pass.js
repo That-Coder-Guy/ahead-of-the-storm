@@ -5,14 +5,15 @@ const geo = new THREE.BufferGeometry();
 geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
 const cam = new THREE.Camera();
 
-/** Fullscreen fragment pass. `varying vec2 vUv` is declared for you. Write gl_FragColor (or your own `layout` outs with {mrt:true}). */
+/** Fullscreen fragment pass. `varying vec2 vUv` is declared for you. Write gl_FragColor (or your own `layout` outs with {mrt:true}).
+ *  opts.vertex: GLSL { head, main } for work that is the same for every pixel; hand it over in `flat` varyings. */
 export class Pass {
   static all = [];                       // every pass made so far, so that main.js can compile them behind the loading screen
   constructor(fragment, uniforms = {}, opts = {}) {
     this.material = new THREE.ShaderMaterial({
       name: opts.name || '', uniforms, defines: opts.defines || {}, depthTest: false, depthWrite: false, blending: opts.blending ?? THREE.NoBlending,
       glslVersion: opts.mrt ? THREE.GLSL3 : null, transparent: !!opts.transparent,
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      vertexShader: `varying vec2 vUv; ${opts.vertex?.head || ''} void main(){ vUv = position.xy*0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); ${opts.vertex?.main || ''} }`,
       fragmentShader: 'varying vec2 vUv;\n' + fragment,
     });
     if (opts.mrt) { this.material.vertexShader = this.material.vertexShader.replace('varying', 'out'); this.material.fragmentShader = this.material.fragmentShader.replace('varying', 'in'); }

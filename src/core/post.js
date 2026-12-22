@@ -42,31 +42,37 @@ export function createPost(ctx) {
       if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0);
       gl_FragColor = vec4(uSnap > 0.5 ? c : mix(texelFetch(tPrev, ivec2(0), 0).rgb, c, 1.0 - exp(-uDt*22.0)), 1.0); }`,
     { tSrc: src, tPrev: u(null), uSun: u(new THREE.Vector4()), uDisc: u(new THREE.Vector2()), uDt: adapt.uniforms.uDt, uSnap: adapt.uniforms.uSnap }, { name: 'sun-look' });
-  const tone = new Pass(/* glsl */`#define saturate(a) clamp(a, 0.0, 1.0)
-    ${THREE.ShaderChunk.tonemapping_pars_fragment}
-    uniform sampler2D tSrc, tBloom, tExp, tSun; uniform float uBloom, uNight, uClear, uDazzle; uniform vec2 uTexel, uTan; uniform vec4 uSun; uniform vec3 uSunEye;
-    float lum(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+  // What every pixel shares (exposure, white balance, contrast, the strength of the glare) is worked out once per corner of the triangle.
+  const EYE_GLSL = 'flat varying vec4 vGain, vGlare; flat varying vec3 vWide, vLook; const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);';
+  // the two colour matrices AgX starts with, as one: sRGB → Rec. 2020 → AgX inset (see three's tonemapping chunk)
+  const m3 = m => `mat3(${m.map(x => x.toFixed(9)).join(',')})`, mul = (a, b) => [0, 1, 2].flatMap(c => [0, 1, 2].map(r => a[r] * b[c * 3] + a[r + 3] * b[c * 3 + 1] + a[r + 6] * b[c * 3 + 2]));
+  const INSET = mul([0.856627153315983, 0.137318972929847, 0.11189821299995, 0.0951212405381588, 0.761241990602591, 0.0767994186031903, 0.0482516061458583, 0.101439036467562, 0.811302368396859], [0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0113, 0.8956]);
+  const tone = new Pass(/* glsl */`${EYE_GLSL} uniform sampler2D tSrc, tBloom; uniform float uBloom, uNight; uniform vec2 uTan; uniform vec3 uSunEye;
+    vec3 agx(vec3 c){ c = clamp((log2(max(${m3(INSET)}*c, 1e-10)) + 12.47393)*(1.0/16.499999), 0.0, 1.0);
+      c = (((((15.5*c - 40.14)*c + 31.96)*c - 6.868)*c + 0.4298)*c + 0.1191)*c - 0.00232;
+      c = mat3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826, -0.11060664309660323, 1.157823702216272, -0.11060664309660294, -0.016493938717834573, -0.016493938717834257, 1.2519364065950405)*c;
+      return clamp(mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187)*pow(max(c, 0.0), vec3(2.2)), 0.0, 1.0); }
     void main(){ vec3 c = min(textureLod(tSrc, vUv, 0.0).rgb, 4000.0); if (!(c.r + c.g + c.b >= 0.0)) c = vec3(0.0);
-      c = mix(c, textureLod(tBloom, vUv, 0.0).rgb, uBloom);
+      c = mix(c, textureLod(tBloom, vUv, 0.0).rgb, uBloom)*vGain.rgb;
+      /* glare: light scattered in the windshield, the lens and the eye */
+      if (vGlare.a > 0.0) { vec3 ray = normalize(vec3((vUv*2.0 - 1.0)*uTan, -1.0)); float th = degrees(length(ray - uSunEye));
+        c += (vGlare.rgb*(0.50*exp(-th/0.85) + 0.030/(1.0 + th*th/9.0)) + vWide*0.0050/(1.0 + th*th/200.0))*vGlare.a; }
+      vec2 q = vUv - 0.5; c *= 1.0 - 0.55*dot(q, q); float l = dot(c, LUM);
+      if (uNight > 0.0) { c = mix(c, l*vec3(0.80, 0.95, 1.22), 0.45*uNight*exp(-l*9.0)); l = dot(c, LUM); } /* rod vision */
+      c = agx(c*pow((l + 0.055)/0.215, vLook.x)); /* the offset keeps the cabin's shadows open */
+      c = pow(c, vec3(1.18)); l = dot(c, LUM); c = max(mix(vec3(l), c, vLook.y), 0.0);
+      c = mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); gl_FragColor = vec4(c, dot(c, vec3(0.299, 0.587, 0.114))); }`,
+    { tSrc: src, tBloom: u(null), tExp: u(null), tSun: u(null), uSun: sunLook.uniforms.uSun, uSunEye: u(new THREE.Vector3()), uTan: u(new THREE.Vector2()), uClear: u(0), uDazzle: u(1), uBloom: u(0.045), uNight: U.uNight }, { name: 'tone', vertex: { head: EYE_GLSL + 'uniform sampler2D tExp, tSun; uniform float uNight, uClear, uDazzle;', main: /* glsl */`
       vec4 mt = texelFetch(tExp, ivec2(0), 0);
       /* exposure follows the time of day; where the scene is darker than a clear sky at this hour it follows only in part, so a storm looks dark */
       float e = 0.205*exp(-0.80*mt.r + clamp(0.22*(mt.r - uClear), -0.50, 0.0)*(1.0 - uNight))*uDazzle;
       /* the eye discounts part of the light's colour, never all of it */
-      vec2 il = clamp(mt.ba, vec2(-0.6, -3.0), vec2(1.6, 0.6)); float strong = clamp(length(il*vec2(1.0, 0.6)) - 0.15, 0.0, 1.4);
-      vec3 g = exp(-vec3(il.x*(il.x > 0.0 ? 0.44 : 1.0), 0.0, il.y*(il.y < 0.0 ? 0.27 : 0.9))*(1.0 - uNight)); g /= dot(g*exp(vec3(il.x, 0.0, il.y)), vec3(0.2126, 0.7152, 0.0722))/dot(exp(vec3(il.x, 0.0, il.y)), vec3(0.2126, 0.7152, 0.0722)); c *= g;
-      /* glare: light scattered in the windshield, the lens and the eye */
-      vec3 sun = texelFetch(tSun, ivec2(0), 0).rgb; float sl = lum(sun)*e;
-      if (sl > 0.01) { vec3 ray = normalize(vec3((vUv*2.0 - 1.0)*uTan, -1.0)); float th = degrees(length(ray - uSunEye)), a = sqrt(sl)*min(sl, 1.0);
-        vec3 tint = mix(vec3(1.0), sun/max(lum(sun), 1e-4), 0.55); vec3 wide = mix(vec3(1.0), sun/max(lum(sun), 1e-4), 0.8);
-        c += (tint*(0.50*exp(-th/0.85) + 0.030/(1.0 + th*th/9.0)) + wide*0.0050/(1.0 + th*th/200.0))*a/e; }
-      vec2 q = vUv - 0.5; c *= e*(1.0 - 0.55*dot(q, q));
-      float l = lum(c); c = mix(c, l*vec3(0.80, 0.95, 1.22), 0.45*uNight*exp(-l*9.0)); /* rod vision */
+      vec2 il = clamp(mt.ba, vec2(-0.6, -3.0), vec2(1.6, 0.6)); float strong = clamp(length(il*vec2(1.0, 0.6)) - 0.15, 0.0, 1.4); vec3 light = exp(vec3(il.x, 0.0, il.y));
+      vec3 g = exp(-vec3(il.x*(il.x > 0.0 ? 0.44 : 1.0), 0.0, il.y*(il.y < 0.0 ? 0.27 : 0.9))*(1.0 - uNight)); vGain = vec4(g*(dot(light, LUM)/dot(g*light, LUM))*e, 1.0);
+      vec3 sun = texelFetch(tSun, ivec2(0), 0).rgb, hue = sun/max(dot(sun, LUM), 1e-4); float sl = dot(sun, LUM)*e;
+      vGlare = vec4(mix(vec3(1.0), hue, 0.55), sl > 0.01 ? sqrt(sl)*min(sl, 1.0) : 0.0); vWide = mix(vec3(1.0), hue, 0.8);
       /* a scene lit flat gets the contrast a photographer would give it */
-      float k = mix(1.34, 1.10, smoothstep(0.35, 1.1, mt.g)); k = mix(k, 1.0, uNight); l = lum(c); c *= pow((l + 0.055)/0.215, k - 1.0); /* the offset keeps the cabin's shadows open */
-      c = AgXToneMapping(c);
-      c = pow(max(c, 0.0), vec3(1.18)); l = lum(c); c = max(mix(vec3(l), c, 1.24 - 0.22*strong), 0.0);
-      c = mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); gl_FragColor = vec4(c, dot(c, vec3(0.299, 0.587, 0.114))); }`,
-    { tSrc: src, tBloom: u(null), tExp: u(null), tSun: u(null), uSun: sunLook.uniforms.uSun, uSunEye: u(new THREE.Vector3()), uTan: u(new THREE.Vector2()), uClear: u(0), uDazzle: u(1), uBloom: u(0.045), uNight: U.uNight, uTexel: texel, toneMappingExposure: u(1) }, { name: 'tone' });
+      vLook = vec3(mix(mix(1.34, 1.10, smoothstep(0.35, 1.1, mt.g)), 1.0, uNight) - 1.0, 1.24 - 0.22*strong, 0.0);` } });
   // ln(average luminance) of this view under a clear sky, against the sine of the sun's elevation (measured)
   const CLEAR = [[-0.2, -7.1], [-0.148, -7.07], [-0.088, -6.48], [-0.04, -4.85], [0.01, -2.85], [0.045, -2.0], [0.097, -1.4], [0.186, -1.0], [0.37, -0.7], [1, -0.6]];
   const clearLevel = y => { let i = 1; while (i < CLEAR.length - 1 && y > CLEAR[i][0]) i++; const [a, b] = [CLEAR[i - 1], CLEAR[i]]; return a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (y - a[0]) / (b[0] - a[0]))); };

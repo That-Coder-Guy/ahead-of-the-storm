@@ -9,8 +9,11 @@ import { MIRRORS, mirrorOutline } from './cockpit-mirror.js';
 /** The hood with its two creases: between them the skin stands 9 mm prouder. A crisp inner line, a ramp 33 mm wide outside it, which starts behind in the
     dent of a thumb and fades out before the nose. */
 const crease = z => lerp(0.49, 0.53, clamp((z + 2.23) / 0.96));
+/** hoodY lets the shut line's drop end at one z across the whole hood, which dents the nose in front of it; here the drop follows the V out to the lip. Lip and edge stay. */
+const swept = (x, z) => { const a = Math.min(Math.abs(x), 0.796), f = clamp((-1.8 - z) / 0.4); return hoodY(x, z) + (gapY(z - (hoodLipZ(a) + 2.201) * f) - gapY(z)) * (a / 0.83) ** 2.6; };
+const smooth = (x, z) => { const h = clamp((z - hoodLipZ(Math.abs(x))) * 0.5, 0, 0.022); return h ? (swept(x, z - h) + swept(x, z) * 2 + swept(x, z + h)) / 4 : swept(x, z); }; // takes the corners out of the tables
 export function hoodSkin(x, z) {
-  const top = hoodY(x, z) + 0.0055 * Math.exp(-Math.hypot(x, 0.012) / 0.11) * ss(-2.34, -2.15, z), a = Math.abs(x) - crease(z), b = -1.262 - z; if (a <= 0 || b <= 0) return top; // a soft ridge runs down the middle
+  const top = smooth(x, z) + 0.0055 * Math.exp(-Math.hypot(x, 0.012) / 0.11) * ss(-2.34, -2.15, z), a = Math.abs(x) - crease(z), b = -1.262 - z; if (a <= 0 || b <= 0) return top; // a soft ridge runs down the middle
   const R = 0.055, d = R - Math.hypot(Math.max(R - a, 0), Math.max(R - b, 0)), wide = lerp(0.13, 0.31, ss(0, 0.45, b)); // metres inside the lower field, whose rear corner is round
   return top - 0.0095 * ss(-0.004, 0.034, d) * ss(-2.25, -2.02, z) * (1 - ss(0.02, wide, a));
 }

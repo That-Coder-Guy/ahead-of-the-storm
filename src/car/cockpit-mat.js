@@ -212,9 +212,9 @@ export function createBodyMaterial(extra = {}) {
       /* the limits lie clear of every face: on a face that is exactly at one, rounding would decide triangle by triangle */
       vec3 base = vCol.rgb; float inBed = step(${g(BED.z0 - 0.025)}, vT.z)*step(vT.z, ${g(BED.z1 + 0.018)})*step(abs(vT.x), ${g(BED.x + 0.030)})*step(vT.y, ${g(BED.rim - 0.003)})*step(${g(BED.floor - 0.03)}, vT.y);
       if (paint > 0.5 && vMat.y < 0.5) {
-        /* sun-tired clear coat on top panels: chalkier, paler; orange peel; washed-off dust film; bug specks */
-        float up = sat(no.y); float tired = up*up*smoothstep(0.30, 0.80, big*0.85 + mid*0.15)*(1.0 - scuffed);
-        base = mix(base, vec3(${PAL.chalk.c.join(', ')}), tired*0.45); rough = mix(rough, ${PAL.chalk.r.toFixed(2)}, tired*0.6);
+        /* sun-tired clear coat on top panels: chalkier, paler, in one broad fade down the middle (clouds of it would hide the creases); orange peel; washed-off dust film; bug specks */
+        float up = sat(no.y); float tired = up*up*(1.0 - smoothstep(0.15, 0.80, abs(vT.x) + (big - 0.5)*0.35))*(1.0 - scuffed);
+        base = mix(base, vec3(${PAL.chalk.c.join(', ')}), tired*0.34); rough = mix(rough, ${PAL.chalk.r.toFixed(2)}, tired*0.3);
         vec2 pe = texture2D(tNoise, vT.xz*7.0 + vT.yy*5.0).rg - 0.5; no = normalize(no + vec3(pe.x, 0.0, pe.y)*0.006);
         float film = vCol.a*(0.7 + 0.3*mid)*(0.35 + 0.65*up)*(1.0 - uWetBody); base = mix(base, vec3(0.27, 0.235, 0.18), film*mix(0.16, 0.30, scuffed)); rough = mix(rough, 0.55, film*0.25);
         float speck = smoothstep(0.985, 1.0, grit)*up*(1.0 - scuffed); base = mix(base, vec3(0.05, 0.045, 0.03), speck*0.5*vCol.a);

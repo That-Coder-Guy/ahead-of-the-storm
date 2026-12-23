@@ -1,5 +1,5 @@
 // The shape of the truck as others see it: the cab, the front and the bed with its wheels. A quarter of a million triangles that nobody needs from the driver's seat, so
-// front(), back() and tucked() run beside the page (apart() in props/aside.js) when somebody first asks for the view from outside. The same rules hold here as in cockpit-form.js: nothing may touch the page or WebGL.
+// front(), back(), man() and tucked() run beside the page (apart() in props/aside.js) when somebody first asks for the view from outside. The same rules hold here as in cockpit-form.js: nothing may touch the page or WebGL.
 import { windshieldPoint } from '../core/dims.js';
 import { Builder, setDetail, apiece, grid, facing, lerp, at } from './cockpit-geo.js';
 import { buildCabShell, buildFender, badge, tuck } from './cockpit-shell.js';
@@ -9,6 +9,7 @@ import { buildBed } from './cockpit-bed.js';
 import { buildSides, buildGate, buildBumper, buildLamps, buildFuelDoor, buildUnder, buildAxle, buildWheel, buildBrake } from './cockpit-tail.js';
 import { INNER, corner } from './cockpit-tail-shape.js';
 import { PANES, paneGeometry } from './glass-geometry.js';
+import { driver, unbelted } from './cockpit-driver.js';
 import { PAL } from './cockpit-palette.js';
 
 const flat = all => Object.fromEntries(Object.entries(all).map(([k, g]) => [k, apiece(g.build ? g.build() : g)]));
@@ -36,5 +37,8 @@ export function back(detail) {
   return { ...flat({ skin, lens, under, inner, axle }), wheels: [left, right].map(b => apiece(b.build())), brakes };
 }
 
-/** The corners of the cabin, with what stands out through the skin pushed back */
-export const tucked = positions => tuck(positions);
+/** Who drives it */
+export const man = detail => driver(detail).map(apiece);
+
+/** The corners of the cabin, with what stands out through the skin pushed back, and without the belt that the driver wears now */
+export const tucked = (positions, colours) => unbelted(tuck(positions), colours);

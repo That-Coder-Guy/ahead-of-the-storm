@@ -64,8 +64,8 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 | C controls and seat | cockpit-wheel.js (wheel, column, stalk, shifter), cockpit-seat.js (bench, belts, floor, pedals, firewall) |
 | D greenhouse and doors | cockpit-cab.js (pillars, seals, headliner, visors, rear panel, shell of the interior mirror), cockpit-door.js |
 | E front, mirrors, bed | cockpit-hood.js (hood, fenders, cowl, door mirrors, antenna), cockpit-mirror.js (the mirror glass), cockpit-bed.js (bed and its light) |
+| F back half and wheels | cockpit-tail.js (bed sides, gate, lamps, bumper, underside, wheels), cockpit-tail-shape.js (the skin of the bed as functions, also for the shadow body), cockpit-tail-print.js; loaded only with `cam=` |
 | F outside | cockpit-exterior.js (roof and door skins, the body that casts the truck's shadow) |
-| F outside, back and wheels | cockpit-tail.js (bed sides, gate, lamps, bumper, underside, wheels), cockpit-tail-shape.js (the skin of the bed as functions, also for the shadow body), cockpit-tail-print.js; loaded only with `cam=` by `showOutside` in cockpit.js |
 | G glass | glass*.js |
 | H drive | src/core/vehicle.js, src/audio, headlamps in src/core/glsl.js |
 | shared | dims.js, body-lines.js, view.js, cockpit.js, -geo, -palette, -mat (light), -windows, -bake, -view, -detail, -relief, -sheet (canvas prints), -instrument (materials and knobs of A and B): agree before changing |

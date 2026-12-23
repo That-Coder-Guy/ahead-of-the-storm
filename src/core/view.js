@@ -11,10 +11,12 @@ const LOW = [[13.18, 4.28, 3.27, 0.102], [0.0387, 0.0098, 0.0009, 0], [0.0651, 0
 const HIGH = [[32.36, 10.03, 2.07, 0.12], [0, 0, 0, 0], [0.0617, 0.1413, 0.3801, 0.688], [-0.0018, -0.0077, -0.0304, -0.004], [0.0366, 0.0494, 0.0688, 0.217]];
 const PEAK = 19.3, HOT = 300, GLASS = [1, 0.68, 0.42]; // 1000 candela where the low beam is brightest; what that is in units of the scene at night, at 1 m; colour, 3100 K to an eye half used to it
 /** The lamps by the hour. The night of the game is lifted several hundred times over a real one so that it can be driven in, and the lamps with it; by day they are what they are, 40 times weaker. */
-const lampGain = night => HOT * 40 ** (night - 1);
-function setBeam(on, night) {
+const lampGain = dark => HOT * 40 ** (dark - 1), ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** How far the light, not the clock, is on its way to night, 0..1: from sunset on, and under a storm from the hour before it, dry shelf cloud included */
+const darkness = (y, storm) => Math.max(1 - ss(-0.17, 0, y), 0.85 * storm.strength * ss(-2800, -300, storm.s) * (1 - ss(12000, 19000, storm.s)) * (1 - ss(-0.02, 0.12, y)));
+function setBeam(on, dark) {
   const k = Math.min(1, Math.max(0, on - 1)), B = U.uBeam.value; for (let r = 0; r < 5; r++) for (let i = 0; i < 4; i++) { const a = LOW[r][i], b = HIGH[r][i]; B[r].setComponent(i, r === 0 ? (a + (b - a) * k) * Math.min(1, on) / PEAK : r === 2 || r === 4 ? 1 / (a + (b - a) * k) : a + (b - a) * k); }
-  const g = lampGain(night); U.uLamp.value.set(GLASS[0] * g, GLASS[1] * g, GLASS[2] * g, 0.68 * (1 - k));
+  const g = lampGain(dark); U.uLamp.value.set(GLASS[0] * g, GLASS[1] * g, GLASS[2] * g, 0.68 * (1 - k));
 }
 
 export function createView(ctx) {
@@ -43,7 +45,7 @@ export function createView(ctx) {
       const reach = 0.07 + 0.11 * jolt; head.clampScalar(-reach, reach); joltT += dt; jolt *= Math.exp(-dt * 1.7);
       back += ((ctx.input.lookBack ? 1 : 0) - back) * (1 - Math.exp(-realDt * 9)); lead += (car.steer * 0.55 - lead) * (1 - Math.exp(-dt * 3));
       const yaw = (p.yaw ?? 0) + ctx.input.lookX + lead - back * 2.85, pitch = (p.pitch ?? -0.035) + ctx.input.lookY - back * 0.065; view.look[0] = yaw; view.look[1] = pitch;
-      const s = Math.min(1, Math.max(0, (Math.abs(yaw) - 1.2) / 1.3)), lean = s * s * (3 - 2 * s); // over the shoulder the driver leans to the middle of the cab, or he would see nothing but his head restraint
+      const lean = ss(1.2, 2.5, Math.abs(yaw)); // over the shoulder the driver leans to the middle of the cab, or he would see nothing but his head restraint
       v.set(EYE[0] + head.x + Math.sin(yaw) * -0.05 * (1 - lean) + LEAN[0] * lean, EYE[1] + head.y + LEAN[1] * lean, EYE[2] + head.z + LEAN[2] * lean).applyMatrix4(ctx.truck.matrixWorld); camera.position.copy(v);
       const jk = jolt * jolt * Math.exp(-joltT * 2.2); // the head whips and settles after a hard hit
       e.set(pitch + head.y * 0.15 - jk * 0.20 * Math.cos(joltT * 17), yaw + jk * 0.10 * Math.sin(joltT * 13), -head.x * 0.25 + jk * 0.13 * Math.sin(joltT * 19)); q.setFromEuler(e); camera.quaternion.copy(pose).multiply(q); // level along the road, not along the hood
@@ -54,7 +56,7 @@ export function createView(ctx) {
       U.uCarPos.value.copy(ctx.truck.position); U.uCarFwd.value.set(-Math.sin(car.yaw), 0, -Math.cos(car.yaw));
       for (let i = 0; i < 2; i++) U.uHeadPos.value[i].fromArray(HEADLAMPS[i]).applyMatrix4(ctx.truck.matrixWorld);
       U.uHeadDir.value.set(0, 0, -1).applyQuaternion(pose); // aimed at the road, whatever the rake
-      setBeam(U.uHeadlight.value, U.uNight.value); U.uTime.value = ctx.time;
+      setBeam(U.uHeadlight.value, darkness(U.uSunDir.value.y, ctx.storm)); U.uTime.value = ctx.time;
     },
   };
   return view;

@@ -50,7 +50,16 @@ export const PAL = {
   paintTop: { c: [0.330, 0.020, 0.018], r: 0.40, l: S, s: 0, d: 0.8 },            // hood and roof, which the sun has bleached
   chalk: { c: [0.440, 0.085, 0.078], r: 0.66, l: S, s: 0, d: 0.8 },               // patches on those two, blended in by the shader
   bed: { c: [0.220, 0.008, 0.009], r: 0.35, l: 5, s: 0, d: 0.9 },                 // the same red inside the bed, scuffed; its floor is rougher (shader)
-  grille: { c: [0.054, 0.065, 0.080], r: 0.55, l: P, s: 0.6, d: 0.6 },            // grille and lamp surrounds, one dull blue-gray moulding
+  grille: { c: [0.086, 0.093, 0.104], r: 0.50, l: P, s: 0.6, d: 0.6 },            // grille and lamp surrounds, one dull blue-gray moulding; three trucks in sunlight are lighter than the one in shade first measured
+  grilleEdge: { c: [0.120, 0.130, 0.145], r: 0.38, l: P, s: 0.3, d: 0.3 },        // the thin bars in it, worn bright
+  radiator: { c: [0.020, 0.021, 0.022], r: 0.60, l: P, s: 0, d: 0.5 },
+  lampRing: { c: [0.300, 0.300, 0.300], r: 0.35, m: 1, l: S, s: 0, d: 0.3 },
+  lampGlass: { c: [0.8, 0.8, 0.8], r: 0.05, l: S, s: 0, d: 0 },
+  handle: { c: [0.012, 0.012, 0.013], r: 0.48, l: P, s: 0.6, d: 0.3 },            // of the doors
+  badge: { c: [0.014, 0.014, 0.015], r: 0.35, l: S, s: 0, d: 0.2 },
+  badgeLine: { c: [0.560, 0.540, 0.470], r: 0.32, l: S, s: 0, d: 0.2 },
+  emblem: { c: [0.580, 0.455, 0.215], r: 0.24, l: S, s: 0, d: 0.2 },              // the bowtie on the grille, paler than the one on the wheel
+  under: { c: [0.013, 0.012, 0.012], r: 0.85, l: P, s: 0.8, d: 0.9 },             // frame, floor from below
   mirrorShell: { c: [0.005, 0.005, 0.006], r: 0.40, l: P, s: 0.5, d: 0.3 },
   cowl: { c: [0.019, 0.021, 0.024], r: 0.72, l: P, s: 1.0, d: 0.8 },
   cowlBleached: { c: [0.093, 0.093, 0.093], r: 0.85, l: P, s: 1.0, d: 0.8 },
@@ -65,6 +74,10 @@ export const PAL = {
   tyre: { c: [0.022, 0.022, 0.022], r: 0.87, l: P, s: 0.8, d: 0.8 },
   tyreDusty: { c: [0.100, 0.098, 0.094], r: 0.87, l: P, s: 0.8, d: 0.8 },
   bumper: { c: [0.021, 0.020, 0.023], r: 0.45, l: P, s: 0.6, d: 0.6 },            // painted steel step
+  frame: { c: [0.030, 0.024, 0.020], r: 0.80, l: P, s: 0.8, d: 0.6 },             // rails, springs, brackets
+  axle: { c: [0.040, 0.026, 0.018], r: 0.85, l: P, s: 1.0, d: 0.8 },              // bare castings, rusty
+  exhaust: { c: [0.105, 0.070, 0.048], r: 0.75, l: P, s: 0.8, d: 0.5 },
+  well: { c: [0.030, 0.022, 0.020], r: 0.90, l: P, s: 0.8, d: 0.8 },              // insides of the wheel arches, underside of the bed
   // ---- both
   seal: { c: [0.007, 0.007, 0.008], r: 0.75, l: P, s: 0.7, d: 0.4 },
   gap: { c: [0.004, 0.004, 0.004], r: 0.95, l: P, s: 0, d: 0 },                   // depths nobody looks into

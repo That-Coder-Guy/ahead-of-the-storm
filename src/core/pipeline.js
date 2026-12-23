@@ -12,7 +12,7 @@ export const LAYER = { MAIN: 0, NO_MIRROR: 1, MIRROR_ONLY: 2, SHADOW0: 10 };
 
 export function createPipeline(ctx) {
   const { renderer, scene, cockpit, camera } = ctx;
-  camera.layers.enable(LAYER.NO_MIRROR);
+  camera.layers.enable(LAYER.NO_MIRROR); const far = ctx.params.cam ? 60 : 12; // of the cockpit's scene; a camera outside (cam=) has to see the whole truck
   const domeRT = makeRT(1024, 512, { mips: true, wrapS: THREE.RepeatWrapping });
   const irrRT = makeRT(48, 32, { wrapS: THREE.RepeatWrapping });
   renderer.setRenderTarget(domeRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.setRenderTarget(irrRT); renderer.clear();
@@ -202,7 +202,7 @@ export function createPipeline(ctx) {
       const cp = U.uCamPos.value; rememberArrays(renderer.info.programs);
       scene.matrixWorldAutoUpdate = cockpit.matrixWorldAutoUpdate = false; scene.updateMatrixWorld(); cockpit.updateMatrixWorld();
       cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
-      camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix(); hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
+      camera.near = 0.03; camera.far = far; camera.updateProjectionMatrix(); hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
       ctx.atmosphere.update(); dissolve();
       pipe.sky.render();
       irr.render(renderer, irrRT);
@@ -218,7 +218,7 @@ export function createPipeline(ctx) {
       renderer.setRenderTarget(ext); renderer.clear(wipe, true, true);
       renderer.render(scene, camera);
       renderer.setRenderTarget(main); renderer.clear(wipe, true, false);
-      camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix();
+      camera.near = 0.03; camera.far = far; camera.updateProjectionMatrix();
       renderer.render(cockpit, camera);
       camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
       post.render(main.texture, ctx.dt);
@@ -235,7 +235,7 @@ export function createPipeline(ctx) {
       const all = []; root.traverse(o => { if (o.isMesh || o.isLine || o.isPoints || o.isSprite) all.push(o); }); const list = [...first.values()];
       for (let i = 0; i < list.length; i += 6) steps.push(() => {
         const group = new Set(list.slice(i, i + 6)), masks = all.map(o => o.layers.mask); all.forEach(o => { if (!group.has(o)) o.layers.mask = 0; });
-        renderer.setRenderTarget(target); if (root === cockpit) { camera.near = 0.03; camera.far = 12; } camera.updateProjectionMatrix(); try { renderer.render(root, camera); } finally { all.forEach((o, k) => { o.layers.mask = masks[k]; }); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix(); }
+        renderer.setRenderTarget(target); if (root === cockpit) { camera.near = 0.03; camera.far = far; } camera.updateProjectionMatrix(); try { renderer.render(root, camera); } finally { all.forEach((o, k) => { o.layers.mask = masks[k]; }); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix(); }
       });
     }
     steps.push(() => post.render(main.texture, 1 / 60));

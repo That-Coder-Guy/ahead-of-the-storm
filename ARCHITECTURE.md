@@ -11,7 +11,7 @@ Plain ES modules, three.js r180 (`import * as THREE from 'three'`), WebGL2, no b
 - `src/core/world.js` defines the land (JS and identical GLSL): `terrainHeight, groundHeight, groundNormal, roadX, roadY, roadSlope, roadYaw, crossDist, surfaceAt, hash, ROAD, MILE, PERIOD`. Lateral road coordinate `u = x − roadX(z)`; right lane when driving west is u ∈ [0, 3.6]. Profile: asphalt |u|<4.3, gravel shoulder to 5.6, ditch bottom 9.5 (1.15 m deep), natural land from 18. Gravel section roads cross at every world z = n·1609.344 (half width 3.4). Fences at |u|=19.5, power poles at u=+15.
 
 ## Frame (src/core/pipeline.js)
-atmosphere LUT → `sky.render()` (clouds, dome, cloud-shadow map) → irradiance → shadow maps (near ±48 m, far ±380 m, cabin ±2.1 m) → rear view → **exterior scene** (`ctx.scene`, HDR + MSAA, camera 0.6 m–45 km) → **cockpit scene** (`ctx.cockpit`, drawn over a copy of the exterior, camera 0.03–12 m) → post (`src/core/post.js`): bloom, eye adaptation, white balance, sun glare, scene contrast, AgX, FXAA, grain.
+atmosphere LUT → `sky.render()` (clouds, dome, cloud-shadow map) → irradiance → shadow maps (near ±48 m, far ±380 m, cabin ±1.8 m) → rear view → **exterior scene** (`ctx.scene`, HDR + MSAA, camera 0.6 m–45 km) → **cockpit scene** (`ctx.cockpit`, drawn over a copy of the exterior, camera 0.03–12 m) → post (`src/core/post.js`): bloom, eye adaptation, white balance, sun glare, scene contrast, AgX, FXAA, grain.
 - Exposure: `post.exposureTexture` is 1×1, r = adapted ln(average luminance), g = spread of ln luminance through the windshield, b and a = ln(R/G) and ln(B/G) of the light on the scene. A view darker than a clear sky at the same hour is only partly compensated, so storms look dark. Flat scenes get more contrast. The sun's glare comes from how much of the disc is visible in the finished picture, so roof, pillars, wires and clouds block it.
 - When a new storm replaces an old one (`newstorm`), the pipeline dissolves the old sky into the new one over ten seconds.
 - `pipeline.warm` and `shadows.compile` do the first draws and compiles behind the loading bar.
@@ -37,7 +37,36 @@ atmosphere LUT → `sky.render()` (clouds, dome, cloud-shadow map) → irradianc
 `s` = metres behind the gust front (negative while it is still ahead). It moves at 19 m/s. s∈(−12000,−4000) the inflow strengthens and gusts, −1800…−350 a few fat drops, −320…−60 the gust front hits: wind swings from a light inflow toward the storm to 24 m/s in your face, dust. 500–1900 rain begins; 2000–5500 core (hail around 2200–4600); 7600 a lull; 9000–18000 showers with gaps between them; >20500 dry. From 29000 to 36000 `strength` falls to 0, then the front is moved 72 km ahead (`newstorm`, no `skyJump`) and a new storm builds for four minutes. Fields `rain, wet, hail, wind[x,z], gust, dust, flashes[], distance, frontZ, strength, tornado`. `place(metres, fresh=false)` moves the same storm; `fresh` makes another. `rainAt, wetAt, windAt` are mirrored in GLSL (`stormRain, stormWet, stormWind`): change both. `bus` event `'lightning'` {id,type 'CG'|'IC',x,z,y0,strokes[{t,amp}],energy,distance,seed}; `ctx.storm.flashLevel(ev)` = brightness now; with `settings.reduceFlashes` only one event at a time lights the scene, as one soft swell; `ctx.storm.strike({type,x,z,s,energy})` forces one (use it in tests; automatic lightning is off in test mode).
 
 ## Truck
-`ctx.car` (src/core/vehicle.js top comments list all fields; the autopilot keeps its distance and overtakes, reading `ctx.traffic`), `ctx.truck` = Group in the cockpit scene (truck space: origin on the ground under the centre, −Z forward), `ctx.truckExterior` = Group in the outside scene at the same pose. `src/core/dims.js` fixes eye point, wheel, dash, hood, roof, mirrors, windshield surface `windshieldPoint(u,v)` and wipers. Shared by cockpit, glass and camera: do not deviate.
+A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vinyl bench. Measured from drawings and photos; do not round or restyle the figures.
+
+`ctx.car` (src/core/vehicle.js top comments list all fields; the autopilot keeps its distance and overtakes, reading `ctx.traffic`), `ctx.truck` = Group in the cockpit scene (truck space), `ctx.truckExterior` = Group in the outside scene at the same pose.
+
+### Truck space
+- Origin on the centre line at road level, −Z forward, +X right (passenger), +Y up, metres. The frame is that of the level body: front axle z −1.550, rear axle +1.790, nose −2.448, closed tailgate +2.970, eye (−0.431, 1.470, 0.036).
+- **Stance.** The empty truck stands `RAKE` (0.026 rad) nose-down. That, and `SHIFT` (the centre of gravity, about which the physics turns, is not the origin; vehicle.js derives it from `AXLES.front` and `TRUCK.a`), go into the matrix of `ctx.truck` in src/core/view.js and nowhere else: matrix = pose of the physics × move by `SHIFT` along z × lean by `RAKE`. So model everything level, as the drawings have it, and put it into the group.
+- Things that go by the road use the pose without the lean: the driver's resting view, the aim of the headlamps, the pitch of the rear camera. Tyres touch the road at the `AXLES`, but their hubs (`WHEELS.hubY`) are heights above the road, not in truck space.
+- In shaders `uTruckInv` takes a render-space point to truck space, lean included. `uCarPos`/`uCarFwd` are the unleaned pose: position of the origin on the road and heading.
+- `src/core/dims.js` holds every measurement that two files must agree on (eye, glass, `windshieldPoint(u,v)`, side window outline, wipers, wheel, dash, cluster, bed). `src/core/body-lines.js` holds the curves of the outer skin (hood, roof, wheel arches, back of the cab) with a GLSL twin of the hood. Import, never copy; a GLSL twin is generated from the same numbers.
+- `windshieldPoint(u, v)`: u 0 driver's side … 1 passenger's, v 0 foot … 1 head. Positions in the water simulation are uv × `GLASS_SIZE` ("glass metres"); `trueMetres()` in glass-geometry.js corrects them where the pane is wider or narrower than that, which keeps drops round.
+- Wiper blades are straight and run beside the pivot at a distance (`WIPERS[].offset`), not along a radius. The drawn blade, the wiped area and the shine around it all use `bladePoint`/`bladeAt` of glass-wipers.js. They park toward the passenger and sweep up anticlockwise as the driver sees it.
+- `src/car/cockpit-windows.js` knows where the cab is open to light, for shaders (`windowMask`) and the page (`through`). A window that changes shape in dims.js needs a look there.
+
+### How the cab is put together
+`cockpit.js` only assembles. A builder is a function `build…(B)` that adds geometry with a `PAL` entry to a `Builder` (cockpit-geo.js); the lists at the top say which are used: `CABIN` (seen from inside), `COLUMN` (in the space of the wheel), `BODY` (painted, seen through the glass), `BEHIND` (mirrors only). Add a part by adding it inside a builder that exists, or a new builder to a list. All colours live in cockpit-palette.js. What the driver can never see from around the eye point is dropped at load, so backs need no care, but gaps do.
+
+| area | files |
+|---|---|
+| A dash | cockpit-dash.js, cockpit-panel-print.js (print of radio, heater, display, map), cockpit-radio.js (radio display, clock) |
+| B cluster | cockpit-gauges.js, cockpit-print.js (faces, tell-tales, digits) |
+| C controls and seat | cockpit-wheel.js (wheel, column, stalk, shifter), cockpit-seat.js (bench, belts, floor, pedals, firewall) |
+| D greenhouse and doors | cockpit-cab.js (pillars, seals, headliner, visors, rear panel, shell of the interior mirror), cockpit-door.js |
+| E front, mirrors, bed | cockpit-hood.js (hood, fenders, cowl, door mirrors, antenna), cockpit-mirror.js (the mirror glass), cockpit-bed.js (bed and its light) |
+| F outside | cockpit-exterior.js (roof and door skins, the body that casts the truck's shadow) |
+| G glass | glass*.js |
+| H drive | src/core/vehicle.js, src/audio, headlamps in src/core/glsl.js |
+| shared | dims.js, body-lines.js, view.js, cockpit.js, -geo, -palette, -mat (light), -windows, -bake, -view, -detail, -relief, -sheet (canvas prints), -instrument (materials and knobs of A and B): agree before changing |
+
+`node tools/truck-check.mjs` casts rays from the driver's eye at the real parts, compares the angles of 30 edges with the drawings, searches the cab for holes and compares the GLSL twins. Run it after moving anything; it exits 1 when something is off.
 
 ## Modules
 Each exports `async function create(ctx)` returning `{ update(simDt, realDt)?, prewarm?() }`. simDt is 0 when paused. `ctx.quality` (see QUALITY in main.js) has per-feature multipliers; honour yours. `ctx.settings`, `ctx.state.time` (hours), `ctx.state.mode` 'menu'|'drive'|'paused', `ctx.state.skyJump` (increments when time/storm jump: reset temporal history), `ctx.bus`.
@@ -48,7 +77,7 @@ Each exports `async function create(ctx)` returning `{ update(simDt, realDt)?, p
 | ground | src/ground/* |
 | road | src/road/* |
 | props | src/props/* |
-| cockpit | src/car/cockpit*.js |
+| cockpit | src/car/cockpit*.js (see Truck for who does what) |
 | glass | src/car/glass*.js |
 | fx | src/fx/* |
 | audio | src/audio/* |

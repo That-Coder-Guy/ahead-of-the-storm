@@ -21,6 +21,9 @@ const SCENES = {
   dusk: 'tod=21.3&storm=6&speed=29', night: 'tod=23.5&storm=2&speed=27', nightClear: 'tod=1&storm=40&speed=27', left: 'tod=17.5&storm=6&yaw=80&speed=27',
   right: 'tod=9&storm=6&yaw=-75&speed=27', dash: 'tod=15&storm=5&pitch=-28&speed=27', behind: 'tod=20.2&storm=5&yaw=165&speed=20', up: 'tod=17&storm=2&pitch=18&speed=20',
   roadside: 'tod=18&storm=8&cam=9,1.2,380&yaw=20', parked: 'tod=11&storm=10&speed=0',
+  // a vehicle behind, seen in a door mirror: it has to stay in one piece. mirror70 also has the thin poles
+  mirror12: 'tod=13&storm=30&speed=0&z=-2500&yaw=0.72&pitch=-0.225&fov=16&follow=12', mirror30: 'tod=13&storm=30&speed=0&z=-2500&yaw=-1.12&pitch=-0.155&fov=12&follow=30',
+  mirror70: 'tod=13&storm=30&speed=0&z=-2500&yaw=0.72&pitch=-0.225&fov=16&follow=70', mirrorNight: 'tod=23&storm=30&speed=0&z=-2500&yaw=0.72&pitch=-0.225&fov=16&follow=30',
 };
 const wanted = typeof args.only === 'string' ? args.only.split(',') : Object.keys(SCENES), list = wanted.map(k => { if (!SCENES[k]) throw new Error('no scene ' + k); return [k, SCENES[k]]; });
 if (typeof args.extra === 'string') args.extra.split(';;').forEach((q, i) => list.push([`extra${i}`, q]));
@@ -30,6 +33,8 @@ const newDir = path.join(out, 'new'); fs.mkdirSync(newDir, { recursive: true });
 
 async function shoot(browser, port, q, file) { // two successive frames: file-a.png, file-b.png
   const { page, errors } = await openGame(browser, port, `${q}&q=${quality}&ui=0`);
+  const behind = +(q.match(/follow=(\d+)/)?.[1] || 0); // our own word, not the game's: stands the first vehicle so many metres behind, in our lane by day and in the other at night, where its headlamps show
+  if (behind) await page.evaluate((d, mine) => { const g = window.__game; Object.assign(g.traffic[0], { dir: mine ? 1 : -1, z: g.car.z + d, u: mine ? -1.85 : 1.85, side: 0, speed: 0, cruise: 0, age: 10, crashed: false }); }, behind, !/tod=23/.test(q));
   if (args.live) await page.evaluate('window.__game.test = false');
   await page.evaluate(() => window.__frames(90)); await page.screenshot({ path: file + '-a.png' });
   await page.evaluate(() => window.__frames(0)); await page.screenshot({ path: file + '-b.png' });

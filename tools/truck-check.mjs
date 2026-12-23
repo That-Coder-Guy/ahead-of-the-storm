@@ -24,10 +24,10 @@ async function look() {
     const steep = Math.max(...el.map(Math.abs)) > 60, a0 = steep ? 0 : Math.floor((Math.min(...az) - 1) / STEP), a1 = steep ? 119 : Math.floor((Math.max(...az) + 1) / STEP), e0 = Math.floor((Math.min(...el) - 2) / STEP), e1 = Math.floor((Math.max(...el) + 2) / STEP);
     for (let a = a0; a <= a1; a++) for (let e = e0; e <= e1; e++) { const k = key(wrap(a), e + 40); let l = bins.get(k); if (!l) bins.set(k, l = []); l.push(t); }
   }
-  /** nearest part in a direction → { at: [material, builder], t } or null. want(at) picks the parts that count. */
-  const hit = (az, el, want) => {
+  /** nearest part in a direction → { at: [material, builder], t } or null. want(at) picks the parts that count; front: only faces turned to the eye, as the game draws them. */
+  const hit = (az, el, want, front) => {
     const d = dir(az, el); let best = null, bt = 1e9; for (const t of bins.get(key(wrap(Math.floor(az / STEP)), Math.floor(el / STEP) + 40)) || []) {
-      if (want && !want(t[9])) continue; const px = d[1] * t[8] - d[2] * t[7], py = d[2] * t[6] - d[0] * t[8], pz = d[0] * t[7] - d[1] * t[6], det = t[3] * px + t[4] * py + t[5] * pz; if (Math.abs(det) < 1e-12) continue;
+      if (want && !want(t[9])) continue; const px = d[1] * t[8] - d[2] * t[7], py = d[2] * t[6] - d[0] * t[8], pz = d[0] * t[7] - d[1] * t[6], det = t[3] * px + t[4] * py + t[5] * pz; if (front ? det < 1e-12 : Math.abs(det) < 1e-12) continue;
       const i = 1 / det, sx = E[0] - t[0], sy = E[1] - t[1], sz = E[2] - t[2], u = (sx * px + sy * py + sz * pz) * i; if (u < 0 || u > 1) continue; const qx = sy * t[5] - sz * t[4], qy = sz * t[3] - sx * t[5], qz = sx * t[4] - sy * t[3], v = (d[0] * qx + d[1] * qy + d[2] * qz) * i; if (v < 0 || u + v > 1) continue;
       const s = (t[6] * qx + t[7] * qy + t[8] * qz) * i; if (s > 0.01 && s < bt) { bt = s; best = t[9]; }
     } return best && { at: best, t: bt };
@@ -60,11 +60,11 @@ async function look() {
   // ---- holes: every direction must end at a part of the truck, unless it leaves through a pane
   const through = d => {
     const inside = (p, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [a, b] = poly[i], [e, f] = poly[j]; if ((b > p[1]) !== (f > p[1]) && p[0] < (e - a) * (p[1] - b) / (f - b) + a) c = !c; } return c; };
-    let t = 1; for (let i = 0; i < 20; i++) t = (D.sideGlassX(E[1] + d[1] * t) * Math.sign(d[0]) - E[0]) / d[0]; if (t > 0 && inside([E[2] + d[2] * t, E[1] + d[1] * t], D.SIDE_WINDOW)) return true;
+    let t = 1; for (let i = 0; i < 20; i++) t = (D.sideGlassX(E[1] + d[1] * t) * Math.sign(d[0]) - E[0]) / d[0]; const z = E[2] + d[2] * t, y = E[1] + d[1] * t; if (t > 0 && [[-1, 0], [1, 0], [0, -1], [0, 1]].every(([a, b]) => inside([z + a * 0.008, y + b * 0.008], D.SIDE_WINDOW))) return true; // the seal covers the outline's rim: daylight within 8 mm of it is a gap
     const R = D.REAR_WINDOW; if (d[2] > 0) { t = 1; for (let i = 0; i < 20; i++) t = (R.z0 + (R.z1 - R.z0) * (E[1] + d[1] * t - R.y0) / (R.y1 - R.y0) - E[2]) / d[2]; const y = E[1] + d[1] * t, h = R.half0 + (R.half1 - R.half0) * (y - R.y0) / (R.y1 - R.y0); if (y > R.y0 - 0.01 && y < R.y1 + 0.01 && Math.abs(E[0] + d[0] * t) < h + 0.01) return true; }
     if (d[2] < 0) { const q = onGlass(Math.atan2(d[0], -d[2]) / RAD, Math.asin(d[1]) / RAD); return q[0] > -0.004 && q[0] < 1.004 && q[1] > -0.01 && q[1] < 1.01; } return false;
   };
-  const holes = []; let rays = 0; for (let e = -88; e <= 88; e += 0.5) for (let a = -180; a < 180; a += 0.5 / Math.max(0.05, Math.cos(e * RAD))) { rays++; if (!hit(a, e) && !through(dir(a, e))) holes.push([a, e]); }
+  const holes = []; let rays = 0; for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); }
 
   // ---- the same surface in GLSL and in JS
   const { renderer: r } = window.__game, twin = (code, args, js, N = 128) => {

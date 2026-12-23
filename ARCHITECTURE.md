@@ -52,7 +52,10 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 - `src/car/cockpit-windows.js` knows where the cab is open to light, for shaders (`windowMask`) and the page (`through`). A window that changes shape in dims.js needs a look there.
 
 ### How the cab is put together
-`cockpit.js` only assembles. A builder is a function `build…(B)` that adds geometry with a `PAL` entry to a `Builder` (cockpit-geo.js); the lists at the top say which are used: `CABIN` (seen from inside), `COLUMN` (in the space of the wheel), `BODY` (painted, seen through the glass), `BEHIND` (mirrors only). Add a part by adding it inside a builder that exists, or a new builder to a list. All colours live in cockpit-palette.js. What the driver can never see from around the eye point is dropped at load, so backs need no care, but gaps do.
+`cockpit.js` only assembles. A builder is a function `build…(B)` that adds geometry with a `PAL` entry to a `Builder` (cockpit-geo.js); the lists at the top say which are used: `CABIN` (seen from inside), `COLUMN` (in the space of the wheel), `BODY` (painted, seen through the glass), `BEHIND` (in the outside scene: seen in the mirrors and through the rear window). Add a part by adding it inside a builder that exists, or a new builder to a list. All colours live in cockpit-palette.js. What the driver can never see from around the eye point is dropped at load, so backs need no care, but gaps do.
+- Seen from almost edge-on (the pad, the door sill) loose sheets a millimetre apart flicker: close them to a solid.
+- A limit in a shader (`inBed` in cockpit-mat.js) must lie clear of every face; on a face exactly at the limit, rounding decides triangle by triangle.
+- Light worked out per vertex is `centroid varying`, or triangles thinner than a pixel leave white specks.
 
 | area | files |
 |---|---|
@@ -66,7 +69,7 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 | H drive | src/core/vehicle.js, src/audio, headlamps in src/core/glsl.js |
 | shared | dims.js, body-lines.js, view.js, cockpit.js, -geo, -palette, -mat (light), -windows, -bake, -view, -detail, -relief, -sheet (canvas prints), -instrument (materials and knobs of A and B): agree before changing |
 
-`node tools/truck-check.mjs` casts rays from the driver's eye at the real parts, compares the angles of 30 edges with the drawings, searches the cab for holes and compares the GLSL twins. Run it after moving anything; it exits 1 when something is off.
+`node tools/truck-check.mjs` casts rays from the driver's eye at the real parts, compares the angles of 30 edges with the drawings, searches the cab for holes (only faces turned to the eye count, as in the game) and compares the GLSL twins. Run it after moving anything; it exits 1 when something is off.
 
 ## Modules
 Each exports `async function create(ctx)` returning `{ update(simDt, realDt)?, prewarm?() }`. simDt is 0 when paused. `ctx.quality` (see QUALITY in main.js) has per-feature multipliers; honour yours. `ctx.settings`, `ctx.state.time` (hours), `ctx.state.mode` 'menu'|'drive'|'paused', `ctx.state.skyJump` (increments when time/storm jump: reset temporal history), `ctx.bus`.

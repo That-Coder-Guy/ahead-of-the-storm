@@ -1,5 +1,5 @@
 // The shape of the truck: which builders make it, and cab() and rest(), which run them and put the triangles in the order the driver sees them. That is most of a
-// second of plain arithmetic, so both run beside the page (apart() in props/aside.js) from the moment main.js knows the quality. Nothing here may touch the page or WebGL.
+// second of plain arithmetic, so both run beside the page (apart() in props/aside.js) from the moment main.js knows the quality. Nothing here may touch the page or WebGL. More in ARCHITECTURE.md, How the cab is put together.
 import * as THREE from 'three';
 import { WHEEL, EYE } from '../core/dims.js';
 import { Builder, at, setDetail } from './cockpit-geo.js';

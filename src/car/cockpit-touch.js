@@ -117,7 +117,7 @@ float stitch(float d, float s, float px){ float k = smoothstep(0.0045, 0.0011, p
   } else if (mode == 2.0) {
     /* light vinyl: the seams take dirt and shade, with stitches on either side of the cross seams; the skin has gone into soft creases */
     float along = vT.y - vT.z, groove = exp(-vUv.x*vUv.x/6e-6)*0.34 + exp(-vUv.y*vUv.y/6e-6)*0.5, fold = 0.0;
-    s.albedo *= (1.0 - sat(groove))*(1.0 - 0.18*(stitch(vUv.x - 0.0008, along, px) + stitch(vUv.y - 0.0045, vT.x, px)));
+    s.albedo *= (1.0 - sat(groove))*(1.0 - 0.13*(stitch(vUv.x - 0.0008, along, px) + stitch(vUv.y - 0.0045, vT.x, px)));
     /* wrinkles lie across the places people sit on, a few millimetres apart from flat; the slope comes from three looks at stretched noise */
     float sit = exp(-pow2_((abs(vT.x) - 0.43)/0.20)), e = 0.004; vec2 q = vec2(vT.x*0.55 + along*0.12, along*1.5 + sin(vT.x*9.0)*0.05); vec4 dq = vec4(vec2(px*0.55, 0.0), vec2(0.0, px*1.5));
     vec3 h = vec3(textureGrad(tNoise, q, dq.xy, dq.zw).r, textureGrad(tNoise, q + vec2(e*0.55, 0.0), dq.xy, dq.zw).r, textureGrad(tNoise, q + vec2(0.0, e*1.5), dq.xy, dq.zw).r); h *= h;

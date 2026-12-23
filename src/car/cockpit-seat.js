@@ -31,13 +31,13 @@ function bench(B) {
   const dent = (d, w) => Math.exp(-((d / w) ** 2)), cushion = (x, s) => 0.017 * dent(Math.abs(x) - 0.43, 0.20) * dent(s, 0.21);
   // cushion: underside, boxed front, a double seam, the big front roll, the top falling 12 degrees to the back
   const cu = section(fillet([[-0.300, 0.716], [-0.374, 0.722, 0.022], [-0.404, 0.815, 0.09], [-0.372, 0.889, 0.062], [0.090, 0.790], [0.200, 0.770]], { closed: false, seg: 9, step: 0.035 }), [[-0.400, 0.806]]), HEM = cu.on[0];
-  B.add(skin(cu, (x, r) => { const { puff, gap, inside } = pleat(x), up = ss(HEM + 0.004, HEM + 0.045, r.s), d = Math.abs(r.s - HEM); return [(inside ? puff * 0.0095 - 0.0070 : -0.0070 * dent(gap, 0.013)) * up - cushion(x, r.z + 0.06) + 0.004 * (1 - up) * Math.sin(clamp((HEM - r.s) / 0.08) * Math.PI) - 0.0035 * dent(d, 0.0035), Math.min(d, FAR)]; }, [0, 60, -20]), PAL.seat);
+  B.add(skin(cu, (x, r) => { const { puff, gap, inside } = pleat(x), up = ss(HEM + 0.004, HEM + 0.045, r.s), d = Math.abs(r.s - HEM); return [(inside ? puff * 0.0078 - 0.0062 : -0.0062 * dent(gap, 0.013)) * up - cushion(x, r.z + 0.06) + 0.004 * (1 - up) * Math.sin(clamp((HEM - r.s) / 0.08) * Math.PI) - 0.0035 * dent(d, 0.0035), Math.min(d, FAR)]; }, [0, 60, -20]), PAL.seat);
   // back, 24 degrees from upright, over the top and down behind; each group of pleats is caught by a short tuck at half height and starts anew below it
   const bk = section(fillet([[0.045, 0.745], [0.040, 0.800, 0.05], [0.215, 1.255, 0.050], [0.262, 1.291, 0.035], [0.310, 1.268, 0.03], [0.322, 1.10], [0.310, 0.60]], { closed: false, seg: 7, step: 0.035 }), [[0.1346, 1.045]]), TUCK = bk.on[0];
   B.add(skin(bk, (x, r) => {
     const { puff, gap, inside } = pleat(x), front = 1 - ss(0.215, 0.262, r.z), low = ss(0.79, 0.84, r.y), d = r.s - TUCK, side = inside ? 1 : Math.exp(-((Math.min(...GROUPS.map(c => Math.abs(Math.abs(x - c) - 2 * PITCH))) / 0.020) ** 2));
     const rise = d > 0 ? ss(0, 0.012, d) : lerp(0.18, 1, ss(0.0, 0.11, -d)), lie = 0.015 * dent(Math.abs(x) - 0.43, 0.20) * dent(r.y - 0.94, 0.15), bolster = 0.010 * ss(0.50, 0.66, Math.abs(x)) * ss(1.28, 1.15, r.y);
-    return [front * low * ((inside ? puff * 0.0095 * rise - 0.0070 : -0.0070 * dent(gap, 0.013)) - lie + bolster - side * (0.013 * dent(d, 0.0055) + 0.006 * dent(d + 0.012, 0.030))), front > 0.5 && inside ? Math.min(Math.abs(d), FAR) : FAR];
+    return [front * low * ((inside ? puff * 0.0082 * rise - 0.0062 : -0.0062 * dent(gap, 0.013)) - lie + bolster - side * (0.013 * dent(d, 0.0055) + 0.006 * dent(d + 0.012, 0.030))), front > 0.5 && inside ? Math.min(Math.abs(d), FAR) : FAR];
   }, [0, 60, -40]), PAL.seat);
   const plain = g => { const uv = g.attributes.uv.array; uv.fill(FAR); return g; };
   for (const s of [-1, 1]) { // closed ends

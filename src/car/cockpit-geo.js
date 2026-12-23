@@ -47,6 +47,8 @@ export function grid(nu, nv, f, { closeU = false, closeV = false, us, vs } = {})
   }
   return geoFrom(pos, idx, uv);
 }
+/** The cells of a grid that keep(i, j) wants; the shading stays that of the whole */
+export const cells = (g, across, keep) => { const h = g.clone(), ix = g.index.array, out = []; for (let i = 0; i < ix.length; i += 6) if (keep(i / 6 % across, Math.floor(i / 6 / across))) out.push(...ix.slice(i, i + 6)); h.setIndex(out); return h; };
 const signedVolume = g => { const p = g.attributes.position.array, ix = g.index.array; let v = 0; for (let i = 0; i < ix.length; i += 3) { const a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3; v += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) + p[a + 1] * (p[b + 2] * p[c] - p[b] * p[c + 2]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]); } return v; };
 /** Make a (nearly) closed surface face outward. */
 export const outward = g => (signedVolume(g) < 0 ? flip(g) : g);

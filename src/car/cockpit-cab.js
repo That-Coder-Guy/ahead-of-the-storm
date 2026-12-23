@@ -1,14 +1,12 @@
 // The greenhouse from inside: pillar covers and seals round the side windows, headliner, visors, grab handle, belt anchors, rear panel, interior mirror housing.
 import { MIRROR, REAR_WINDOW, SIDE_GLASS_Z, SIDE_WINDOW, sideGlassX, sideSkinX, table, windshieldPoint } from '../core/dims.js';
 import { cabBackZ } from '../core/body-lines.js';
-import { grid, facing, fillet, roundRect, plate, roundBox, sweep, tube, curve, lathe, loft, at, lerp, clamp, ss, circle, warp, outward } from './cockpit-geo.js';
+import { grid, cells, facing, fillet, roundRect, plate, roundBox, sweep, tube, curve, lathe, loft, at, lerp, clamp, ss, circle, warp, outward } from './cockpit-geo.js';
 import { PAL } from './cockpit-palette.js';
 import { MIRRORS, insideOutline } from './cockpit-mirror.js';
 
 const MIRRORED = at(0, 0, 0, 0, 0, 0, [-1, 1, 1]), both = (B, g, m) => { B.add(g, m); B.add(g, m, MIRRORED); };
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-/** The cells of a grid that keep(i, j) wants; the shading stays that of the whole */
-const cells = (g, across, keep) => { const h = g.clone(), ix = g.index.array, out = []; for (let i = 0; i < ix.length; i += 6) if (keep(i / 6 % across, Math.floor(i / 6 / across))) out.push(...ix.slice(i, i + 6)); h.setIndex(out); return h; };
 /** Inner face of the panel behind the seat */
 export const rearZ = y => cabBackZ(y) - 0.030;
 const HEAD_X = 0.665, HEADER_Z = 0.172;

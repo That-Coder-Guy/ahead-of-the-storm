@@ -9,13 +9,13 @@ export const PAL = {
   trim: { c: [0.262, 0.250, 0.244], r: 0.52, l: LAYER_SKIN, s: 0.55, d: 0.3 },              // interior gray: dash, doors, pillars, rear header
   trimFine: { c: [0.262, 0.250, 0.244], r: 0.52, l: P, s: 0.35, d: 0.3 },         // the same in hard plastic: handles, bezels, brackets
   vent: { c: [0.275, 0.263, 0.256], r: 0.55, l: P, s: 0.7, d: 0.3 },             // the same gray in hard plastic with a sand grain: vents, handles
-  latch: { c: [0.028, 0.037, 0.052], r: 0.40, l: P, s: 0.4, d: 0.1 },             // release of the glove door
+  latch: { c: CHARCOAL, r: 0.45, l: P, s: 0.4, d: 0.1 },             // release of the glove door
   seat: { c: [0.305, 0.296, 0.283], r: 0.42, l: V + SEAMS, s: 0.5, d: 0 },         // vinyl bench and head restraints
   belt: { c: [0.280, 0.270, 0.260], r: 0.85, l: C, s: 0.5, d: 0.1 },
   headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V + HOLES, s: 0.6, d: 0 },    // vinyl; the fraction asks for its holes (cockpit-mat.js)
   visor: { c: [0.232, 0.222, 0.216], r: 0.95, l: F, s: 1.0, d: 0 },               // covered in cloth of the trim's colour
   doorCarpet: { c: [0.200, 0.194, 0.192], r: 1.0, l: F, s: 2.4, d: 0.2 },         // fuzzy lower face of the doors
-  mesh: { c: [0.045, 0.044, 0.045], r: 0.75, l: C, s: 2.0, d: 0.3 },             // speaker cloth
+  mesh: { c: [0.130, 0.125, 0.122], r: 0.85, l: C, s: 2.0, d: 0.3 },             // speaker cloth, in the colour of the trim but darker, as one looks into its holes
   flag: { c: [0.600, 0.040, 0.026], r: 0.45, l: S, s: 0, d: 0.1 },                // "unlocked", beside the door handle
   jamb: { c: [0.042, 0.003, 0.004], r: 0.60, l: S, s: 0, d: 0 },                  // painted frame of the door, seen in the depth between two seals
   label: { c: [0.62, 0.62, 0.60], r: 0.6, l: S, s: 0, d: 0 },
@@ -23,7 +23,7 @@ export const PAL = {
   readLens: { c: [0.200, 0.200, 0.195], r: 0.12, l: S, s: 0, d: 0 },              // clear, over a dull bowl
   border: { c: [0.007, 0.007, 0.008], r: 0.25, l: S, s: 0, d: 0 },                // black print on glass
   floor: { c: [0.0115, 0.0115, 0.012], r: 0.55, l: P + FLOOR, s: 0.6, d: 0 },      // black rubber, scales and bands (cockpit-touch.js)
-  wheelRim: { c: CHARCOAL, r: 0.40, l: V, s: 0.18, d: 0.05 },
+  wheelRim: { c: CHARCOAL, r: 0.48, l: V, s: 0.18, d: 0.05 },
   charcoal: { c: CHARCOAL, r: 0.55, l: V, s: 0.38, d: 0.15 },                     // airbag pad, column, stalk, shifter, window crank
   pad: { c: CHARCOAL, r: 0.50, l: V + PRINT, s: 0.26, d: 0.12 },                  // airbag pad with its pressed lettering
   controlPrint: { c: CHARCOAL, r: 0.55, l: P + PRINT, s: 0.5, d: 0.1 },           // stalk, hood release: white print
@@ -36,6 +36,7 @@ export const PAL = {
   radioWindow: { c: [0.016, 0.016, 0.017], r: 0.08, l: S, s: 0, d: 0 },
   key: { c: [0.019, 0.019, 0.020], r: 0.42, l: P, s: 0.3, d: 0.1 },               // knobs and keys of the radio
   knob: { c: [0.141, 0.147, 0.150], r: 0.40, l: P, s: 0.4, d: 0.2 },              // heater and lamp switch
+  rocker: { c: [0.045, 0.046, 0.048], r: 0.50, l: P, s: 0.4, d: 0.2 },            // switch of the cargo lamp
   clusterPlate: { c: [0.013, 0.013, 0.014], r: 0.85, l: P, s: 0.5, d: 0 },
   print: { c: [0.75, 0.76, 0.73], r: 0.6, l: S, s: 0, d: 0 },
   needle: { c: [1.0, 0.48, 0.017], r: 0.45, l: S, s: 0, d: 0 },

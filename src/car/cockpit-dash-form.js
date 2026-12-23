@@ -38,7 +38,8 @@ const podLeft = flow([[0.885, -0.790], [0.935, -0.740], [0.980, -0.702], [1.030,
 const valley = flow([[0.885, -0.784], [0.950, -0.735], [1.020, -0.694], [1.070, -0.683], [1.130, -0.684], [1.200, -0.690], [1.270, -0.700], [1.335, -0.716]]);
 const hoodAt = flow([[0.885, -0.784], [0.901, -0.775], [0.950, -0.738], [1.010, -0.694], [1.050, -0.669], [1.085, -0.661], [1.120, -0.664], [1.150, -0.669], [1.200, -0.671], [1.335, -0.677]]);
 const capX = flow([[-1.06, 0.808], [-0.900, 0.803], [-0.822, 0.794], [-0.775, 0.783], [-0.729, 0.765], [-0.660, 0.7385], [-0.560, 0.700]]); // the ends seen from above: they face the doors
-const belly = (x, y) => (0.052 * Math.exp(-(((x + 0.405) / 0.135) ** 2)) + 0.012 * Math.exp(-(((x + 0.745) / 0.05) ** 2))) * ss(1.078, 1.000, y) * lerp(0.62, 1, ss(0.885, 0.960, y)); // two hollows for the knees, a full belly round the column
+const hill = (x, m, w) => Math.exp(-(((x - m) / w) ** 2)), belly = (x, y) => (0.052 * hill(x, -0.405, 0.125) + 0.016 * hill(x, -0.745, 0.048) - 0.015 * hill(x, -0.615, 0.062) - 0.013 * hill(x, -0.185, 0.080)) * ss(1.078, 1.000, y) * lerp(0.62, 1, ss(0.885, 0.960, y))
+  + 0.022 * hill(x, -0.431, 0.105) * ss(1.066, 1.018, y) * lerp(0.35, 1, ss(0.900, 0.985, y)); // two hollows for the knees, between them a full belly that comes out as a lip under the column
 const podZ = (x, y) => lerp(podLeft(y), podMid(y), ss(-0.640, -0.440, x)) + belly(x, y) - 0.016 * ss(0.075, 0.175, x);
 /** distance to the outline of a body whose corner at the upper end is round: corner (cx, cy), side +1 = its right end */
 const shoulder = (x, y, cx, cy, r, side) => { const p = (x - cx) * side + r, q = y - cy + r; return p > 0 && q > 0 ? Math.sqrt(p * p + q * q) - r : Math.max(p, q) - r; };

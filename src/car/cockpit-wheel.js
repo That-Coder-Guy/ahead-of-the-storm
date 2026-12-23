@@ -100,17 +100,19 @@ export function buildWheel(W) {
 export function buildColumn(K) {
   /** rounded box section, r above and r2 below, with the same points at the same places whatever its size */
   const ring = (z, w, h, y, r, r2 = r) => { const o = [], c = [[1, -1, r2, -90], [1, 1, r, 0], [-1, 1, r, 90], [-1, -1, r2, 180]].map(([sx, sy, R, a]) => Array.from({ length: 9 }, (_, i) => { const t = (a + i * 11.25) * RAD; return [sx * (w / 2 - R) + Math.cos(t) * R, y + sy * (h / 2 - R) + Math.sin(t) * R]; })); c.forEach((q, i) => { const [a, b] = [q[8], c[(i + 1) % 4][0]]; o.push(...q); for (let k = 1; k < 6; k++) o.push([lerp(a[0], b[0], k / 6), lerp(a[1], b[1], k / 6)]); }); return o.map(([x, yy]) => [x, yy, z]); }, W = 0.115, H = 0.125;
-  // a moulded box: the head around the lock and the switches, then a slimmer neck into the dash
-  K.add(loft([ring(-0.0860, 0.066, 0.076, -0.003, 0.010), ring(-0.0800, 0.070, 0.080, -0.003, 0.012), ...[0, 15, 30, 45, 60, 75, 90].map(a => { const i = 0.017 * (1 - Math.sin(a * RAD)); return ring(-0.0785 - 0.017 * (1 - Math.cos(a * RAD)), W - 2 * i, H - 2 * i, -0.003, 0.033 - i, 0.028 - i); }), ring(-0.130, W, H, -0.003, 0.033, 0.028), ring(-0.196, W, H, -0.0035, 0.032, 0.026), ring(-0.1985, W - 0.0016, H - 0.0016, -0.0035, 0.031, 0.025), ring(-0.200, W - 0.0055, H - 0.0055, -0.0035, 0.030, 0.024), ring(-0.202, W - 0.0060, H - 0.006, -0.0035, 0.030, 0.024), ring(-0.32, W + 0.002, H + 0.004, -0.006, 0.030, 0.024)]), PAL.charcoal);
-  for (const s of [-1, 1]) K.add(tube([[s * 0.0573, -0.012, -0.084], [s * 0.0573, -0.012, -0.196]], 0.0007, { n: 2, m: 6, smoothPath: false }), PAL.gap);          // seam between its two halves
+  // a moulded box: the head around the lock and the switches; from there it flares toward the dash, sideways and down, until it fills the way cut out for it
+  const TOP = 0.0410, BODY = [[-0.0955, W, 0.0815, 0.033, 0.028], [-0.130, W, 0.0820, 0.033, 0.028], [-0.158, 0.116, 0.0830, 0.033, 0.028], [-0.172, 0.119, 0.0855, 0.034, 0.029], [-0.186, 0.127, 0.0895, 0.036, 0.030], [-0.202, 0.138, 0.0935, 0.039, 0.032], [-0.220, 0.150, 0.0965, 0.043, 0.034], [-0.240, 0.160, 0.0980, 0.046, 0.035], [-0.262, 0.165, 0.0980, 0.048, 0.036], [-0.310, 0.166, 0.0980, 0.048, 0.036]]; // [z, width, underside, corner radii above and below]
+  const box = ([z, w, low, r, r2], i = 0) => ring(z, w - 2 * i, TOP + low - 2 * i, (TOP - low) / 2, r - i, r2 - i);
+  K.add(loft([ring(-0.0800, 0.066, 0.076, -0.012, 0.010), ...[0, 15, 30, 45, 60, 75].map(a => box([-0.0785 - 0.017 * (1 - Math.cos(a * RAD)), ...BODY[0].slice(1)], 0.017 * (1 - Math.sin(a * RAD)))), ...BODY.map(b => box(b))]), PAL.charcoal);
+  for (const s of [-1, 1]) K.add(tube(BODY.slice(0, -1).map(([z, w, low]) => [s * (w / 2 - 0.0002), -0.0130 - 0.10 * (low - 0.0815), z]), 0.0007, { n: 2, m: 6, smoothPath: false }), PAL.gap);          // seam between its two halves
   // hazard warning: a red block with a triangle, standing up out of a slot
-  K.add(plate(roundRect(0.0185, 0.019, 0.003), [], { depth: 0.001, bevel: 0.0003, seg: 1, max: 0.02 }), PAL.gap, at(-0.022, 0.0600, -0.1375, -Math.PI / 2)); // the slot
-  K.add(printed(roundBox(0.0120, 0.0125, 0.018, 0.0022, { n: 2, seg: 3, deform: ([x, y, z]) => [x * (1 - 6 * z), y * (1 - 5 * z), z] }), 'hazard'), PAL.hazard, at(-0.022, 0.0615, -0.1370, -1.22));
+  K.add(plate(roundRect(0.0185, 0.019, 0.003), [], { depth: 0.001, bevel: 0.0003, seg: 1, max: 0.02 }), PAL.gap, at(-0.042, TOP + 0.0004, -0.1375, -Math.PI / 2)); // the slot
+  K.add(printed(roundBox(0.0120, 0.0125, 0.018, 0.0022, { n: 2, seg: 3, deform: ([x, y, z]) => [x * (1 - 6 * z), y * (1 - 5 * z), z] }), 'hazard'), PAL.hazard, at(-0.042, TOP + 0.0020, -0.1370, -1.22));
   // ignition lock with its key, on the right
   const lock = at(0.0575, 0.003, -0.151, 0, Math.PI / 2); K.add(lathe([[0, -0.004], [0.0215, -0.004], [0.0215, 0.002], [0.020, 0.0045], [0.0175, 0.0052], [0.0165, 0.0040], [0.0160, 0.0026], [0.0120, 0.0026], [0.0115, 0.0050], [0.0105, 0.0058], [0, 0.0058]], 32), PAL.charcoal, lock);
   K.add(plate(fillet([[-0.0035, 0, 0.001], [0.0035, 0, 0.001], [0.0035, 0.004, 0.002], [0.0105, 0.009, 0.004], [0.0105, 0.025, 0.007], [-0.0105, 0.025, 0.007], [-0.0105, 0.009, 0.004], [-0.0035, 0.004, 0.002]]), [circle(0.0035, 14).map(([x, y]) => [x, y + 0.0195])], { depth: 0.0022, bevel: 0.0005, seg: 2, max: 0.03, back: true }), PAL.steel, at(0.063, 0.0015, -0.151, 0, 0, 0).multiply(at(0, 0, 0, 0, 0, -Math.PI / 2)).multiply(at(0, 0, 0, 0, 0.5)));
   for (let i = 0; i < 7; i++) K.add(roundBox(0.0024, 0.0028, 0.036, 0.0011, { n: 1, seg: 2 }), PAL.charcoal, at(0.0575, -0.026 - i * 0.0052, -0.147)); // ribs under it
-  K.add(plate(roundRect(0.046, 0.066, 0.010), [roundRect(0.036, 0.056, 0.008)], { depth: 0.004, bevel: 0.0014, max: 0.03 }), PAL.charcoal, at(0.0565, -0.006, -0.2185, 0, Math.PI / 2)); K.add(plate(roundRect(0.040, 0.060, 0.009), [], { depth: 0.001, bevel: 0.0003, seg: 1, max: 0.03, bulge: (x, y) => 0.006 * Math.exp(-(x * x + (y - 0.006) ** 2) / 1.6e-4) }), PAL.seal, at(0.0555, -0.006, -0.2185, 0, Math.PI / 2)); // boot of the shift lever
+  K.add(plate(roundRect(0.046, 0.066, 0.010), [roundRect(0.036, 0.056, 0.008)], { depth: 0.004, bevel: 0.0014, max: 0.03 }), PAL.charcoal, at(0.0735, -0.010, -0.2150, 0, Math.PI / 2 - 0.30)); K.add(plate(roundRect(0.040, 0.060, 0.009), [], { depth: 0.001, bevel: 0.0003, seg: 1, max: 0.03, bulge: (x, y) => 0.006 * Math.exp(-(x * x + (y - 0.006) ** 2) / 1.6e-4) }), PAL.seal, at(0.0725, -0.010, -0.2150, 0, Math.PI / 2 - 0.30)); // boot of the shift lever
   // the stalk comes out of a flat black plate on the left
   K.add(plate(roundRect(0.050, 0.058, 0.013), [], { depth: 0.002, bevel: 0.0008, max: 0.03 }), PAL.seal, at(-0.0578, 0.004, -0.112, 0, -Math.PI / 2)); K.add(plate(roundRect(0.032, 0.036, 0.010), [], { depth: 0.003, bevel: 0.0012, max: 0.03 }), PAL.charcoal, at(-0.0590, 0.002, -0.109, 0, -Math.PI / 2));
   stalk(K);
@@ -124,9 +126,9 @@ function stalk(K) {
 /** Shift lever, drawn in P. It turns about the column (Z through the origin): SHIFT_STEP radians from letter to letter, clockwise. */
 export const SHIFT_STEP = 7 * RAD;
 export function buildShifter(S) {
-  // a bent rod: out of the column, a wide elbow, steeply up, then over toward the passenger into a knob that grows to its flat end
-  S.add(tube([[0.040, 0.0005, -0.2185], [0.072, 0.004, -0.214], [0.104, 0.017, -0.203], [0.125, 0.043, -0.186], [0.137, 0.075, -0.166], [0.149, 0.104, -0.149], [0.165, 0.124, -0.137], [0.184, 0.142, -0.125]], t => lerp(0.0072, 0.0062, t), { n: 40, m: 14 }), PAL.charcoal);
-  const a = [0.1685, 0.1275, -0.1345], b = [0.212, 0.168, -0.107], prof = [[0, 0.0066], [0.02, 0.0082], [0.05, 0.0091], [0.12, 0.0096], [0.35, 0.0110], [0.60, 0.0126], [0.82, 0.0138], [0.90, 0.0139], [0.95, 0.0132], [0.985, 0.0112], [1.0, 0.0080], [1.006, 0.0030]];
+  // a bent rod in a plastic sleeve: out of the column, a wide elbow, steeply up, then over toward the passenger into a knob that grows to its flat end
+  S.add(tube([[0.048, -0.0045, -0.2220], [0.076, -0.0010, -0.2150], [0.105, 0.0150, -0.203], [0.125, 0.043, -0.186], [0.137, 0.075, -0.166], [0.149, 0.104, -0.149], [0.165, 0.124, -0.137], [0.184, 0.142, -0.125]], t => lerp(0.0091, 0.0082, t), { n: 40, m: 16 }), PAL.charcoal);
+  const a = [0.1685, 0.1275, -0.1345], b = [0.212, 0.168, -0.107], prof = [[0, 0.0080], [0.01, 0.0088], [0.03, 0.0093], [0.12, 0.0098], [0.35, 0.0110], [0.60, 0.0126], [0.82, 0.0138], [0.90, 0.0139], [0.95, 0.0132], [0.985, 0.0112], [1.0, 0.0080], [1.006, 0.0030]];
   S.add(knob(prof, a, b), PAL.charcoal);
 }
 /** Turned shape along a line: prof = [place 0..1, radius] */

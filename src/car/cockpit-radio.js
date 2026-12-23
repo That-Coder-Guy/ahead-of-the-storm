@@ -1,9 +1,9 @@
 // What is printed, lit or turned by hand in the dash: radio with its clock, heater, lamp switch, the small switches, brake release, lighter.
 // The dash itself: cockpit-dash.js. All print is on one sheet and in one mesh.
-import { plate, roundRect, roundBox, lathe, at, circle, clamp, warp, fillet } from './cockpit-geo.js';
+import { grid, plate, roundRect, roundBox, lathe, at, circle, clamp, fillet } from './cockpit-geo.js';
 import { createCabinMaterial, INST_LIGHT } from './cockpit-mat.js';
 import { glsl3, kit, quad, setPrint } from './cockpit-instrument.js';
-import { onPanel, stand, frontZ, onBag, BRAKE, UNIT } from './cockpit-dash.js';
+import { onPanel, stand, onBag, BRAKE, UNIT } from './cockpit-dash.js';
 import { RADIO, HVAC, CELL, SIDE, drawPanel, createDisplay } from './cockpit-panel-print.js';
 import { PAL } from './cockpit-palette.js';
 import * as THREE from 'three';
@@ -39,6 +39,9 @@ function cap(b, x, y, r, turn) {
   b.add(roundBox(0.0052, 0.0022, 0.0060, 0.0008, { n: 1, seg: 2 }), PAL.key, at(x, y, 0, 0, 0, turn).multiply(at(-r - 0.0012, 0, 0.0040)));
 }
 
+/** How the grip of the brake release is rounded */
+const grip = (x, y) => -6 * (y + 0.002) ** 2 - 0.9 * x * x;
+
 export function createRadio(ctx, targets, M) {
   const add = kit(ctx.truck, targets), { renderer } = ctx, I = new THREE.Matrix4(), on = u => onPanel(u[0], u[1], 0), RM = on(UNIT.radio), HM = on(UNIT.heater), KM = on(UNIT.key), CM = on(UNIT.cargo), W = RADIO.window, LM = stand(-0.6785, 1.1290, -0.0052);
   // ---- everything that carries print
@@ -46,13 +49,14 @@ export function createRadio(ctx, targets, M) {
     const bar = roundRect(RADIO.bar[2] + 0.0010, RADIO.bar[3] + 0.0010, 0.0055, RADIO.bar[0], RADIO.bar[1]), wells = RADIO.sliders.map(([x, y]) => roundRect(0.0135, 0.0270, 0.0062, x, y));
     b.add(inked(slab(RADIO.w, RADIO.h, 0.008, 0.007, 0.0014, [roundRect(W[2], W[3], 0.0030, W[0], W[1], 3), bar, ...wells]), 'radio'), PAL.faceplate, RM); b.add(inked(slab(HVAC.w, HVAC.h, 0.008), 'heater'), PAL.faceplate, HM);
     b.add(inked(slab(0.0672, 0.0605, 0.009, 0.005, 0.0010), 'lamp'), PAL.faceplate, LM); b.add(inked(slab(0.047, 0.038, 0.002, 0.005, 0.0016, [roundRect(0.0290, 0.0245, 0.0025, 0, -0.0035)]), 'cargo'), PAL.recess, CM); b.add(inked(slab(0.047, 0.050, 0.002, 0.005, 0.0016), 'key'), PAL.recess, KM.clone().multiply(at(0, 0, 0.0004)));
-    b.add(inked(warp(plate(roundRect(BRAKE.w, BRAKE.h, 0.0095, BRAKE.x, BRAKE.y, 5, 0.02), [], { depth: 0.022, bevel: 0.0050, seg: 4, max: 0.016 }), (x, y, d) => [x, y, frontZ(x, y) + 0.0035 + d]), 'brake', BRAKE.x, BRAKE.y), PAL.charcoal); b.add(inked(plate(circle(0.0064, 18), [], { depth: 0.001, bevel: 0.0002, seg: 1, max: 0.02 }), 'lighter'), PAL.faceplate, stand(0.0370, 0.9880, 0.0040));
+    b.add(inked(grid(6, 4, (u, v) => { const x = (u - 0.5) * 0.048, y = (v - 0.5) * 0.018; return [x, y, grip(x, y) + 0.0004]; }), 'brake'), PAL.charcoal, BRAKE.at); b.add(inked(plate(circle(0.0064, 18), [], { depth: 0.001, bevel: 0.0002, seg: 1, max: 0.02 }), 'lighter'), PAL.faceplate, stand(0.0370, 0.9880, 0.0040));
     b.add(inked(quad(0.037, 0.0064), 'bag'), PAL.trim, onBag(0.5840, 1.1735, 0.0004));
   }, setPrint(M.print, drawPanel(renderer)), I);
   // ---- the display behind its dark window
   const display = createDisplay(renderer), D = RADIO.digits; add(b => b.add(quad(D[2], D[2] * 144 / 640), PAL.radioWindow), setPrint(M.display, display.texture), RM.clone().multiply(at(D[0], D[1], -0.0010)));
   // ---- plain parts
   add(b => {
+    b.add(plate(fillet([[-0.0430, -0.0175, 0.008], [0.0430, -0.0175, 0.008], [BRAKE.w / 2, 0.0135, 0.007], [-BRAKE.w / 2, 0.0135, 0.007]], { seg: 5, step: 0.02 }), [], { depth: 0.045, bevel: 0.0060, seg: 5, max: 0.016, bulge: grip }), PAL.charcoal, BRAKE.at);
     const r = (g, mat, m) => b.add(g, mat, RM.clone().multiply(m)), h = (x, y = HVAC.ky) => HM.clone().multiply(at(x, y, 0));
     r(quad(W[2] + 0.003, W[3] + 0.003, W[0], W[1]), PAL.radioWindow, at(0, 0, -0.0014)); { const t = { knobs: RADIO.knobs }; t.knobs.forEach(([x, y, R], i) => { const k = new b.constructor(); cap(k, x, y, R, i ? 0.1 : -0.5); for (const [g, m] of k.parts) r(g, m, at(0, 0, 0)); }); }
     for (const [i, [x, y]] of RADIO.sliders.entries()) { r(quad(0.0145, 0.0280, x, y), PAL.faceplate, at(0, 0, -0.0045)); r(roundBox(0.0014, 0.0225, 0.0010, 0.0004, { n: 1, seg: 1 }), PAL.gap, at(x, y, -0.0043)); r(roundBox(0.0078, 0.0050, 0.0080, 0.0014, { n: 1, seg: 3 }), PAL.key, at(x, y + (i ? 0.0010 : -0.0015), -0.0010)); }
@@ -60,8 +64,8 @@ export function createRadio(ctx, targets, M) {
     r(slab(RADIO.bar[2], RADIO.bar[3], 0.0050, 0.006, 0.0022), PAL.key, at(RADIO.bar[0], RADIO.bar[1], 0.0022));
     for (const [x, w] of RADIO.keys) { r(slab(w + 0.0010, 0.0238, 0.0034, 0.001, 0.0003), PAL.gap, at(x, RADIO.bar[1], 0.0026)); r(plate(roundRect(w, 0.0228, 0.0030), [], { depth: 0.003, bevel: 0.0011, seg: 3, max: 0.006, bulge: (X, Y) => -0.0011 * clamp(1 - (X / (w * 0.42)) ** 2) * clamp(1 - (Y / 0.0095) ** 2) }), PAL.key, at(x, RADIO.bar[1], 0.0044)); }
     HVAC.knobs.forEach((x, i) => ridged(b, h(x), 0.0162, [0.26, -0.04, -0.20][i]));
-    // cargo lamp: a gray rocker with three ribs
-    b.add(roundBox(0.0258, 0.0214, 0.0100, 0.0024, { n: 2, seg: 3 }), PAL.knob, CM.clone().multiply(at(0, -0.0035, 0.0008, 0.10))); for (let i = 0; i < 3; i++) b.add(roundBox(0.0180, 0.0011, 0.0012, 0.0005, { n: 1, seg: 2 }), PAL.knob, CM.clone().multiply(at(0, 0.0032 - i * 0.0026, 0.0060 + 0.00025 * i, 0.10))); b.add(quad(0.031, 0.026, 0, -0.0035), PAL.gap, CM.clone().multiply(at(0, 0, -0.0035)));
+    // cargo lamp: a dark rocker with three ribs
+    b.add(roundBox(0.0258, 0.0214, 0.0100, 0.0024, { n: 2, seg: 3 }), PAL.rocker, CM.clone().multiply(at(0, -0.0035, 0.0008, 0.10))); for (let i = 0; i < 3; i++) b.add(roundBox(0.0190, 0.0013, 0.0020, 0.0006, { n: 1, seg: 2 }), PAL.rocker, CM.clone().multiply(at(0, 0.0032 - i * 0.0026, 0.0060 + 0.00025 * i, 0.10))); b.add(quad(0.031, 0.026, 0, -0.0035), PAL.gap, CM.clone().multiply(at(0, 0, -0.0035)));
     b.add(lathe([[0.0102, 0.0003], [0.0100, 0.0011], [0.0092, 0.0011], [0.0090, 0.0003]], 32), PAL.recessRim, KM.clone().multiply(at(0, -0.0088, 0.0004)));
     b.add(plate(fillet([[-0.0042, -0.0056, 0.0012], [0.0042, -0.0056, 0.0012], [0.0024, 0.0058, 0.0010], [-0.0024, 0.0058, 0.0010]], { seg: 3 }), [], { depth: 0.0030, bevel: 0.0008, seg: 2, max: 0.02 }), PAL.cream, KM.clone().multiply(at(0, -0.0088, 0.0024))); b.add(roundBox(0.0014, 0.0070, 0.0008, 0.0003, { n: 1, seg: 1 }), PAL.gap, KM.clone().multiply(at(0, -0.0090, 0.0028)));
     // lamp switch: knob, the wheel for the instrument light, the button of the dome lamp

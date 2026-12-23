@@ -14,7 +14,7 @@ const ARM = { z0: -0.402, z1: 0.140, y: 0.983 }, LATCH = { z: -0.594, y: 0.991 }
 const slot = (z, y) => 0.030 * ss(HOLD.y, HOLD.y - 0.0065, y) * ss(HOLD.half, HOLD.half - 0.013, Math.abs(z - HOLD.z)) * ss(0.960, 0.990, y);
 // finer where the slot is
 const FINE = [1.045, 1.0385, 1.0355, 1.0335, 1.0315, 1.0295, 1.0270, 1.0230, 1.0160, 1.0060, 0.9900, 0.9700], ROWS = [...PROFILE.filter(([, y]) => y > 1.132), ...[1.126, 1.116, 1.104, 1.090, 1.070].map(y => [PLAIN(y), y]), ...FINE.map(y => [PLAIN(y), y]), ...PROFILE.filter(([, y]) => y < 0.965)];
-const COLS = [...Array.from({ length: 77 }, (_, i) => lerp(Z0, Z1, i / 76)).filter(z => Math.abs(z - HOLD.z) > 0.055), ...Array.from({ length: 27 }, (_, i) => HOLD.z + (i - 13) * 0.0037)].sort((a, b) => a - b).map(z => (z - Z0) / (Z1 - Z0));
+const COLS = [...Array.from({ length: 57 }, (_, i) => lerp(Z0, Z1, i / 56)).filter(z => Math.abs(z - HOLD.z) > 0.055), ...Array.from({ length: 19 }, (_, i) => HOLD.z + Math.sign(i - 9) * [0, 0.010, 0.018, 0.0235, 0.0265, 0.0295, 0.0325, 0.0360, 0.0420, 0.0500][Math.abs(i - 9)])].sort((a, b) => a - b).map(z => (z - Z0) / (Z1 - Z0));
 /** How far the moulding stands out from the plain face: it swells into the armrest, hollows for the hand and behind the latch, and carries a soft ridge in front of the armrest */
 const relief = (z, y) => {
   const along = ss(ARM.z0 - 0.02, ARM.z0 + 0.14, z) * ss(ARM.z1 + 0.045, ARM.z1 - 0.10, z), d = y - ARM.y;
@@ -31,7 +31,7 @@ export function buildDoors(B) {
   both(facing(grid(COLS.length - 1, ROWS.length - 1, (u, v, i, j) => { const [x, y] = ROWS[j], z = lerp(Z0, REAR(y), u), e = 0.013 * (Math.pow(ss(0.978, 1, u), 2) + Math.pow(ss(0.012, 0, u), 2)); return [x - (y < 1.135 ? relief(z, y) * ss(1.135, 1.115, y) : 0) + e, y - e * 0.5 * ss(1.09, 1.15, y), z]; }, { us: COLS }), [0, 1.3, 0]), PAL.trim);
   // what lies behind its rear edge: the painted door, then the weatherstrip against the back pillar
   both(facing(grid(1, 16, (u, v) => { const y = lerp(0.47, 1.150, v); return [0.8385 + 0.026 * ss(1.08, 1.150, y), y, lerp(REAR(y) - 0.012, 0.230 - 0.016 * ss(1.08, 1.150, y), u)]; }), [0, 1, 0]), PAL.jamb);
-  both(tube([[0.896, 1.178, 0.176], [0.884, 1.171, 0.194], [0.869, 1.157, 0.211], [0.854, 1.135, 0.224], [0.843, 1.105, 0.230], [0.838, 1.06, 0.231], [0.838, 0.85, 0.231], [0.838, 0.50, 0.231]], 0.0080, { n: 56, m: 12 }), PAL.seal);
+  both(tube([[0.896, 1.178, 0.176], [0.884, 1.171, 0.194], [0.869, 1.157, 0.211], [0.854, 1.135, 0.224], [0.843, 1.105, 0.230], [0.838, 1.06, 0.231], [0.838, 0.85, 0.231], [0.838, 0.50, 0.231]], 0.0080, { n: 36, m: 8 }), PAL.seal);
   both(facing(grid(30, 3, (u, v, i, j) => { const z = lerp(-0.94, 0.208, u), end = 0.010 * ss(0.965, 1, u); return [[0.8635, 0.8655, 0.873, 0.889][j], [1.1540, 1.1605, 1.1625, Math.max(1.1595, sill(z) + 0.006)][j] - end, z]; }), [0, 3, 0]), PAL.felt); // felt wipe along the glass: it rises to the seal, or daylight shows between the two
   put(lathe([[0, 0.0026], [0.0095, 0.0024], [0.0118, 0.0012], [0.0125, -0.003]].reverse(), 24), PAL.trim, -0.928, 1.095, 0.0015); // cap over the front screw
 

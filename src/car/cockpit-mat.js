@@ -104,7 +104,7 @@ centroid varying vec3 vNc; varying vec4 vCol, vMat; uniform sampler2DArray tDeta
 const vec4 DETAIL_SCALE = vec4(${DETAIL_TILE.map(t => (1 / t).toFixed(3)).join(', ')});
 /* triplanar relief: tilts n (object space), returns cavity; adds unresolved relief to r4, the fourth power of the roughness */
 float detailNormal(vec3 p, inout vec3 n, float layer, float amount, inout float r4){
-  vec3 w = n*n; w *= w*abs(n); w /= w.x + w.y + w.z; p *= layer < 0.5 ? DETAIL_SCALE.x : layer < 1.5 ? DETAIL_SCALE.y : layer < 2.5 ? DETAIL_SCALE.z : DETAIL_SCALE.w;
+  vec3 w = n*n; w *= w*abs(n); w /= w.x + w.y + w.z; p *= layer < 0.2 ? DETAIL_SCALE.x : layer < 0.5 ? DETAIL_SCALE.x*1.9 : layer < 1.5 ? DETAIL_SCALE.y : layer < 2.5 ? DETAIL_SCALE.z : DETAIL_SCALE.w;
   vec4 a = texture(tDetail, vec3(p.zy, layer)), b = texture(tDetail, vec3(p.xz, layer)), c = texture(tDetail, vec3(p.xy, layer));
   vec2 sa = a.xy*2.0 - 1.0, sb = b.xy*2.0 - 1.0, sc = c.xy*2.0 - 1.0;
   vec3 g = w.x*vec3(0.0, sa.y, sa.x) + w.y*vec3(sb.x, 0.0, sb.y) + w.z*vec3(sc, 0.0);
@@ -150,6 +150,7 @@ const CABIN_SURFACE = /* glsl */`
   float big = texture2D(tNoise, lp.xz*2.3 + lp.yy*vec2(1.7, 2.9)).r;
   if (layer < 3.5) { cav = detailNormal(lp, no, layer, vMat.w, r4); }
   s.normal = mat3(modelMatrix)*no;
+  if (layer > 0.2 && layer < 0.5) { big = mix(0.5, big, 0.15); cav = mix(0.65, cav, 0.45); }   /* the moulded skin of the dash and doors is one even tone, its grain hardly shaded */
   s.albedo = vCol.rgb*mix(0.78, 1.06, cav)*(0.94 + 0.12*big); s.metalness = vMat.y;
   s.roughness = steadyRough4(normalize(vNor), min(r4*pow4(0.90 + 0.22*big), 1.0));
   /* dust settles on upward faces and survives in the relief */

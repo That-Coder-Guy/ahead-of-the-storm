@@ -1,131 +1,221 @@
-// Dashboard: one level pad from pillar to pillar; under it the pod with the dark recess for instruments and radio, the passenger's cave,
-// the lower panel, and the curved ends. The working parts inside the recess: cockpit-gauges.js (dials) and cockpit-radio.js (radio, heater).
-import { DASH, CLUSTER, MAP, padY, table, windshieldPoint } from '../core/dims.js';
+// Dashboard of the 1997 truck: one level pad from pillar to pillar; under it the pod with the dark recess for instruments and radio, the passenger's
+// cave with the airbag door, the glove door between two upright vents, the knee panel, and the ends that curve to the pillars.
+// Its shape is in cockpit-dash-form.js; here it is cut into the real panels. What is printed or lit: cockpit-gauges.js (dials), cockpit-radio.js (the rest).
+import { CLUSTER, MAP, padY, windshieldPoint } from '../core/dims.js';
 import { grid, facing, fillet, roundRect, plate, roundBox, lathe, tube, at, lerp, clamp, ss, warp } from './cockpit-geo.js';
+import { frontZ, normal, padPoint, padTop, brow, WIDE, across, region, rect, sheet, roll, slopeOf } from './cockpit-dash-form.js';
 import { PAL } from './cockpit-palette.js';
 import * as THREE from 'three';
+export { frontZ, padTop };
 
 /** Plane of the dials: origin at the speedometer's hub, x right, y up the face, z toward the driver. Unit CLUSTER.U */
 export const CLUSTER_FACE = at(...CLUSTER.hub, -CLUSTER.lean);
 /** Opening of the cluster in that plane, in units: left, right, bottom, and its top at the left and at the right */
 export const OPENING = { x0: -2.83, x1: 2.63, y0: -0.93, top0: 1.10, top1: 1.25 };
+/** Panel behind radio, heater and switches: leans like the face of the pod. The parts on it stand in PANEL space: x as in the truck, y up the panel, z out of it. */
+export const LEAN = 0.29, PANEL = at(0, 1.184, -0.640, -LEAN);
+/** A place on that panel, given x and y in the truck */
+export const onPanel = (x, y, z = 0, rz = 0) => PANEL.clone().multiply(at(x, (y - 1.184) / Math.cos(LEAN), z, 0, 0, rz));
+const panelZ = y => -0.640 - (y - 1.184) * Math.tan(LEAN);
+/** Where the units sit in it: [x, y, width, height, corner radius], height along the panel */
+export const UNIT = { radio: [-0.081, 1.2560, 0.202, 0.086, 0.008], heater: [-0.0820, 1.1800, 0.201, 0.053, 0.008], pocket: [-0.0805, 1.1265, 0.148, 0.041, 0.010], blank: [-0.2165, 1.2720, 0.047, 0.054, 0.002], cargo: [-0.2165, 1.2265, 0.047, 0.038, 0.002], key: [-0.2165, 1.1825, 0.047, 0.050, 0.002], low1: [-0.2045, 1.1290, 0.051, 0.038, 0.002], low2: [-0.2585, 1.1290, 0.051, 0.038, 0.002] };
 
-// ---------------------------------------------------------------- the big surfaces
-const podZ = table([[0.901, -0.770], [1.000, -0.690], [1.074, -0.590], [1.092, -0.570], [1.106, -0.569], [1.122, -0.588], [1.215, -0.620], [1.330, -0.657]]);
-const passZ = table([[0.901, -0.775], [1.010, -0.708], [1.066, -0.665], [1.085, -0.661], [1.135, -0.671], [1.151, -0.683], [1.281, -0.692], [1.330, -0.686]]);
-/** Rear face of the dash. The valley between pod and passenger side is one soft S; both ends fall away toward the pillars. */
-export function frontZ(x, y) {
-  const t = clamp((Math.abs(x) - 0.705) / 0.09), z = lerp(podZ(y), passZ(y), ss(0.150, 0.224, x)); return z - t * t * (x < 0 ? lerp(0.055, 0.240, ss(0.92, 1.08, y)) : lerp(0.050, 0.170, ss(0.92, 1.08, y)));
+// ---------------------------------------------------------------- where the panels meet: outlines seen from behind, [x, y, corner radius]
+const POD = region([[-0.7365, 1.091, 0.014], [0.1590, 1.091, 0.046], [0.1590, 1.3195, 0.095], [-0.7320, 1.3150, 0.080]], 12);
+const RECESS_AT = [[-0.630, 1.1035, 0.030], [0.0410, 1.1100, 0.032], [0.0420, 1.3100, 0.040], [-0.619, 1.306, 0.036]], RECESS = region(RECESS_AT, 8);
+const CAVE_AT = [[0.213, 1.150, 0.026], [0.716, 1.150, 0.026], [0.716, 1.317, 0.079], [0.213, 1.317, 0.079]], CAVE = region(CAVE_AT, 12);
+const CUP = region([[0.0545, 1.0, 0], [0.30, 1.0, 0], [0.30, 1.204, 0], [0.145, 1.184, 0.03], [0.118, 1.178, 0.02], [0.0545, 1.178, 0.008]]), LAMP = region([[-0.80, 1.0, 0], [-0.635, 1.0, 0], [-0.635, 1.1735, 0.010], [-0.80, 1.1735, 0]]);
+const KNEE = region([[-0.7365, 1.0905, 0.012], [0.134, 1.0905, 0], [0.183, 1.0300, 0.02], [0.2130, 1.0190, 0.003], [0.2150, 0.85, 0], [-0.80, 0.85, 0], [-0.7920, 0.900, 0]]);
+const NOTCH = rect(-0.5290, 1.018, -0.3330, 1.16, 0.034);
+const GLOVE_ALL = region([[0.2125, 0.85, 0], [0.7050, 0.85, 0], [0.7160, 0.985, 0.02], [0.7060, 1.1345, 0.012], [0.2125, 1.1385, 0.006], [0.2105, 1.0190, 0]]);
+const VENTS = [{ x0: 0.2126, x1: 0.2872, y0: 1.0205, y1: 1.1380, out: 0 }, { x0: 0.6308, x1: 0.7056, y0: 1.0155, y1: 1.1345, out: 0.0085 }].map(v => ({ ...v, r: region([[v.x0, v.y0, 0.006], [v.x1 + v.out, v.y0, 0.006], [v.x1, v.y1, 0.006], [v.x0, v.y1, 0.006]]) }));
+const OUTLET = region([[-0.0360, 0.85, 0], [0.1100, 0.85, 0], [0.1100, 1.0135, 0.006], [-0.0360, 1.0135, 0.022]]), ASH = region([[0.1115, 0.85, 0], [0.2300, 0.85, 0], [0.2130, 1.0170, 0], [0.1115, 1.0170, 0.004]]);
+const GAP = 0.0007;                                     // half of the dark line between two panels
+const GRIP = region([[0.0740, 1.1170, 0.014], [0.1220, 1.1170, 0.014], [0.1300, 1.1450, 0.004], [0.0660, 1.1450, 0.004]]), PULL = region([[0.1330, 0.9660, 0.008], [0.1870, 0.9660, 0.008], [0.1930, 0.9860, 0.003], [0.1290, 0.9860, 0.003]]), DISH = rect(0.3120, 1.0640, 0.4030, 1.1215, 0.016); // where fingers go in: cup holder, ashtray, glove door
+/** Edge of a panel in the face of the dash: rolled in, then down past the dark sheet behind */
+const EDGE = roll(0.0016, 0.0075, 2);
+
+/** Part of the face of the dash inside box [x0, y0, x1, y1]: keep = distance inside its outline, lift(x, y) = how far it stands out, fine = [region, side] where the lift needs small triangles */
+function face(B, box, keep, lift, { edge = EDGE, mat = PAL.trim, fine, leaf } = {}) {
+  const e = 4e-4, N = !lift ? normal : (p, x, y) => { const [a, b, c] = normal([x, y, p[2] - lift(x, y)]), u = a / c - (lift(x + e, y) - lift(x - e, y)) / (2 * e), v = b / c - (lift(x, y + e) - lift(x, y - e)) / (2 * e), l = Math.sqrt(u * u + v * v + 1); return [u / l, v / l, 1 / l]; };
+  return B.add(sheet(box, lift ? (x, y) => [x, y, frontZ(x, y) + lift(x, y)] : (x, y) => [x, y, frontZ(x, y)], N, keep, { edge, leaf, max: fine ? (x, y) => fine[0](x, y) > -0.007 ? fine[1] : 0.030 : 0.030 }), mat);
 }
-/** Height of the glass over a point of the dash, or 9 where it is not under the glass */
-function glassAt(x, z) { let a = -0.25, b = 1; const P = v => windshieldPoint(clamp(x / (0.842 - 0.152 * v) * 0.5 + 0.5, -0.1, 1.1), v); if (P(b)[2] < z) return 9; for (let i = 0; i < 20; i++) { const m = (a + b) / 2; if (P(m)[2] < z) a = m; else b = m; } return P(a)[1]; }
-/** Top of the pad */
-export function padTop(x, z) { const g = glassAt(x, z) - 0.016, p = padY(z) - 0.030 * Math.pow(clamp((Math.abs(x) - 0.70) / 0.10), 2), d = p - g; return d > 0.02 ? g : d > -0.02 ? p - (d + 0.02) ** 2 / 0.08 : p; }
-const browZ = x => frontZ(x, 1.328) + 0.005, browY = x => padTop(x, browZ(x) - 0.014);
+/** A finger's hollow under a hard upper lip, fading out below: region, depth */
+const scoop = (r, depth) => { const [, y0, , y1] = r.box; return (x, y) => { const d = r(x, y); return d <= 0 ? 0 : -depth * ss(0, 0.007, Math.min(d, (y1 - y) * 3.2)) * (0.10 + 0.90 * clamp((y - y0) / (y1 - y0)) ** 0.8); }; };
+/** Only the rim of a region counts, w wide inward */
+const rimOf = (r, w) => (x, y) => { const d = r(x, y); return Math.min(d, w - d); };
+/** A matrix that stands on the face with +Z out of it */
+export const stand = (x, y, lift = 0) => { const z = frontZ(x, y), n = new THREE.Vector3(...normal([x, y, z])), X = new THREE.Vector3(0, 1, 0).cross(n).normalize(), Y = new THREE.Vector3().crossVectors(n, X); return new THREE.Matrix4().makeBasis(X, Y, n).setPosition(x + n.x * lift, y + n.y * lift, z + n.z * lift); };
+/** A thin plate with holes laid on a surface z = f(x, y) */
+const laid = (outline, holes, f, o = {}) => facing(warp(plate(outline, holes, { depth: 0.004, bevel: 0.0011, seg: 2, max: 0.03, ...o }), (x, y, d) => [x, y, f(x, y) + d]), [0, 1.3, 0.4]);
+const box = (x0, y0, x1, y1, r, step = 0, seg = 5) => roundRect(x1 - x0, y1 - y0, r, (x0 + x1) / 2, (y0 + y1) / 2, seg, step);
 
-const END = 0.798;
-function pad(B) {
-  const xs = [-END, ...Array.from({ length: 81 }, (_, i) => -0.79 + i * 1.58 / 80), END], top = [0, 0.012, 0.03, 0.06, 0.12, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.96, 1], R = 0.014, roll = 8;
-  const foot = x => windshieldPoint(clamp(x / 1.684 + 0.5), 0)[2] + 0.010;
-  B.add(facing(grid(xs.length - 1, top.length + roll, (u, v, i, j) => {
-    const x = xs[i], zb = browZ(x) - R; if (j < top.length) { const z = lerp(foot(x), zb, top[j]); return [x, padTop(x, z) - 0.004 * (1 - ss(0, 0.03, top[j])), z]; }
-    const a = Math.min(roll - 1, j - top.length + 1) / (roll - 1) * Math.PI, last = j === top.length + roll ? 0.012 : 0; return [x, browY(x) - R + Math.cos(a) * R, zb + Math.sin(a) * R - last];
-  }, { us: xs }), [0, 1.9, 0.6]), PAL.trim);
-  // dark sill between the pad and the foot of the windshield, down to the firewall
-  B.add(facing(grid(44, 3, (u, v, i, j) => { const w = windshieldPoint(u, 0), x = w[0] * (1 + 0.04 * Math.abs(2 * u - 1) ** 6); return [[x, w[1] - 0.014, w[2] + 0.030], [x, w[1] - 0.010, w[2] + 0.012], [x, w[1] - 0.006, w[2] + 0.001], [x, 1.03, -1.155]][j]; }), [0, 3, 0.5]), PAL.seal);
-  for (const s of [-1, 1]) B.add(facing(grid(6, 1, (u, v) => { const z = lerp(-0.98, -0.80, u); return [s * lerp(END - 0.002, 0.880, v), padTop(s * END, z) - lerp(0.006, 0.030, v), z]; }), [0, 3, 0]), PAL.seal); // and beside its ends
-  // defroster: one strip of thin slots in the middle
-  const cells = []; for (let i = 0; i < 12; i++) for (let k = 0; k < 4; k++) cells.push(roundRect(0.054, 0.0042, 0.0018, (i - 5.5) * 0.0625, (k - 1.5) * 0.0092, 1));
-  const tilt = -Math.PI / 2 - Math.atan(0.17), M = d => at(0.003, padY(-0.874) + d, -0.874, tilt);
-  B.add(plate(roundRect(0.770, 0.047, 0.010), cells, { depth: 0.006, bevel: 0.0008, max: 0.08, seg: 2 }), PAL.trim, M(0.0028)); B.add(plate(roundRect(0.762, 0.040, 0.006), [], { depth: 0.001, bevel: 0.0004, seg: 1, max: 0.1 }), PAL.recess, M(0.0006));
+// ---------------------------------------------------------------- pad, valley, passenger's hood, ends: one skin
+const XS = [...Array.from({ length: 13 }, (_, i) => -across(WIDE - i * (WIDE - 0.69) / 12)), -0.665, -0.645, ...Array.from({ length: 21 }, (_, i) => -0.625 + i * 0.0365), 0.120, 0.133, 0.146, 0.158, 0.170, 0.182, 0.194, 0.206, 0.219, 0.233, 0.248, 0.265, 0.285, ...Array.from({ length: 10 }, (_, i) => 0.31 + i * 0.0365), ...Array.from({ length: 14 }, (_, i) => across(0.665 + (i + 1) * (WIDE - 0.665) / 14))];
+const SS = [0, 0.02, 0.06, 0.14, 0.26, 0.40, 0.54, 0.66, 0.76, 0.84, 0.91, 0.96, 1, 1.15, 1.3, 1.43, 1.54, 1.63, 1.71, 1.79, 1.86, 1.93, 2];
+function skin(B) {
+  const g = grid(XS.length - 1, SS.length - 1, (u, v, i, j) => padPoint(XS[i], SS[SS.length - 1 - j])), p = g.attributes.position.array, n = g.attributes.normal.array; for (let i = 0; i < p.length; i += 3) n.set(normal([p[i], p[i + 1], p[i + 2]]), i); B.add(g, PAL.trim);
+  const keep = (u, y) => { const x = across(u); return Math.min(-POD(x, y), -CAVE(x, y), -Math.max(KNEE(x, y), GLOVE_ALL(x, y)), (brow(x) + GAP - y) * 0.6) - GAP; };
+  B.add(sheet([-WIDE, 0.897, WIDE, 1.3290], (u, y) => { const x = across(u); return [x, y, frontZ(x, y)]; }, normal, keep, { edge: EDGE, open: (u, y) => y > brow(across(u)) - 0.0036 }), PAL.trim);
+}
+/** The rim of the cave rolls over twice before it falls to the wall behind the airbag door */
+const caveWall = (x, y) => { const c = Math.max(0, x < 0.293 ? (0.293 - x) / 0.08 : x > 0.636 ? (x - 0.636) / 0.08 : 0), t = clamp((y - 1.155) / 0.16); return lerp(-0.6865, -0.6965, clamp((y - 1.151) / 0.13)) - 0.0060 * c * c * t; };
+function cave(B) {
+  const loop = fillet(CAVE_AT, { seg: 14, step: 0.028 }), n = loop.length, R = [[0, 0], [0.0022, 0.02], [0.0045, 0.08], [0.0062, 0.19], [0.0070, 0.32], [0.0074, 0.37], [0.0092, 0.385], [0.0112, 0.43], [0.0128, 0.53], [0.0142, 0.68], [0.0160, 0.84], [0.0185, 0.95], [0.0215, 0.99], [0.0245, 1.008]];
+  const g = loop.map(([x, y], i) => { const a = loop[(i + n - 1) % n], b = loop[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [x, y, -(b[1] - a[1]) / l, (b[0] - a[0]) / l, frontZ(x, y)]; });
+  B.add(facing(grid(n, R.length - 1, (u, v, i, j) => { const [x, y, a, b, z] = g[i], [o, t] = R[j], X = x + a * (o - 0.0022), Y = y + b * (o - 0.0022); return [X, Y, lerp(z - 0.0006, caveWall(X, Y), t)]; }, { closeU: true }), [0.46, 1.23, 0.5]), PAL.trim);
+  const bag = region([[0.3000, 1.1525, 0.004], [0.6205, 1.1490, 0.004], [0.6190, 1.2785, 0.012], [0.3010, 1.2820, 0.012]]), slope = slopeOf(caveWall);
+  B.add(sheet([0.228, 1.162, 0.702, 1.303], (x, y) => [x, y, caveWall(x, y)], slope, (x, y) => Math.min(CAVE(x, y) - 0.0200, -bag(x, y) - 0.0009), { edge: roll(0.0012, 0.005, 2) }), PAL.trim);
+  const door = (x, y) => caveWall(x, y) + 0.0012, tear = 1.2085, half = (up) => (x, y) => Math.min(bag(x, y) - 0.0009, (y - tear) * up - 0.0002); // a faint line where it tears open
+  for (const up of [1, -1]) B.add(sheet(up > 0 ? [0.299, tear - 0.001, 0.622, 1.283] : [0.299, 1.147, 0.622, tear + 0.001], (x, y) => [x, y, door(x, y)], slopeOf(door), half(up), { edge: roll(0.0010, 0.004, 2) }), PAL.trim);
+  B.add(facing(grid(1, 1, (u, v) => [lerp(0.29, 0.63, u), lerp(1.14, 1.29, v), -0.7008]), [0.4, 1.3, 1]), PAL.gap);
 }
 
-/** A plate drawn in x and y and laid on the face of the dash, `lift` in front of it */
-const onFace = (outline, holes, lift, o = {}) => facing(warp(plate(outline, holes, { depth: 0.006, bevel: 0.0025, seg: 2, max: 0.03, ...o }), (x, y, d) => [x, y, frontZ(x, y) + lift + d]), [0, 1.35, 0.4]);
-/** The same for a small part: a matrix that stands on the face with +Z out of it */
-const stand = (x, y, lift = 0) => { const e = 0.004, z = frontZ(x, y), n = new THREE.Vector3(z - frontZ(x + e, y), z - frontZ(x, y + e), e).normalize(), X = new THREE.Vector3(0, 1, 0).cross(n).normalize(), Y = new THREE.Vector3().crossVectors(n, X); return new THREE.Matrix4().makeBasis(X, Y, n).setPosition(x + n.x * lift, y + n.y * lift, z + n.z * lift); };
-const box = (x0, y0, x1, y1, r, step = 0) => roundRect(x1 - x0, y1 - y0, r, (x0 + x1) / 2, (y0 + y1) / 2, 5, step);
-/** A door or cover: dark gap all round, then the part itself */
-function cover(B, outline, lift = 0.003, mat = PAL.trim, grow = 1.012) { const c = outline.reduce((s, p) => [s[0] + p[0] / outline.length, s[1] + p[1] / outline.length], [0, 0]); B.add(onFace(outline.map(([x, y]) => [x + (x - c[0]) * (grow - 1) + Math.sign(x - c[0]) * 0.0015, y + (y - c[1]) * (grow - 1) + Math.sign(y - c[1]) * 0.0015]), [], 0.0008, { depth: 0.003, bevel: 0.0006, seg: 1 }), PAL.gap); B.add(onFace(outline, [], lift), mat); }
-
-function face(B) {
-  const top = Array.from({ length: 61 }, (_, i) => { const x = lerp(-END, END, i / 60); return [x, browY(x) - 0.012]; }), outline = [...top, [END + 0.002, 1.08], [0.794, 0.915], [0.775, 0.901], [-0.775, 0.901], [-0.794, 0.915], [-END - 0.002, 1.08]];
-  const recess = fillet([[-0.619, 1.304, 0.036], [0.054, 1.312, 0.036], [0.035, 1.122, 0.036], [-0.626, 1.106, 0.030]], { step: 0.03, seg: 7 }), cave = fillet([[0.213, 1.151, 0.026], [0.716, 1.151, 0.026], [0.716, 1.311, 0.075], [0.213, 1.311, 0.075]], { step: 0.03, seg: 9 });
-  B.add(facing(warp(plate(outline, [recess, cave], { depth: 0.018, bevel: 0.005, seg: 3, max: 0.022 }), (x, y, d) => [x, y, frontZ(x, y) + d]), [0, 1.25, 1]), PAL.trim);
-  // passenger's cave: back wall, and the airbag door in it
-  B.add(facing(grid(20, 8, (u, v) => { const x = lerp(0.205, 0.724, u), y = lerp(1.143, 1.319, v); return [x, y, frontZ(x, y) - 0.012 - 0.008 * v]; }), [0.4, 1.3, 1]), PAL.trim);
-  const bag = box(0.300, 1.151, 0.620, 1.279, 0.006, 0.04); B.add(onFace(bag.map(([x, y]) => [x + Math.sign(x - 0.46) * 0.002, y + Math.sign(y - 1.215) * 0.002]), [], -0.0142, { depth: 0.002, bevel: 0.0005, seg: 1 }), PAL.gap); B.add(onFace(bag, [], -0.0100, { depth: 0.008 }), PAL.trim);
-  // under the lower edge it folds back, dark, to the firewall
-  B.add(facing(grid(40, 3, (u, v, i, j) => { const x = lerp(-0.80, 0.80, u); return [x, [0.903, 0.888, 0.900, 0.98][j], [frontZ(x, 0.901) - 0.004, -0.850, -0.95, -1.15][j]]; }), [0, -3, 0]), PAL.gap);
+/** What shows black in the gaps: a sheet that follows the face a few millimetres behind it */
+function behind(B) {
+  const hole = (x, y) => Math.max(RECESS(x, y) + 0.004, CAVE(x, y) - 0.002, GRIP(x, y) + 0.004, PULL(x, y) + 0.004, DISH(x, y) + 0.003);
+  B.add(sheet([-0.745, 0.898, 0.742, 1.322], (x, y) => { const p = [x, y, frontZ(x, y)], n = normal(p); return p.map((c, i) => c - 0.0085 * n[i]); }, p => normal(p), (x, y) => Math.min(-hole(x, y), Math.max(1.08 - y, POD(x, y) + 0.003, Math.min(1.145 - y, x - 0.2))), { edge: null, max: 0.04, bend: 0.965, tol: 0.0008, least: 0.012 }), PAL.gap);
+  // under the lower edge the dash folds back, dark, to the firewall
+  B.add(facing(grid(40, 3, (u, v, i, j) => { const x = lerp(-0.80, 0.80, u), z = Math.min(-0.76, frontZ(x, 0.901) - 0.003); return [x, [0.901, 0.893, 0.905, 0.98][j], [z, z - 0.05, -0.95, -1.15][j]]; }), [0, -3, 0]), PAL.gap);
 }
 
-/** Vent: an insert with rounded slots over a dark box. slots: [left end, right end, height] */
-function vent(B, outline, slots, knob, mat = PAL.trim) {
-  B.add(onFace(outline, slots.map(([a, b, y]) => box(a, y - 0.0031, b, y + 0.0031, 0.003)), 0.0055, { depth: 0.006, bevel: 0.0012, max: 0.04 }), mat); B.add(onFace(outline, [], 0.0004, { depth: 0.002, bevel: 0.0004, seg: 1 }), PAL.gap);
-  B.add(roundBox(0.010, 0.017, 0.012, 0.003, { n: 2 }), mat, stand(knob[0], knob[1], 0.009));
-}
+// ---------------------------------------------------------------- the pod
+/** Vents of the pod: outline, slots [left, right, y], thumb knobs [x, y] */
+const DRIVER_VENT = { out: [[-0.7190, 1.1860, 0.020], [-0.6370, 1.1860, 0.014], [-0.6370, 1.3040, 0.007], [-0.6860, 1.3040, 0.038], [-0.7140, 1.2640, 0.075]], slots: Array.from({ length: 8 }, (_, i) => [-0.6425 - [0.038, 0.048, 0.056, 0.061, 0.0645, 0.067, 0.0685, 0.0690][i], -0.6425, 1.2880 - i * 0.0112]), knobs: [[-0.6620, 1.2488]] };
+const CENTRE_VENT = [{ out: [[0.0520, 1.2462, 0.003], [0.1425, 1.2462, 0.003], [0.1360, 1.2720, 0.05], [0.0980, 1.3065, 0.05], [0.0520, 1.3065, 0.020]], slots: [0.034, 0.048, 0.056, 0.0615, 0.0655].map((w, i) => [0.0580, 0.0580 + w, 1.2950 - i * 0.0104]), knobs: [[0.0750, 1.2600]] },
+  { out: [[0.0530, 1.1860, 0.026], [0.1430, 1.1860, 0.034], [0.1430, 1.2447, 0.003], [0.0520, 1.2447, 0.003]], slots: [0.0705, 0.0700, 0.0685].map((w, i) => [0.0590, 0.0590 + w, 1.2350 - i * 0.0111]), knobs: [[0.0770, 1.2225]] }];
+const INSERTS = [DRIVER_VENT, ...CENTRE_VENT].map(v => region(v.out, 8)), SWITCH = rect(-0.7120, 1.0985, -0.6450, 1.1590, 0.010);
 
-function fittings(B) {
-  const pitch = 0.0109;
-  // vents of the pod: tall D shapes, round side outward
-  vent(B, fillet([[-0.726, 1.190, 0.014], [-0.637, 1.190, 0.010], [-0.637, 1.304, 0.008], [-0.690, 1.304, 0.045], [-0.726, 1.262, 0.05]], { step: 0.03 }), Array.from({ length: 8 }, (_, i) => [-0.645 - lerp(0.038, 0.070, Math.min(1, i / 4)), -0.645, 1.284 - i * pitch]), [-0.668, 1.246]);
-  vent(B, fillet([[0.062, 1.247, 0.006], [0.150, 1.247, 0.006], [0.150, 1.268, 0.04], [0.118, 1.314, 0.045], [0.062, 1.314, 0.008]], { step: 0.03 }), Array.from({ length: 5 }, (_, i) => [0.068, 0.068 + lerp(0.038, 0.072, i / 4), 1.303 - i * pitch]), [0.086, 1.270]);
-  vent(B, box(0.062, 1.193, 0.150, 1.243, 0.010, 0.03), Array.from({ length: 3 }, (_, i) => [0.068, 0.140, 1.230 - i * pitch * 1.1]), [0.086, 1.218]);
-  // passenger's vents: upright barrels beside the glove door
-  for (const [x0, y0, x1, y1] of [[0.217, 1.023, 0.286, 1.132], [0.637, 1.021, 0.700, 1.127]]) vent(B, box(x0, y0, x1, y1, 0.008, 0.03), Array.from({ length: 9 }, (_, i) => [x0 + 0.008, x1 - 0.008, y1 - 0.014 - i * 0.0100]), [(x0 + x1) / 2, (y0 + y1) / 2]);
-  cover(B, fillet([[0.057, 1.102, 0.010], [0.152, 1.102, 0.014], [0.152, 1.183, 0.010], [0.060, 1.183, 0.010]], { step: 0.03 })); B.add(onFace(box(0.070, 1.130, 0.134, 1.152, 0.006), [], 0.0038, { depth: 0.002, bevel: 0.0006, seg: 1 }), PAL.recess); // cup holder, shut
-  // lamp switch
-  cover(B, box(-0.710, 1.104, -0.644, 1.166, 0.008), 0.004, PAL.faceplate); B.add(lathe([[0.019, 0], [0.018, 0.003], [0.0165, 0.004], [0.0155, 0.018], [0.012, 0.020], [0, 0.020]], 30), PAL.knob, stand(-0.682, 1.136, 0.004)); B.add(roundBox(0.007, 0.029, 0.010, 0.002, { n: 1 }), PAL.knob, stand(-0.682, 1.136, 0.026));
-  B.add(lathe([[0.007, -0.004], [0.007, 0.004]], 18), PAL.charcoal, stand(-0.654, 1.140, 0.004).multiply(at(0, 0, 0, Math.PI / 2)));
-  // glove door: convex, narrow between the vents, wide below them; latch at its upper left
-  cover(B, fillet([[0.222, 0.910, 0.010], [0.706, 0.910, 0.030], [0.700, 1.008, 0.006], [0.629, 1.012, 0.006], [0.626, 1.133, 0.008], [0.296, 1.137, 0.008], [0.294, 1.014, 0.006], [0.222, 1.014, 0.006]], { step: 0.03 }), 0.004, PAL.trim, 1.004);
-  B.add(onFace(box(0.325, 1.069, 0.413, 1.121, 0.012), [], 0.0046, { depth: 0.002, bevel: 0.0006, seg: 1 }), PAL.trim); B.add(onFace(box(0.340, 1.079, 0.402, 1.112, 0.006), [], 0.012, { depth: 0.008 }), PAL.trim); B.add(onFace(box(0.331, 1.080, 0.345, 1.111, 0.004), [], 0.010, { depth: 0.006 }), PAL.recess);
-  // middle below: two hinged outlet covers with the lighter between them, the ashtray to the right
-  cover(B, box(-0.038, 0.912, 0.104, 1.012, 0.010, 0.04), 0.003); for (const [a, b] of [[-0.031, 0.018], [0.050, 0.097]]) B.add(onFace(box(a, 0.925, b, 0.996, 0.008), [], 0.006, { depth: 0.004 }), PAL.trim);
-  B.add(lathe([[0.012, 0], [0.012, 0.004], [0.009, 0.006], [0.009, 0.014], [0, 0.015]], 22), PAL.charcoal, stand(0.034, 0.986, 0.003)); cover(B, box(0.113, 0.908, 0.210, 1.017, 0.008, 0.04), 0.003); B.add(onFace(box(0.134, 0.972, 0.190, 0.990, 0.005), [], 0.0036, { depth: 0.002, bevel: 0.0005, seg: 1 }), PAL.recess);
-  // under the column a slot of air for the knees; the handle that lets the parking brake go
-  for (let i = 0; i < 3; i++) B.add(onFace(box(-0.456, 0.960 + i * 0.008, -0.352, 0.964 + i * 0.008, 0.002), [], 0.0008, { depth: 0.002, bevel: 0.0004, seg: 1 }), PAL.gap);
-  B.add(roundBox(0.099, 0.031, 0.030, 0.009, { n: 2 }), PAL.charcoal, stand(-0.706, 0.979, 0.008));
-  // ends: round demister, the switch the door presses, the fuse cover (left only)
-  for (const s of [-1, 1]) {
-    const D = stand(s * 0.760, 1.200, 0.001); B.add(lathe([[0.035, 0], [0.034, 0.003], [0.028, 0.004], [0.026, 0.001]], 30), PAL.trim, D); B.add(lathe([[0.026, 0.0005], [0, 0.0008]], 24), PAL.gap, D); for (let i = -2; i <= 2; i++) B.add(roundBox(0.0025, 2 * Math.sqrt(0.026 ** 2 - (i * 0.0095) ** 2), 0.003, 0.001, { n: 1, seg: 1 }), PAL.trim, D.clone().multiply(at(i * 0.0095, 0, 0.002)));
-    B.add(tube([[0, 0, 0], [0, 0, 0.018]], 0.004, { n: 2, m: 10, smoothPath: false, up: [0, 1, 0] }), PAL.charcoal, stand(s * 0.782, 1.132)); B.add(lathe([[0.0095, 0], [0.008, 0.002], [0, 0.002]], 18), PAL.charcoal, stand(s * 0.782, 1.132));
+/** A plate with round-ended slots [left, right, y], h = half their height */
+function slotted(B, out, slots, h, lift, r = 0.0011, leaf) { const o = out.box; face(B, [o[0], o[1], o[2], o[3]], (x, y) => { let d = out(x, y); for (const [a, b, m] of slots) { const dy = Math.abs(y - m); if (dy < 0.012) { const dx = Math.max(a + h - x, x - b + h, 0); d = Math.min(d, Math.sqrt(dx * dx + dy * dy) - h); } } return d; }, lift, { mat: PAL.vent, edge: roll(r, 0.0050, 2), leaf }); }
+function thumb(B, M) { B.add(roundBox(0.0072, 0.0165, 0.012, 0.0026, { n: 2 }), PAL.vent, M); for (let i = -2; i <= 2; i++) B.add(roundBox(0.0078, 0.0011, 0.0026, 0.0005, { n: 1, seg: 2 }), PAL.vent, M.clone().multiply(at(0, i * 0.0029, 0.0056 - 0.00035 * i * i))); }
+function pod(B) {
+  face(B, [-0.740, 1.086, 0.164, 1.327], (x, y) => Math.min(POD(x, y), -RECESS(x, y) + 0.0012, -INSERTS[0](x, y), -INSERTS[1](x, y), -INSERTS[2](x, y), -CUP(x, y), -LAMP(x, y), -NOTCH(x, y)) - GAP);
+  // lamp switch: a block of its own, its plate sunk in a soft frame
+  face(B, [-0.740, 1.086, -0.630, 1.180], (x, y) => Math.min(POD(x, y), LAMP(x, y), -SWITCH(x, y) + 0.0035) - GAP, null, { edge: roll(0.0030, 0.0075, 3) });
+  // cup holder, shut: the panel under the centre vent, pulled out by its scoop
+  face(B, [0.054, 1.086, 0.162, 1.195], (x, y) => Math.min(POD(x, y), CUP(x, y)) - GAP, scoop(GRIP, 0.0150), { fine: [GRIP, 0.0042] });
+  for (const [i, v] of [DRIVER_VENT, ...CENTRE_VENT].entries()) {
+    const c = i ? 0.100 : -0.679; slotted(B, INSERTS[i], v.slots, 0.0031, () => 0.0012);
+    for (const [x, y] of v.knobs) thumb(B, stand(x, y, 0.0040)); const s = v.slots, y0 = s[s.length - 1][2] - 0.004, y1 = s[0][2] + 0.004; for (const k of [-0.017, 0.001, 0.019]) B.add(facing(grid(1, 1, (u, q) => { const y = lerp(y0, y1, q), x = c + k + 0.003 * u; return [x, y, frontZ(x, y) - 0.0050]; }), [0, 1.3, 1]), PAL.recess); // upright vanes deep in the slots
   }
 }
 
-// ---------------------------------------------------------------- the dark recess
-/** Panel behind radio, heater and switches: nearly upright. The parts on it stand in PANEL space: x, y as in the truck, z out of the panel. */
-export const PANEL = at(0, 1.184, -0.656, -0.108);
-const panelZ = y => -0.656 - (y - 1.184) * Math.tan(0.108), SPLIT = -0.252;
-function recess(B) {
-  const O = OPENING, U = CLUSTER.U, v = new THREE.Vector3(), dial = (x, y) => v.set(x * U, y * U, 0.004).applyMatrix4(CLUSTER_FACE).toArray(), front = (x, y) => [x, y, frontZ(x, y) - 0.010];
-  // outline of the hole at the front and of the cluster at the back, side by side; at the corners toward the radio it steps back to the switch panel
-  const A = [-0.624, 1.308], B1 = [SPLIT, 1.316], C1 = [SPLIT, 1.108], D = [-0.632, 1.100], arch = x => O.y0 + 0.18 * ss(-0.75, 0.30, x) * ss(1.45, 0.47, x), pairs = [];
-  const side = (n, f, g) => { for (let i = 0; i < n; i++) pairs.push([f(i / n), g(i / n)]); }, mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)], pan = (x, y) => [x, y, panelZ(y)];
-  side(14, t => front(...mix(A, B1, t)), t => dial(lerp(O.x0, O.x1, t), lerp(O.top0, O.top1, t))); side(1, () => front(...B1), () => dial(O.x1, O.top1)); side(8, t => pan(...mix(B1, C1, t)), t => dial(O.x1, lerp(O.top1, O.y0, t))); side(1, () => pan(...C1), () => dial(O.x1, O.y0));
-  side(24, t => front(...mix(C1, D, t)), t => { const x = lerp(O.x1, O.x0, t); return dial(x, arch(x)); }); side(8, t => front(...mix(D, A, t)), t => dial(O.x0, lerp(O.y0, O.top0, t)));
-  B.add(facing(grid(pairs.length, 6, (u, q, i) => { const [a, b] = pairs[i % pairs.length]; return a.map((c, k) => lerp(c, b[k], q)); }), [-0.43, 1.2, -0.66]), PAL.recess);
-  // the shallow right half: walls, then the panel
-  const wall = [[SPLIT, 1.318], [-0.10, 1.320], [0.060, 1.322], [0.060, 1.215], [0.040, 1.110], [-0.10, 1.108], [SPLIT, 1.108]], W = fillet(wall, { closed: false, step: 0.03 });
-  B.add(facing(grid(W.length - 1, 2, (u, q, i) => { const a = front(...W[i]); return [a[0], a[1], lerp(a[2], panelZ(a[1]) - 0.002, q)]; }), [-0.1, 1.21, -0.62]), PAL.recess);
-  B.add(facing(grid(12, 8, (u, q) => { const x = lerp(SPLIT, 0.066, u), y = lerp(1.100, 1.326, q); return [x, y, panelZ(y)]; }), [-0.1, 1.2, 1]), PAL.recess);
-  const on = (x, y, z = 0) => PANEL.clone().multiply(at(x, (y - 1.184) / Math.cos(0.108), z)), block = (x, y, w, h, m = PAL.recess) => B.add(plate(roundRect(w, h, 0.004), [], { depth: 0.008, bevel: 0.002, max: 0.03 }), m, on(x, y, 0.007));
-  // column of switches: blank, cargo lamp rocker, the key switch that turns the airbag off; two blanks below
-  block(-0.2165, 1.276, 0.047, 0.054); block(-0.2165, 1.230, 0.047, 0.035); B.add(roundBox(0.036, 0.022, 0.010, 0.003, { n: 2 }), PAL.faceplate, on(-0.2165, 1.230, 0.009).multiply(at(0, 0, 0, 0.12)));
-  block(-0.2165, 1.188, 0.047, 0.045); B.add(lathe([[0.013, 0], [0.012, 0.003], [0.009, 0.0035], [0, 0.0035]], 24), PAL.steel, on(-0.2165, 1.188, 0.007)); B.add(roundBox(0.0022, 0.013, 0.002, 0.0008, { n: 1, seg: 1 }), PAL.print, on(-0.2165, 1.188, 0.0106)); block(-0.2165, 1.143, 0.051, 0.030);
-  // pocket below the heater
-  B.add(plate(roundRect(0.156, 0.050, 0.012), [roundRect(0.142, 0.038, 0.009)], { depth: 0.012, bevel: 0.002, max: 0.03 }), PAL.recessRim, on(-0.080, 1.130, 0.011)); B.add(plate(roundRect(0.146, 0.042, 0.008), [], { depth: 0.001, bevel: 0.0004, seg: 1, max: 0.05 }), PAL.gap, on(-0.080, 1.130, 0.0012));
+// ---------------------------------------------------------------- the passenger's lower half
+function passenger(B) {
+  // glove door: one convex skin, narrow between the vents, wide below them, with a dish for the latch at its upper left
+  const glove = region([[0.2145, 0.9005, 0.003], [0.7070, 0.9005, 0.008], [0.7145, 0.985, 0.02], [0.7120, 1.0140, 0.004], [0.6305, 1.0140, 0.003], [0.6305, 1.1325, 0.008], [0.2875, 1.1370, 0.008], [0.2875, 1.0190, 0.003], [0.2120, 1.0190, 0.003]]);
+  face(B, [0.2135, 0.898, 0.718, 1.138], (x, y) => glove(x, y) - GAP, (x, y) => { const d = DISH(x, y); return d > -0.004 ? -0.0085 * ss(-0.004, 0.012, d) : 0; }, { fine: [rimOf(DISH, 0.012), 0.0065] });
+  const z = (x, y) => frontZ(x, y); B.add(laid(box(0.3410, 1.0755, 0.3950, 1.1090, 0.005, 0.012), [], (x, y) => z(x, y) + 0.0035 - 9 * (y - 1.092) ** 2, { depth: 0.014, bevel: 0.0040, seg: 4, max: 0.012 }), PAL.vent);
+  B.add(laid(box(0.3260, 1.0770, 0.3400, 1.1075, 0.004, 0.01), [], (x, y) => z(x, y) + 0.0030 - 30 * (x - 0.334) ** 2 * 8 - 8 * (y - 1.092) ** 2, { depth: 0.012, bevel: 0.0035, seg: 4, max: 0.008 }), PAL.latch);
+  // two upright barrels in frames
+  for (const v of VENTS) {
+    const x0 = v.x0 + 0.0075, x1 = v.x1 - 0.0075, y0 = v.y0 + 0.0060, y1 = v.y1 - 0.0125, yc = (y0 + y1) / 2, hole = rect(x0, y0, x1, y1, 0.003), bulge = (x, y) => frontZ(x, y) + 0.0035 - 1.6 * (y - yc) ** 2, n = 9, pitch = (y1 - y0 - 0.026) / (n - 1);
+    face(B, [v.x0 - 0.002, v.y0 - 0.002, v.x1 + v.out + 0.002, v.y1 + 0.002], (x, y) => Math.min(v.r(x, y) - GAP, -hole(x, y)), () => 0.0005, { mat: PAL.vent });
+    slotted(B, rect(x0 + 0.0008, y0 + 0.0008, x1 - 0.0008, y1 - 0.0008, 0.003), Array.from({ length: n }, (_, i) => [x0 + 0.0050, x1 - 0.0050, y1 - 0.0190 - i * pitch]), 0.0029, (x, y) => 0.0035 - 1.6 * (y - yc) ** 2, 0.0007, 0.0011);
+    const xk = (x0 + x1) / 2 + 0.002; thumb(B, stand(xk, yc - 0.012, 0.0068)); for (const k of [-0.016, 0, 0.016]) B.add(facing(grid(1, 2, (u, q) => { const y = lerp(y0 + 0.004, y1 - 0.004, q), x = xk + k + 0.0025 * u; return [x, y, bulge(x, y) - 0.0085]; }), [0, 1.3, 1]), PAL.recess);
+  }
 }
+
+// ---------------------------------------------------------------- below the pod
+function knee(B) {
+  const low = y => y - 0.9000, slot = rect(-0.4560, 0.9560, -0.3520, 0.9800, 0.004), pocket = rect(-0.7660, 0.9590, -0.6620, 0.9990, 0.012);
+  face(B, [-0.795, 0.896, 0.220, 1.0950], (x, y) => Math.min(KNEE(x, y), low(y), -NOTCH(x, y), -OUTLET(x, y), -ASH(x, y), -slot(x, y), -pocket(x, y)) - GAP);
+  // two hinged covers over the outlets in one raised frame, the lighter where they meet
+  const well = region([[-0.0215, 0.9170, 0.004], [0.0955, 0.9170, 0.004], [0.0955, 1.0010, 0.005], [-0.0215, 1.0010, 0.016]]), z = (x, y) => frontZ(x, y);
+  face(B, [-0.039, 0.896, 0.113, 1.016], (x, y) => Math.min(OUTLET(x, y) - GAP, low(y) - GAP, -well(x, y)), () => 0.0010, { edge: roll(0.0024, 0.0075, 3) });
+  for (const [a, b] of [[-0.0200, 0.0358], [0.0382, 0.0940]]) face(B, [a - 0.001, 0.916, b + 0.001, 0.990], region([[a, 0.9185, 0.003], [b, 0.9185, 0.003], [b, 0.9870, 0.004], [a, 0.9870, 0.004]]), (x, y) => { const d = Math.hypot(x - 0.0370, y - 0.9880); return -0.0032 + 0.0012 * ss(0.918, 0.985, y) - 0.004 * ss(0.0125, 0.0100, d); }, { fine: [(x, y) => 0.008 - Math.hypot(x - 0.0370, y - 0.9880), 0.004] });
+  B.add(lathe([[0.0098, -0.006], [0.0098, 0.0030], [0.0090, 0.0042], [0.0074, 0.0044], [0.0066, 0.0036], [0, 0.0036]], 26), PAL.faceplate, stand(0.0370, 0.9880));
+  face(B, [0.109, 0.896, 0.217, 1.018], (x, y) => Math.min(ASH(x, y), low(y)) - GAP, scoop(PULL, 0.0085), { fine: [PULL, 0.0050] });
+  // air for the knees; the handle that lets the parking brake go, in its pocket
+  B.add(laid(box(-0.4545, 0.9575, -0.3535, 0.9785, 0.003, 0.02), [[-0.4515, -0.4205], [-0.4185, -0.3895], [-0.3875, -0.3565]].flatMap(([a, b]) => [0.9630, 0.9730].map(y => box(a, y - 0.0032, b, y + 0.0032, 0.001))), (x, y) => z(x, y) - 0.0012, { depth: 0.005, bevel: 0.0008 }), PAL.trim);
+}
+/** The paddle of the parking brake, its print on top (cockpit-radio.js adds that) */
+export const BRAKE = { x: -0.7140, y: 0.9790, w: 0.0990, h: 0.0310 };
+
+function ends(B) {
+  for (const s of [-1, 1]) {
+    // what the door closes against, from the end of the skin to the pillar
+    B.add(facing(grid(6, 1, (u, v) => { const z = lerp(-1.02, -0.80, u); return [s * lerp(0.8065, 0.880, v), padTop(s * 0.807, z) - lerp(0.004, 0.030, v), z]; }), [0, 3, 0]), PAL.seal);
+    B.add(facing(grid(3, 4, (u, v) => { const x = lerp(0.770, 0.868, u); return [s * x, lerp(0.86, padTop(s * Math.min(x, 0.806), -0.905) - 0.004 - 0.030 * ss(0.806, 0.868, x), v), -0.905]; }), [0, 1.2, 5]), PAL.seal);
+  }
+}
+const _v = new THREE.Vector3();
+/** Stands on the end caps, which face the doors: found by the height and the distance along them */
+export function onCap(s, y, z, lift = 0) {
+  let a = 0.70, b = 0.809; for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (frontZ(s * m, y) > z) a = m; else b = m; } const p = [s * a, y, frontZ(s * a, y)], n = new THREE.Vector3(...normal(p)), Z = new THREE.Vector3(0, 0, -s), Y = _v.set(0, 1, 0).addScaledVector(n, -n.y).normalize().clone(), X = new THREE.Vector3().crossVectors(Y, n);
+  return new THREE.Matrix4().makeBasis(X, Y, n).setPosition(p[0] + n.x * lift, p[1] + n.y * lift, p[2] + n.z * lift);
+}
+function caps(B) {
+  for (const s of [-1, 1]) {
+    const D = onCap(s, 1.200, -0.729, 0.0002); B.add(lathe([[0.0355, -0.004], [0.0350, 0.0008], [0.0325, 0.0024], [0.0285, 0.0022], [0.0268, 0.0004], [0.0262, -0.004]], 40), PAL.vent, D); B.add(lathe([[0.0275, -0.0002], [0, 0.0002]], 28), PAL.gap, D);
+    for (let i = -1; i <= 2; i++) { const o = (i - 0.5) * 0.0128, l = Math.sqrt(0.0268 ** 2 - o * o); B.add(roundBox(0.0034, 2 * l, 0.004, 0.0012, { n: 1, seg: 2 }), PAL.vent, D.clone().multiply(at(0, 0, 0, 0, 0, -0.62)).multiply(at(o, 0, 0.0006))); }
+    const J = onCap(s, 1.132, -0.775); B.add(lathe([[0.0098, 0], [0.0092, 0.0022], [0.0062, 0.0028], [0.0045, 0.0014], [0, 0.0014]], 22), PAL.charcoal, J); B.add(tube([[0, 0, 0], [0, 0, 0.017]], 0.0036, { n: 2, m: 12, smoothPath: false, up: [0, 1, 0] }), PAL.charcoal, J); B.add(lathe([[0.0048, 0.017], [0.0048, 0.0195], [0.0036, 0.021], [0, 0.0212]], 16), PAL.charcoal, J);
+  }
+  // fuse cover, left only: straight toward the driver, round toward the pillar, a notch for the finger
+  const F = onCap(-1, 1.030, -0.770, 0.0006), out = fillet([[-0.052, -0.052, 0.012], [0.036, -0.044, 0.030], [0.048, 0.046, 0.034], [-0.052, 0.052, 0.012]], { seg: 6, step: 0.02 }), nick = [-0.040, 0.034];
+  B.add(plate(out.map(([x, y]) => [x * 1.022, y * 1.022]), [], { depth: 0.001, bevel: 0.0004, seg: 1, max: 0.03 }), PAL.gap, F); B.add(plate(out, [], { depth: 0.003, bevel: 0.0012, max: 0.03, bulge: (x, y) => -0.0045 * ss(0.013, 0.004, Math.hypot(x - nick[0], y - nick[1])) }), PAL.trim, F.clone().multiply(at(0, 0, 0.0012)));
+}
+
+/** Defroster: one strip of thin slots in the middle of the pad, twelve cells of four */
+function defroster(B) {
+  const cells = Array.from({ length: 12 }, (_, i) => roundRect(0.054, 0.0320, 0, (i - 5.5) * 0.0625, 0)), tilt = -Math.PI / 2 - Math.atan(0.17), M = d => at(0.003, padY(-0.874) + d, -0.874, tilt);
+  B.add(plate(roundRect(0.770, 0.047, 0.010), cells, { depth: 0.005, bevel: 0.0008, max: 0.2, seg: 1 }), PAL.trim, M(0.0022)); B.add(plate(roundRect(0.762, 0.040, 0.006), [], { depth: 0.001, bevel: 0.0004, seg: 1, max: 0.2 }), PAL.recess, M(0.0004));
+  for (const k of [-1, 0, 1]) B.add(roundBox(0.752, 0.0042, 0.003, 0.0008, { n: [12, 1, 1], seg: 1 }), PAL.trim, M(0.0004).multiply(at(0, k * 0.0092, 0)));
+  // dark sill between the pad and the foot of the windshield, down to the firewall
+  B.add(facing(grid(44, 3, (u, v, i, j) => { const w = windshieldPoint(u, 0), x = w[0] * (1 + 0.04 * Math.abs(2 * u - 1) ** 6); return [[x, w[1] - 0.014, w[2] + 0.030], [x, w[1] - 0.010, w[2] + 0.012], [x, w[1] - 0.006, w[2] + 0.001], [x, 1.03, -1.155]][j]; }), [0, 3, 0.5]), PAL.seal);
+}
+
+// ---------------------------------------------------------------- the dark recess
+const SPLIT = -0.2490;                                  // left edge of the switch panel; the dials lie deep behind it
+/** Points of the recess' edge, moved inward by d; z on the face of the pod plus lift */
+const rimLoop = fillet(RECESS_AT, { seg: 9, step: 0.030 });
+function recess(B) {
+  const n = rimLoop.length, N = rimLoop.map(([x, y], i) => { const a = rimLoop[(i + n - 1) % n], b = rimLoop[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; }), zf = rimLoop.map(([x, y]) => frontZ(x, y));
+  // a satin bead all round, standing a little proud of the pod
+  const bead = [[-0.0022, -0.0050], [-0.0020, 0.0006], [-0.0008, 0.0019], [0.0010, 0.0021], [0.0026, 0.0010], [0.0040, -0.0016], [0.0052, -0.0050]];
+  B.add(facing(grid(n, bead.length - 1, (u, v, i, j) => [rimLoop[i][0] + N[i][0] * bead[j][0], rimLoop[i][1] + N[i][1] * bead[j][0], zf[i] + bead[j][1]], { closeU: true }), [-0.3, 1.21, 0.5]), PAL.recessRim);
+  // right half: from the bead a hollow slope to the panel. inner = the edge of the panel
+  const inner = [[SPLIT, 1.3000], [0.0335, 1.3000, 0.022], [0.0310, 1.1070, 0.016], [SPLIT, 1.1070]], IN = region([[-0.40, 1.1070, 0], [0.0310, 1.1070, 0.016], [0.0335, 1.3000, 0.022], [-0.40, 1.3000, 0]], 8), start = rimLoop.map((p, i) => [p, i]).filter(([p]) => p[0] > SPLIT - 0.045);
+  start.sort((a, b) => Math.atan2(a[0][1] - 1.2, a[0][0] + 0.32) - Math.atan2(b[0][1] - 1.2, b[0][0] + 0.32));
+  const slope = start.map(([p, i]) => { let q = [p[0] + N[i][0] * 0.0052, p[1] + N[i][1] * 0.0052], d = IN(...q), Q = q; for (let k = 0; k < 6 && Math.abs(d) > 1e-4; k++) { const e = 1e-3, gx = (IN(Q[0] + e, Q[1]) - IN(Q[0] - e, Q[1])) / (2 * e), gy = (IN(Q[0], Q[1] + e) - IN(Q[0], Q[1] - e)) / (2 * e); Q = [Q[0] - gx * d, Q[1] - gy * d]; d = Math.max(IN(...Q), -0.019) ; if (d <= -0.019) d = IN(...Q); } return [q, Q, zf[i] - 0.0050]; });
+  const T = [[0, 0], [0.12, 0.22], [0.28, 0.46], [0.48, 0.68], [0.70, 0.86], [0.88, 0.96], [1, 1]];
+  B.add(facing(grid(slope.length - 1, T.length - 1, (u, v, i, j) => { const [q, Q, z] = slope[i], [t, k] = T[j], x = lerp(q[0], Q[0], t), y = lerp(q[1], Q[1], t); return [x, y, lerp(z, panelZ(y) - 0.0002, k)]; }), [-0.1, 1.21, 0.2]), PAL.recess);
+  // the panel itself, with a pocket for every unit
+  const U = Object.values(UNIT).map(([x, y, w, h, r]) => rect(x - w / 2 - 0.0012, y - (h / 2 + 0.0012) * Math.cos(LEAN), x + w / 2 + 0.0012, y + (h / 2 + 0.0012) * Math.cos(LEAN), r + 0.001)), left = region([[-0.2890, 1.0800, 0], [0.10, 1.0800, 0], [0.10, 1.32, 0], [SPLIT, 1.32, 0], [SPLIT, 1.1565, 0.004], [-0.2890, 1.1565, 0.006]]);
+  const units = (x, y) => { let m = -1; for (const u of U) m = Math.max(m, u(x, y)); return m; }, nose = [0, Math.sin(LEAN), Math.cos(LEAN)];
+  B.add(sheet([-0.2920, 1.100, 0.0380, 1.306], (x, y) => [x, y, panelZ(y)], () => nose, (x, y) => Math.min(IN(x, y) + 0.0024, left(x, y), -units(x, y)), { edge: roll(0.0020, 0.0060, 2), max: 0.045 }), PAL.recess);
+  B.add(facing(grid(6, 4, (u, q, i, j) => { const y = [1.150, 1.1505, 1.19, 1.25, 1.306][j], x = lerp(SPLIT, 0.032, u); return [x, y, panelZ(y) - 0.0125]; }), nose), PAL.gap); // dark behind the joints of the units
+  // the wall between dials and switches, and the short one under it
+  const O = OPENING, UU = CLUSTER.U, v = new THREE.Vector3(), dial = (x, y) => v.set(x * UU, y * UU, 0.004).applyMatrix4(CLUSTER_FACE).toArray(), wallAt = (pts, back) => facing(grid(pts.length - 1, 3, (u, q, i) => { const a = pts[i], b = back[i]; return a.map((c, k) => lerp(c, b[k], q)); }), [-0.6, 1.25, -0.3]);
+  { const ys = [1.150, 1.175, 1.200, 1.225, 1.250, 1.275, 1.300], f = ys.map(y => [SPLIT + 0.0005, y, panelZ(y) - 0.0030]), b = ys.map((y, i) => dial(O.x1, lerp(O.y0, O.top1, i / (ys.length - 1)))); B.add(wallAt(f, b), PAL.recess); }
+  { const y0 = [-0.2885, 1.1050, panelZ(1.105) - 0.003], y1 = [-0.2885, 1.1560, panelZ(1.156) - 0.003], y2 = [SPLIT, 1.1565, panelZ(1.156) - 0.003]; B.add(facing(grid(1, 1, (u, q) => { const p = u ? y1 : y0; return [p[0], p[1], p[2] - 0.05 * q]; }), [-0.6, 1.2, -0.3]), PAL.recess); B.add(facing(grid(1, 1, (u, q) => { const p = u ? y2 : y1; return [p[0], p[1], p[2] - 0.07 * q]; }), [-0.3, 1.6, -0.3]), PAL.recess); }
+  // left half: from the bead back to the dials, the roof hollow, the floor a flat ledge that arches over the column
+  const arch = x => O.y0 + 0.18 * ss(-0.75, 0.30, x) * ss(1.45, 0.47, x), deep = [];
+  for (let i = 0; i < n; i++) if (rimLoop[i][0] < (rimLoop[i][1] > 1.2 ? SPLIT + 0.03 : -0.2880)) deep.push(i); deep.sort((a, b) => { const A = i => { let t = Math.atan2(rimLoop[i][1] - 1.207, rimLoop[i][0] + 0.32); return t < 0 ? t + 2 * Math.PI : t; }; return A(a) - A(b); });
+  const xr = k => clamp((rimLoop[k][0] + 0.6225) / (SPLIT + 0.6225)), shaft = deep.map((i, o) => { const [x, y] = rimLoop[i], t = o === deep.length - 1 ? 1 : xr(i), X = lerp(O.x0, O.x1, t), side = N[i][0] > 0.72, h = side ? clamp((y - 1.112) / (1.300 - 1.112)) : N[i][1] < 0 ? 1 : 0; return [[x + N[i][0] * 0.0052, y + N[i][1] * 0.0052, zf[i] - 0.0050], dial(X, lerp(arch(X), lerp(O.top0, O.top1, t), h)), N[i][1]]; });
+  const D = [[0, 0], [0.05, 0.10], [0.16, 0.25], [0.34, 0.44], [0.55, 0.62], [0.78, 0.82], [1, 1]];
+  B.add(facing(grid(shaft.length - 1, D.length - 1, (u, q, i, j) => { const [a, b] = shaft[i], [t, k] = D[j]; return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], k)]; }), [-0.43, 1.2, -0.66]), PAL.recess);
+  // pocket below the heater: a real box
+  { const [x, y, w, h] = UNIT.pocket, R = roundRect(w, h, 0.010, 0, 0, 5, 0.03), M = onPanel(x, y, -0.0055); B.add(facing(grid(R.length, 2, (u, q, i, j) => [R[i % R.length][0] * (1 - 0.03 * j), R[i % R.length][1] * (1 - 0.05 * j), -[0, 0.03, 0.075][j]]), [0, 0, 0.0]), PAL.recess, M); B.add(plate(roundRect(w, h, 0.006), [], { depth: 0.001, bevel: 0.0004, seg: 1, max: 0.05 }), PAL.recess, M.clone().multiply(at(0, 0, -0.074))); }
+  // blanks
+  for (const k of ['blank', 'low1', 'low2']) { const [x, y, w, h, r] = UNIT[k]; B.add(plate(roundRect(w, h, r), [], { depth: 0.005, bevel: 0.0016, seg: 3, max: 0.03 }), PAL.recess, onPanel(x, y, 0.0004)); }
+  // round the column the panels are cut away; behind them it is dark
+  B.add(facing(grid(8, 6, (u, q) => { const x = lerp(-0.536, -0.326, u), y = lerp(1.008, 1.1025, q); return [x, y, Math.min(frontZ(x, y), frontZ(x, 1.10) + 0.002) - 0.0100]; }), [0, 1.3, 1]), PAL.recess); B.add(facing(grid(8, 1, (u, q) => { const x = lerp(-0.536, -0.326, u); return [x, 1.1030, frontZ(x, 1.1035) + lerp(-0.0125, 0.001, q)]; }), [0, -1, 0]), PAL.recess);
+}
+
+/** On the lower half of the airbag door, where its letters are */
+export const onBag = (x, y, lift) => { const n = new THREE.Vector3(...slopeOf(caveWall)([x, y])), X = new THREE.Vector3(0, 1, 0).cross(n).normalize(), Y = new THREE.Vector3().crossVectors(n, X); return new THREE.Matrix4().makeBasis(X, Y, n).setPosition(x, y, caveWall(x, y) + 0.0012 + lift); };
 
 export function buildDash(B) {
-  pad(B); face(B); fittings(B); recess(B);
+  skin(B); cave(B); behind(B); pod(B); passenger(B); knee(B); ends(B); caps(B); defroster(B); recess(B);
 }
 
-/** Road map folded to one panel, lying on the pad: a closed packet with its top fold sprung open a little. The eye is barely above the pad, so loose sheets on
+/** Road map folded to one panel, lying on the pad and following it: a flat closed packet. The eye is barely above the pad, so loose sheets on
     top of each other would show as stripes. uv spans the printed sheet. It has a texture of its own (drawMap). */
 export const MAP_POSE = at(MAP.x, padY(MAP.z) + 0.001, MAP.z, -Math.atan(0.17), MAP.turn);
 export function mapGeometry() {
-  const wave = (u, v) => 0.0045 + 0.0012 * Math.sin(u * 6) * (1 - v), P = (u, v, y) => [(u - 0.5) * MAP.w, y, (0.5 - v) * MAP.h], sheet = lift => grid(18, 14, (u, v) => P(u, v, wave(u, v) + lift * (1 - v) * (1 - v)));
+  const wave = (u, v) => 0.0014 + 0.0005 * Math.sin(u * 6) * (1 - v), q = new THREE.Vector3(), back = MAP_POSE.clone().invert(), P = (u, v, y) => { q.set((u - 0.5) * MAP.w, 0, (0.5 - v) * MAP.h).applyMatrix4(MAP_POSE); q.y = padTop(q.x, q.z) + y; return q.applyMatrix4(back).toArray(); }, sheet = lift => grid(18, 14, (u, v) => P(u, v, wave(u, v) + lift * (1 - v) * (1 - v)));
   const edge = (u0, v0, u1, v1) => grid(18, 1, (t, k) => { const u = lerp(u0, u1, t), v = lerp(v0, v1, t); return P(u, v, wave(u, v) * k); });
-  return [sheet(0), sheet(0.006), edge(0, 0, 1, 0), edge(1, 0, 1, 1), edge(1, 1, 0, 1), edge(0, 1, 0, 0)];
+  return [sheet(0), sheet(0.0022), edge(0, 0, 1, 0), edge(1, 0, 1, 1), edge(1, 1, 0, 1), edge(0, 1, 0, 0)];
 }

@@ -83,7 +83,7 @@ function sideMirrors(X) {
     }));
     X.add(loft([...rim, ...dome]), PAL.mirrorShell, m.M);
     // foot over the black triangle, flowing into a short thick neck; the block folds on the seam between the two. [x, middle z, y, length, height, corner]
-    const p = new Vector3(-s * 0.100, -0.006, -0.066).applyMatrix4(m.M), end = Math.abs(p.x) + 0.004;
+    const p = new Vector3(-s * 0.100, -0.006, -0.066).applyMatrix4(m.M), end = Math.abs(p.x) + 0.029; // ends well inside the block, whose side slants away in front
     const N = 36, around = (o, x, cz, cy) => Array.from({ length: N }, (_, i) => { // the outline o [z, y] met by N rays from the middle, so that a triangle can turn into a block
       const t = i / N * 2 * Math.PI, dz = Math.cos(t), dy = Math.sin(t); let k = 0; for (let j = 0; j < o.length; j++) { const [az, ay] = o[j], [bz, by] = o[(j + 1) % o.length], ez = bz - az, ey = by - ay, D = dz * ey - dy * ez; if (Math.abs(D) < 1e-9) continue; const r = ((az - cz) * ey - (ay - cy) * ez) / D, q = ((az - cz) * dy - (ay - cy) * dz) / D; if (r > 0 && q >= -1e-6 && q <= 1 + 1e-6) k = Math.max(k, r); }
       const y = cy + dy * k; return [s * (x < 0 ? sideSkinX(y) - x - 1 : x), y, cz + dz * k]; });

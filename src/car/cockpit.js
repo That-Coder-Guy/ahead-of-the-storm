@@ -86,6 +86,9 @@ export async function create(ctx) {
   const shadowBody = make(buildShadowBody, outMat, truckExterior); shadowBody.layers.set(31); ctx.shadows.add(shadowBody, { near: true, far: true });
   const bed = make(b => BEHIND.forEach(f => f(b)), outMat, truckExterior); bed.geometry.computeBoundingSphere(); bed.frustumCulled = true; ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
 
+  // ---- seen from outside (cam=): the rest of the body and the wheels. Nobody else pays for them. In the cab's scene, so that cab and bed hide each other
+  const whole = !ctx.params.cam ? [] : (await Promise.all([['tail', 'createTail'], ['shell', 'createShell']].map(async ([file, name]) => { const m = await import(`./cockpit-${file}.js`).catch(() => null); return m && m[name](ctx); }))).filter(Boolean); for (const w of whole) truck.add(w.group ?? w);
+
   // ---------------------------------------------------------------- per frame
   const q = new THREE.Matrix4(), q3 = new THREE.Matrix3(), sun = new THREE.Vector3(), whip = { x: 0, z: 0, vx: 0, vz: 0 }; let shift = 0, wet = -1, vib = 0, jump = ctx.state.skyJump, stormWet = 0, rainy = false;
   // points on the seat, dash, doors and floor that stand for "how sunny is it in here"
@@ -114,7 +117,7 @@ export async function create(ctx) {
     const tx = ax * sp * 0.00006 * gust, tz = az * sp * 0.00006 * gust, flutter = sp * 0.04; const steps = 4, h = Math.min(dt, 0.05) / steps;
     for (let i = 0; i < steps; i++) { const tt = ctx.time + i * h; whip.vx += ((tx - whip.x) * 900 - whip.vx * 5 + flutter * Math.sin(tt * 31.0) - car.accel[0] * 0.6) * h; whip.vz += ((tz - whip.z) * 900 - whip.vz * 5 + flutter * Math.sin(tt * 27.3 + 1) + car.accel[1] * 0.8) * h; whip.x += whip.vx * h; whip.z += whip.vz * h; }
     uWhip.value.set(clamp(whip.x, -0.4, 0.4), clamp(whip.z, -0.4, 0.4));
-    gauges.update(dt); radio.update(dt); mirrors.update(dt, vib); const planes = viewPlanes(ctx.camera, truck); for (const v of views) v.aim(planes);
+    gauges.update(dt); radio.update(dt); mirrors.update(dt, vib); for (const w of whole) w.update?.(dt); const planes = viewPlanes(ctx.camera, truck); for (const v of views) v.aim(planes);
   }
   ctx.bus.on('start', () => { wet = -1; gauges.resync(); radio.resync(); });
   return { update, mirrors: MIRRORS, prewarm: () => Promise.all([relief, baked]) };

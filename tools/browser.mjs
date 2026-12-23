@@ -48,17 +48,22 @@ export async function launch({ w = 1600, h = 900, gpu, flags = [] } = {}) {
   });
 }
 
+/** Answers requests for three.js on the CDN from node_modules. Only those are stopped: with every request stopped, modules that a worker imports from its own memory (props/apart.js) sometimes never arrive. */
+export async function localThree(page) {
+  const cdp = await page.createCDPSession(), base = 'https://cdn.jsdelivr.net/npm/three@';
+  cdp.on('Fetch.requestPaused', ({ requestId, request: { url } }) => {
+    const f = path.join(THREE_DIR, url.slice(base.length).replace(/^[\d.]+\//, '')), done = fs.existsSync(f) ? cdp.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'content-type', value: 'text/javascript' }, { name: 'access-control-allow-origin', value: '*' }], body: fs.readFileSync(f).toString('base64') }) : cdp.send('Fetch.continueRequest', { requestId });
+    done.catch(() => {}); // the page may be gone
+  });
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: base + '*' }] });
+}
+
 /** Opens the game in test mode with the given query string and waits for it. Returns { page, errors, ms }. */
 export async function openGame(browser, port, query, { test = true, before, start } = {}) {
   const page = await browser.newPage(), errors = [], seen = new Set();
   page.on('console', m => { const t = m.type(); if (t !== 'error' && t !== 'warn') return; const k = m.text().replace(/0x[0-9a-f]+/g, ''); if (!seen.has(k)) { seen.add(k); errors.push(`[${t}] ${m.text().slice(0, 1500)}`); } });
   page.on('pageerror', e => errors.push(`[pageerror] ${e.stack || e.message}`));
-  await page.setRequestInterception(true);
-  page.on('request', r => {
-    const m = r.url().match(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/(.*)$/), f = m && path.join(THREE_DIR, m[1]);
-    if (f && fs.existsSync(f)) return r.respond({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(f) });
-    r.continue();
-  });
+  await localThree(page);
   if (before) await page.evaluateOnNewDocument(before); await start?.(page);
   const t0 = Date.now(); await page.goto(`http://127.0.0.1:${port}/index.html?${test ? 'test=1&' : ''}${query}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction('window.__ready === true || window.__failed', { timeout: 600000, polling: 50 });

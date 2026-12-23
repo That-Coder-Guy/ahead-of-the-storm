@@ -10,7 +10,7 @@ import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startServer } from './serve.mjs';
-import { THREE_DIR } from './browser.mjs';
+import { localThree } from './browser.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i++) {
@@ -34,15 +34,7 @@ try {
     const seen = new Map();
     page.on('console', m => { const t = m.type(); if (!(t === 'error' || t === 'warn' || args.verbose)) return; const k = m.text().replace(/0x[0-9a-f]+/g, ''), n = (seen.get(k) || 0) + 1; seen.set(k, n); if (n === 1) console.log(`[${t}]`, m.text().slice(0, 6000)); else if (n === 10) console.log(`[${t}] (repeating) `, m.text().slice(0, 120)); });
     page.on('pageerror', e => { bad = true; console.log('[pageerror]', e.stack || e.message); });
-    await page.setRequestInterception(true);
-    page.on('request', r => {
-      const m = r.url().match(/^https:\/\/cdn\.jsdelivr\.net\/npm\/three@[\d.]+\/(.*)$/);
-      if (m) {
-        const f = path.join(THREE_DIR, m[1]);
-        if (fs.existsSync(f)) return r.respond({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: fs.readFileSync(f) });
-      }
-      r.continue();
-    });
+    await localThree(page);
     const t0 = Date.now();
     const q = seq[i];
     await page.goto(`http://127.0.0.1:${port}/index.html?test=1&${q}`, { waitUntil: 'domcontentloaded' });

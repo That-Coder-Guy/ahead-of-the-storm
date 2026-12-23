@@ -18,7 +18,7 @@ export function printed(g, name, at) {
 
 /** Two canvases, one for heights and one for white ink, drawn in millimetres from the middle of a print, y up */
 function pens() {
-  const make = fill => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', CPU); g.fillStyle = fill; g.fillRect(0, 0, W, H); return g; }, relief = make('#808080'), ink = make('#000'), k = 0.001 / MM;
+  const make = fill => { const c = typeof document === 'undefined' ? new OffscreenCanvas(W, H) : document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', CPU); g.fillStyle = fill; g.fillRect(0, 0, W, H); return g; }, relief = make('#808080'), ink = make('#000'), k = 0.001 / MM;
   const on = (g, name) => {
     const [l, t, w, h] = PLACE[name], X = x => l + w / 2 + x * k, Y = y => t + h / 2 - y * k; let shade = '#fff'; g.lineJoin = g.lineCap = 'round';
     const pen = {
@@ -90,10 +90,9 @@ function scales() {
 const slopes = (data, w, h, wrap) => { const t = new THREE.DataTexture(data, w, h); t.wrapS = t.wrapT = wrap; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true; return t; };
 
 const uniforms = { tTouch: { value: null }, tScales: { value: null } };
-export function drawTouch() {
-  const P = pens(); drawPad(P); drawStalk(P); drawPedals(P); drawSmall(P);
-  uniforms.tTouch.value = slopes(pack(P.relief, P.ink), W, H, THREE.ClampToEdgeWrapping); uniforms.tScales.value = slopes(scales(), N, N, THREE.RepeatWrapping);
-}
+/** The two maps as bytes. Drawn beside the page (cockpit-form.js) */
+export function touchMaps() { const P = pens(); drawPad(P); drawStalk(P); drawPedals(P); drawSmall(P); return [pack(P.relief, P.ink), scales()]; }
+export function useTouch([touch, rubber]) { uniforms.tTouch.value = slopes(touch, W, H, THREE.ClampToEdgeWrapping); uniforms.tScales.value = slopes(rubber, N, N, THREE.RepeatWrapping); }
 
 /** For createCabinMaterial: what turns these numbers into looks. Lookups inside the branches name their gradients (see Shader rules). */
 export const TOUCH = {

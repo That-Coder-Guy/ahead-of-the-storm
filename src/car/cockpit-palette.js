@@ -79,6 +79,15 @@ export const PAL = {
   axle: { c: [0.040, 0.026, 0.018], r: 0.85, l: P, s: 1.0, d: 0.8 },              // bare castings, rusty
   exhaust: { c: [0.105, 0.070, 0.048], r: 0.75, l: P, s: 0.8, d: 0.5 },
   well: { c: [0.030, 0.022, 0.020], r: 0.90, l: P, s: 0.8, d: 0.8 },              // insides of the wheel arches, underside of the bed
+  // ---- the driver (cockpit-driver.js lets them vary from place to place)
+  skin: { c: [0.440, 0.262, 0.178], r: 0.60, l: S, s: 0, d: 0 },
+  hair: { c: [0.036, 0.027, 0.020], r: 0.75, l: F, s: 1.4, d: 0 },
+  eye: { c: [0.40, 0.37, 0.34], r: 0.10, l: S, s: 0, d: 0 },
+  cap: { c: [0.215, 0.165, 0.100], r: 0.95, l: C, s: 0.8, d: 0.3 },               // sun-bleached canvas
+  shirt: { c: [0.118, 0.152, 0.192], r: 0.95, l: C, s: 0.7, d: 0.1 },             // chambray, washed often
+  undershirt: { c: [0.480, 0.470, 0.440], r: 0.95, l: C, s: 0.5, d: 0 },
+  denim: { c: [0.040, 0.056, 0.092], r: 0.95, l: C, s: 1.0, d: 0.3 },
+  boot: { c: [0.085, 0.048, 0.026], r: 0.62, l: V, s: 0.5, d: 0.6 },
   // ---- both
   seal: { c: [0.007, 0.007, 0.008], r: 0.75, l: P, s: 0.7, d: 0.4 },
   joint: { c: [0.050, 0.048, 0.047], r: 0.95, l: P, s: 0, d: 0 },               // a narrow gap in the lining, which daylight still reaches into

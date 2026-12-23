@@ -7,6 +7,7 @@ import { apart, dismiss } from '../props/aside.js';
 import { geometry, clamp } from './cockpit-geo.js';
 import { createShellMaterials } from './cockpit-shell-mat.js';
 import { createTailMaterials } from './cockpit-tail-mat.js';
+import { createDriver } from './cockpit-driver-move.js';
 import { createTint } from './glass-shade.js';
 
 const FORM = new URL('./cockpit-outside-form.js', import.meta.url).href, TAU = Math.PI * 2;
@@ -15,7 +16,7 @@ const FORM = new URL('./cockpit-outside-form.js', import.meta.url).href, TAU = M
 export async function createOutside(ctx, { cabin, body, wheel }) {
   const { car } = ctx, group = new THREE.Group(); group.name = 'outside';
   const { index, attributes } = cabin.geometry, breathe = () => new Promise(r => setTimeout(r, 0));
-  const [F, B, tucked] = await Promise.all([apart(FORM, 'front', ctx.quality.detail), apart(FORM, 'back', ctx.quality.detail), apart(FORM, 'tucked', attributes.position.array)]); dismiss(); await breathe();
+  const [F, B, tucked, D] = await Promise.all([apart(FORM, 'front', ctx.quality.detail), apart(FORM, 'back', ctx.quality.detail), apart(FORM, 'tucked', attributes.position.array, attributes.aCol.array), apart(FORM, 'man', ctx.quality.detail)]); dismiss(); await breathe();
   const S = createShellMaterials(ctx); await breathe(); const T = createTailMaterials(ctx); for (const k in T) if (T[k].isMaterial) S.lend(T[k]); await breathe();
   const mesh = (g, mat, { parent = group, order = 0 } = {}) => { const m = new THREE.Mesh(g.isBufferGeometry ? g : geometry(g), mat); m.frustumCulled = false; m.renderOrder = order; parent.add(m); return m; };
 
@@ -24,6 +25,7 @@ export async function createOutside(ctx, { cabin, body, wheel }) {
   mesh(inside, cabin.material); mesh(body.geometry, S.body); const rim = mesh(wheel.geometry, wheel.material); rim.matrixAutoUpdate = false; rim.matrix = wheel.matrix;
   mesh(F.painted, S.paint); mesh(F.body, S.body); for (const [g, name] of F.lamps) mesh(g, S[name]);
   const tints = [createTint(true), createTint(false)]; [F.windshield, ...F.panes].forEach((g, i) => { const m = mesh(g, tints[Math.min(i, 1)], { order: 20 }); mesh(m.geometry, S.glass, { order: 22 }); }); // what a pane swallows, then what it mirrors
+  const driver = createDriver(ctx, D); group.add(...driver.meshes);
   // ---- the bed
   for (const k of ['skin', 'lens', 'under', 'inner']) mesh(B[k], T[k]);
   // ---- what stands on the road, which leans the other way under the body
@@ -40,7 +42,7 @@ export async function createOutside(ctx, { cabin, body, wheel }) {
     go('tail', car.lights ? 1 : 0); go('left', car.signal === -1 ? blink : brake); go('right', car.signal === 1 ? blink : brake); go('back', car.gearName === 'R' ? 1 : 0); go('stop', brake); T.lit(lit.tail, lit.left, lit.right, lit.back, lit.stop); // stop and turn share the bulb
     T.turn(car.wheelSpin); hubs[0].rotation.y = hubs[1].rotation.y = car.steer;
     for (let i = 0; i < 4; i++) { y[i] += (clamp(car.suspension[i], -0.10, 0.10) - y[i]) * k; hubs[i].position.y = WHEELS.hubY + y[i]; }
-    axle.position.y = WHEELS.hubY + (y[2] + y[3]) / 2; axle.rotation.z = Math.atan2(y[3] - y[2], WHEELS.trackR * 2);
+    driver.update(dt); axle.position.y = WHEELS.hubY + (y[2] + y[3]) / 2; axle.rotation.z = Math.atan2(y[3] - y[2], WHEELS.trackR * 2);
   }
   update(0); await ctx.pipeline.rehearse(group); return { group, update };
 }

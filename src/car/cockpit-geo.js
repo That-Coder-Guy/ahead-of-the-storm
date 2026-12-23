@@ -217,5 +217,5 @@ export class Builder {
 }
 
 /** A geometry as plain arrays, to be handed from one thread to another, and back */
-export const apiece = g => ({ index: g.index.array, attributes: Object.fromEntries(Object.entries(g.attributes).map(([k, a]) => [k, [a.array, a.itemSize]])) });
+export const apiece = g => ({ index: g.index.array, attributes: Object.fromEntries(Object.entries(g.attributes).map(([k, a]) => [k, [a.array, a.itemSize, a.normalized]])) });
 export const geometry = f => { const g = new THREE.BufferGeometry(); for (const k in f.attributes) g.setAttribute(k, new THREE.BufferAttribute(...f.attributes[k])); return g.setIndex(new THREE.BufferAttribute(f.index, 1)); };

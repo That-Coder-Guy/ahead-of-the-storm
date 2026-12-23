@@ -6,7 +6,7 @@ import { hiss, sferic } from './radio.js';
 const vary = (n, f) => Array.from({ length: n }, (_, i) => () => f(i + 1));
 const RECIPES = {
   seam: vary(3, F.seam), thud: vary(3, F.thud), crash: vary(2, F.crash), brush: vary(3, F.brush), whoosh: vary(2, F.whoosh),
-  tick: () => F.relay(true), tock: () => F.relay(false), shifter: () => F.shifter(), starter: F.starter, horn: F.horn, gustHit: F.gustHit,
+  tick: () => F.relay(true), tock: () => F.relay(false), shifter: () => F.shifter(), starter: F.starter, horn: F.horn, antilock: F.antilock, gustHit: F.gustHit,
   wipeWet: vary(3, F.wipeWet), wipeDry: vary(4, F.wipeDry), flop: vary(2, F.wipeFlop), motor: F.wiperMotor,
   meadowlark: vary(5, N.meadowlark), dickcissel: vary(2, N.dickcissel), dove: N.dove, nighthawk: vary(2, N.nighthawk), killdeer: vary(2, N.killdeer),
   crickets: N.crickets, frogs: N.frogs, dayInsects: N.dayInsects, grass: N.grassWind,

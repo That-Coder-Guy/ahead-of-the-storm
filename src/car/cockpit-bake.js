@@ -4,7 +4,10 @@
 import * as THREE from 'three';
 
 const W = 512, RES = 640;            // width of the result texture, size of the depth map
-const CENTER = [0, 1.12, -0.15], HALF = 1.62;
+const CENTER = [0, 1.12, -0.38], HALF = 1.45;
+
+/** Which of the 8 SECTORS a direction belongs to */
+export const sector = d => { const x = Math.abs(d.x); return -d.z > x * 0.8 ? (d.y < 0 ? 0 : d.y < 0.37 ? 1 : 2) : d.z > x * 0.9 ? 7 : (d.x < 0 ? 3 : 5) + (d.y < 0 ? 0 : 1); };
 
 /** Both programs, so that they can be asked for before the truck is built: [depth of the cab, one point per vertex into two attachments] */
 export const bakeMaterials = () => [
@@ -44,7 +47,7 @@ export async function bakeWindows(renderer, [dm, pm], targets, casters, { direct
   const list = [], norm = directions / 4; // Σ cos over a hemisphere of a uniform sphere set
   for (let i = 0; i < directions; i++) {
     const y = 1 - (i + 0.5) / directions * 2, r = Math.sqrt(1 - y * y), a = i * 2.39996323, d = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r); if (d.y > 0.86) continue; // straight up is always roof
-    const hx = Math.abs(d.x); list.push([d, -d.z > hx * 0.8 ? (d.y < 0 ? 0 : d.y < 0.37 ? 1 : 2) : d.z > hx * 0.9 ? 7 : (d.x < 0 ? 3 : 5) + (d.y < 0 ? 0 : 1)]);
+    list.push([d, sector(d)]);
   }
   const c0 = new THREE.Vector3(...CENTER), w = new Float32Array(8);
   for (let i = 0; i < list.length;) { // a few at a time: the page goes on in between

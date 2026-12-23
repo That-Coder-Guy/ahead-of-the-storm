@@ -1,163 +1,165 @@
-// The cab around the driver: pillars, door frames, doors, headliner, visors, rear wall, floor, seat, belts, pedals.
-import { windshieldPoint } from '../core/dims.js';
-import { grid, facing, fillet, roundRect, plate, roundBox, sweep, tube, lathe, loft, at, lerp, clamp, ss, circle } from './cockpit-geo.js';
+// The greenhouse from inside: pillar covers and seals round the side windows, headliner, visors, grab handle, belt anchors, rear panel, interior mirror housing.
+import { MIRROR, REAR_WINDOW, SIDE_GLASS_Z, SIDE_WINDOW, sideGlassX, sideSkinX, table, windshieldPoint } from '../core/dims.js';
+import { cabBackZ } from '../core/body-lines.js';
+import { grid, cells, facing, fillet, roundRect, plate, roundBox, sweep, tube, curve, lathe, loft, at, lerp, clamp, ss, circle, warp, outward } from './cockpit-geo.js';
 import { PAL } from './cockpit-palette.js';
+import { MIRRORS, insideOutline } from './cockpit-mirror.js';
 
-/** Lateral position (|x|) of the side-glass plane at height y: it contains the windshield's side edges. */
-export const sideX = y => 0.80 - 0.135 * (y - 1.115) / 0.66;
-/** Side window opening, [z, y] corners: front bottom, front top, rear top, rear bottom. */
-export const SIDE_WINDOW = [[-0.798, 1.100], [-0.312, 1.672], [0.355, 1.684], [0.430, 1.100]];
-/** Rear window: centre z, half width, y range */
-export const REAR_WINDOW = { z: 0.69, hw: 0.555, y0: 1.190, y1: 1.700, r: 0.055 };
+const MIRRORED = at(0, 0, 0, 0, 0, 0, [-1, 1, 1]), both = (B, g, m) => { B.add(g, m); B.add(g, m, MIRRORED); };
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** Inner face of the panel behind the seat */
+export const rearZ = y => cabBackZ(y) - 0.030;
+const HEAD_X = 0.665, HEADER_Z = 0.172;
+const headFront = x => { const p = windshieldPoint(clamp(x / 1.38 + 0.5), 1); return [p[0], p[1] - 0.004, p[2] + 0.006]; };
+/** Headliner: straight from the top of the glass up to 1.752 over the seat, crowned across */
+export function linerY(x, z) {
+  const f = headFront(x), t = clamp((z - f[2]) / 0.50), k = t - 0.10 * ss(0.5, 1, t) * (1 - t) * 2; return lerp(f[1], 1.752 - 0.042 * Math.pow(Math.min(1.1, Math.abs(x) / HEAD_X), 3), k);
+}
+/** Outline of the side window [z, y] with its bends as curves: up the pillar, over the big arc, along the roof, down the back */
+const ARCH = curve(SIDE_WINDOW.slice(0, 9).map(([z, y]) => [z, y, 0]), 44).map(([z, y]) => [z, y]);
+const BACK_EDGE = SIDE_WINDOW.slice(9).map(([z, y], i) => [z, y, [0.40, 0.045, 0.09, 0.05, 0.014][i]]);
 
-const both = (B, g, m) => { B.add(g, m); B.add(g, m, at(0, 0, 0, 0, 0, 0, [-1, 1, 1])); };
+/** Where the cover of the back pillar is: x for a point beside the rear window, right side; sides() fills it in */
+let pillarX;
 
 export function buildCab(B) {
-  pillars(B); doors(B); roof(B); rear(B); floor(B); seat(B); belts(B); pedals(B);
+  sides(B); seals(B); ceiling(B); visors(B); handle(B); anchors(B); rearPanel(B); interiorMirror(B);
 }
 
-/** Ring sweep along a path in the side plane. path: [z,y][]; section: [outward from the window, toward the cabin][] */
-function sideRail(path, section) {
-  const n = path.length; const rings = path.map((p, i) => {
-    const a = path[Math.max(0, i - 1)], b = path[Math.min(n - 1, i + 1)]; let tz = b[0] - a[0], ty = b[1] - a[1]; const l = Math.hypot(tz, ty); tz /= l; ty /= l; const mz = -ty, my = tz; // left normal; path runs front-bottom → top → rear-bottom so this points away from the opening
-    return section.map(([o, c]) => { const y = p[1] + my * o; return [sideX(y) - c, y, p[0] + mz * o]; });
+/** One smooth cover per side, all round the window except the sill: along the windshield, over the window, down the back pillar to the rear panel.
+    Across, it is a side face and a front face with a broad roll between them, and small radii where it dives under the seals and the headliner. */
+function sides(B) {
+  const path = fillet([[-0.955, 1.050], ...ARCH, ...BACK_EDGE.slice(0, 4), [0.186, 1.165, 0.03], [0.234, 1.138, 0.02], [0.236, 1.060]], { closed: false, seg: 5, step: 0.030 }), n = path.length;
+  const E = path.map(([z, y], i) => [sideGlassX(Math.max(y, 1.144)) - 0.013 - (z > 0.1 ? 0.030 * ss(1.20, 1.10, y) : 0), y, z]);
+  // its other edge: the windshield, the headliner, the corner of the roof, the frame of the rear window
+  const back = y => [sideSkinX(y) - 0.068, y, rearZ(y) + 0.012], edge = [];
+  for (let i = 0; i <= 60; i++) { const p = windshieldPoint(0.9974, lerp(-0.36, 0.995, i / 60)); edge.push([p[0] - 0.001, p[1], p[2] + 0.002]); } // it laps over the black border, of which only a thin line shows
+  for (let i = 0; i <= 40; i++) { const z = lerp(-0.474, 0.150, i / 40), x = lerp(0.685, 0.652, ss(-0.500, -0.330, z)); edge.push([x, linerY(x, z) - 0.001, z]); }
+  edge.push([0.655, 1.7045, 0.185], [0.663, 1.703, 0.225], [0.674, 1.700, 0.262], [0.685, 1.691, 0.301], [0.689, 1.670, 0.311]); for (let i = 0; i <= 30; i++) edge.push(back(lerp(1.64, 1.04, i / 30)));
+  const len = [0]; for (let i = 1; i < edge.length; i++) len.push(len[i - 1] + Math.hypot(...sub(edge[i], edge[i - 1]))); const onEdge = s => { let i = 1; while (i < len.length - 1 && len[i] < s) i++; const t = clamp((s - len[i - 1]) / (len[i] - len[i - 1])); return edge[i].map((c, k) => lerp(edge[i - 1][k], c, t)); };
+  // straight across from every point of the window's edge; then evened out, so that the corners open like a fan
+  const T = E.map((_, i) => unit(sub(E[Math.min(n - 1, i + 1)], E[Math.max(0, i - 1)]))); let S = [], from = 0; for (let i = 0; i < n; i++) { let s = from; while (s < len[len.length - 1] && dot(sub(onEdge(s), E[i]), T[i]) < 0) s += 0.004; S.push(from = s); }
+  for (let k = 0; k < 14; k++) S = S.map((s, i) => (i && i < n - 1 ? (S[i - 1] + 2 * s + S[i + 1]) / 4 : s));
+  const rings = E.map((e, i) => {
+    const o = onEdge(S[i]), d = sub(o, e), L = Math.hypot(...d), a = unit(d); let nn = unit(cross(a, T[i])); if (dot(nn, sub([0, 1.35, -0.2], e)) < 0) nn = nn.map(x => -x);
+    const [, y, z] = e, roof = ss(-0.50, -0.34, z) * ss(1.56, 1.66, y), rear = ss(0.10, 0.17, z) * (1 - roof * 0.5), H = lerp(lerp(0.0300, 0.0100, roof), 0.013, rear), k = lerp(0.54, 0.50, roof), under = lerp(-0.0005, -0.030, Math.max(roof, rear)); // at the windshield it ends on the glass
+    return fillet([[-0.001, -0.022], [0, 0.0045, 0.0045], [k * L, H, lerp(0.30, 0.7, roof) * L], [L - 0.001, 0.0035, 0.006], [L + 0.001, under]], { closed: false, seg: 5 }).map(([p, q]) => { const s = clamp(p / L), h = q + 0.0022 * Math.sin(Math.PI * s); return [0, 1, 2].map(c => e[c] + a[c] * p + nn[c] * h); });
   });
-  return loft(rings);
+  const post = path.map((p, i) => [p, rings[i]]).filter(([[z, y]]) => z > 0.12 && y > 1.2 && y < 1.66).map(([[, y], r]) => [y, table(r.map(p => [p[2], p[0]]))]).reverse();
+  pillarX = (z, y) => { let i = 1; while (i < post.length - 1 && post[i][0] < y) i++; const [a, b] = [post[i - 1], post[i]]; return lerp(a[1](z), b[1](z), (y - a[0]) / (b[0] - a[0])); };
+  both(B, facing(grid(rings[0].length - 1, n - 1, (u, v, i, j) => rings[j][i]), [0, 1.35, -0.2]), PAL.trim);
+  // lower part of the back pillar, beside the seat
+  both(B, facing(grid(12, 10, (u, v, i) => { const y = lerp(0.47, 1.10, v), r = [0.016, 0.004, 0][i] ?? 0; return [lerp(0.850, 0.800, ss(0, 1, u)) + r, y, [0.232, 0.234, 0.238][i] ?? lerp(0.238, 0.345, (i - 2) / 10)]; }), [0, 0.8, -0.3]), PAL.trim);
+  // closing pieces: under the corner of the roof, and where window, door and pillar meet
+  const under = [[0.600, 1.748], [0.640, 1.743], [0.660, 1.735], [0.680, 1.722], [0.690, 1.708], [0.700, 1.690], [0.708, 1.670], [0.7125, 1.655]]; // a centimetre under the skin, all along
+  for (const [deep, pal] of [[[[0.130, 0], [0.225, 0]], PAL.recess], [[[0.225, 0], [0.290, 0], [0.310, 0.010], [0.322, 0.018]], PAL.trim]]) both(B, facing(grid(under.length - 1, deep.length - 1, (u, v, i, j) => { const [z, d] = deep[j]; return [under[i][0] - d, under[i][1] - d, z]; }), [0, 1.2, 0.2]), pal);
+  both(B, facing(grid(1, 3, (u, v) => { const y = lerp(1.110, 1.225, v); return [sideGlassX(y) - 0.006, y, lerp(0.176, 0.262, u)]; }), [0, 1.2, 0.2]), PAL.seal);
+  // dark shell behind doors, pillars and kick panels, so no daylight shows through joints
+  both(B, facing(grid(16, 6, (u, v) => { const y = lerp(0.44, 1.150, v); return [Math.min(0.872, sideSkinX(y) - 0.04), y, lerp(-1.13, 0.36, u)]; }), [0, 0.8, -0.2]), PAL.recess); // and none falls through: this one casts a shadow
 }
 
-function pillars(B) {
-  // A-pillar cover, from the windshield seal back to the door frame. +x side; mirrored for the other
-  const sec = fillet([[0.022, -0.012, 0.005], [0.030, 0.010, 0.014], [0.026, 0.036, 0.016], [0.004, 0.056, 0.006], [-0.022, 0.056], [-0.036, 0.0], [-0.012, -0.022]], { seg: 5 });
-  const rings = []; for (let i = 0; i <= 28; i++) { const v = lerp(-0.12, 1.07, i / 28), w = windshieldPoint(1, v), room = lerp(SIDE_WINDOW[0][0], SIDE_WINDOW[1][0], (w[1] - 1.1) / 0.572) - 0.062 - w[2]; const fat = 1 + 0.5 * ss(0.8, 1, v); rings.push(sec.map(([dx, dz]) => [w[0] - dx * fat, w[1], w[2] + (dz > 0 ? dz * room / 0.056 : dz)])); }
-  both(B, loft(rings), PAL.trimLight);
-  // assist handle on the passenger pillar
-  const hp = [0.16, 0.22, 0.32, 0.55, 0.62, 0.68].map((v, i) => { const w = windshieldPoint(1, v); const off = [0.022, 0.056, 0.066, 0.066, 0.056, 0.022][i]; return [w[0] - off, w[1], w[2] + 0.022]; });
-  B.add(tube(hp, 0.0095, { n: 30, m: 10 }), PAL.trimDark);
-  // black gasket along the foot and the head of the windshield (the pillar covers hide it at the sides)
-  for (const [v, k] of [[0, 1], [1, -1]]) B.add(facing(grid(40, 3, (u, w, i, j) => { const p = windshieldPoint(lerp(0.004, 0.996, u), v), a = [0, 0.003, 0.013, 0.016][j], up = j === 1 || j === 2 ? 1 : 0; return [p[0], p[1] + k * a * 0.74 - 0.003 * up, p[2] + k * a * 0.67 + 0.004 * up]; }), [0, 1.4, 1]), PAL.rubber);
-  // door frame in body colour with weatherstrip and glass run
-  const path = fillet([[SIDE_WINDOW[0][0] - 0.018, SIDE_WINDOW[0][1] - 0.02], [...SIDE_WINDOW[1], 0.05], [...SIDE_WINDOW[2], 0.05], [SIDE_WINDOW[3][0] + 0.003, SIDE_WINDOW[3][1] - 0.02]], { closed: false, seg: 9, step: 0.03 });
-  both(B, sideRail(path, fillet([[0.004, -0.016], [0.004, 0.010, 0.005], [0.038, 0.014, 0.008], [0.044, -0.018]], { seg: 4 })), PAL.paintInner);
-  both(B, sideRail(path, fillet([[0.036, 0.002], [0.037, 0.0165, 0.004], [0.049, 0.0175, 0.005], [0.054, 0.002]], { seg: 4 })), PAL.rubber);
-  both(B, sideRail(path, fillet([[-0.007, -0.012], [-0.006, 0.0035, 0.003], [0.006, 0.0075, 0.003], [0.008, -0.012]], { seg: 3 })), PAL.rubber);
-  // B-pillar cover, floor to roof, from the door seal round to the rear wall
-  // its front edge stays tucked behind the seal: straight up the back of the window, then forward round the seal's upper corner
-  const [cz, cy] = [SIDE_WINDOW[2][0] - 0.052, SIDE_WINDOW[2][1] - 0.050], bend = y => (y > cy ? cz + Math.sqrt(Math.max(0, 0.099 ** 2 - (y - cy) ** 2)) : 9);
-  const bp = facing(grid(8, 40, (u, v) => { const y = v < 0.6 ? lerp(0.48, 1.60, v / 0.6) : lerp(1.60, 1.708, (v - 0.6) / 0.4), zf = Math.min(0.478 - 0.075 * ss(1.1, 1.7, y), bend(y)), x = sideX(Math.max(y, 1.1)) - 0.008; const a = u; return [x - 0.034 * Math.sin(Math.min(1, a * 2.2) * Math.PI / 2) - 0.05 * ss(0.5, 1, a), y, lerp(zf, 0.692, a)]; }), [0, 1.1, 0.2]);
-  both(B, bp, PAL.trimLight);
+function seals(B) {
+  // Between cover and pane: the round weatherstrip of the body, a glimpse of the painted door frame, the channel the pane runs in. The line of SIDE_WINDOW is the channel's outer edge
+  const W = fillet([[...ARCH[0], 0.012], ...ARCH.slice(1), ...BACK_EDGE], { seg: 4, step: 0.06 }), n = W.length;
+  const sec = fillet([[0.008, 0.004], [0.008, -0.0130], [0.0045, -0.0205, 0.0050], [-0.0050, -0.0205, 0.0050], [-0.0050, -0.0135], [-0.0062, -0.0130], [-0.0062, -0.0035], [-0.0090, -0.0035], [-0.0100, -0.0085, 0.0016], [-0.0165, -0.0070, 0.0016], [-0.0165, 0.004]], { seg: 4 }), N = sec.length; // [away from the pane, out of the cabin]
+  const paint = sec.findIndex(([o, c]) => o === -0.0062 && c === -0.0130);
+  const rings = W.map(([z, y], i) => { const a = W[(i + n - 1) % n], b = W[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]), mz = -(b[1] - a[1]) / l, my = (b[0] - a[0]) / l; return sec.map(([o, c]) => { const Y = y + my * o; return [sideGlassX(Y) + c, Y, z + mz * o]; }); });
+  const all = outward(grid(N, n, (u, v, i, j) => rings[j][i], { closeU: true, closeV: true }));
+  const bare = (i, j) => i === paint && W[j][1] > 1.18 && W[(j + 1) % n][1] > 1.18; both(B, cells(all, N, (i, j) => !bare(i, j)), PAL.seal); both(B, cells(all, N, bare), PAL.jamb);
+  // the foot of the door mirror: a black plate in the front corner, the bar the pane runs in, and the trim piece that hides the screws from inside
+  const tri = [[-0.895, 1.144], [-0.830, 1.245], [SIDE_GLASS_Z, 1.307], [SIDE_GLASS_Z, 1.145]], inward = (g, off) => facing(warp(g, (z, y, d) => [sideGlassX(y) - off - d, y, z]), [0, 1.3, 0]);
+  both(B, inward(plate(tri, [], { depth: 0.004, bevel: 0.001, seg: 1, max: 0.04 }), 0.010), PAL.seal);
+  both(B, loft([1.140, 1.18, 1.24, 1.314].map(y => fillet([[SIDE_GLASS_Z - 0.004, 0.004], [SIDE_GLASS_Z + 0.016, 0.004], [SIDE_GLASS_Z + 0.016, -0.014, 0.004], [SIDE_GLASS_Z - 0.004, -0.016, 0.004]], { seg: 2 }).map(([z, c]) => [sideGlassX(y) + c, y, z]))), PAL.seal);
+  both(B, inward(plate(fillet([[-0.787, 1.136], [-0.787, 1.284, 0.008], [-0.800, 1.268, 0.03], [-0.832, 1.228, 0.03], [-0.884, 1.146], [-0.888, 1.136]], { seg: 4, step: 0.03 }), [], { depth: 0.014, bevel: 0.006, seg: 3, max: 0.03, bulge: (z, y) => 0.012 * ss(1.24, 1.13, y) }), 0.026), PAL.trim);
+  // round the windshield: along the foot, where the pad does not reach the glass
+  B.add(facing(grid(40, 3, (u, w, i, j) => { const p = windshieldPoint(lerp(0.004, 0.996, u), 0), a = [0, 0.003, 0.011, 0.013][j], up = j === 1 || j === 2 ? 1 : 0; return [p[0], p[1] + a * 0.63 - 0.003 * up, p[2] + a * 0.78 + 0.004 * up]; }), [0, 1.4, 1]), PAL.seal);
 }
 
-function doors(B) {
-  const Z0 = -0.925, Z1 = 0.468;
-  // inner skin: rolled sill, face, slight waist, map-pocket swell
-  const prof = fillet([[0.802, 1.092], [0.790, 1.101, 0.005], [0.766, 1.100, 0.014], [0.757, 1.00], [0.757, 0.72, 0.04], [0.752, 0.50]], { closed: false, seg: 6, step: 0.03 });
-  const sk = facing(grid(48, prof.length - 1, (u, v, i, j) => { const z = lerp(Z0, Z1, u), [x, y] = prof[j]; const edge = 0.010 * (ss(0.985, 1, u) + 1 - ss(0, 0.015, u)); return [x + edge, y - edge * 0.6, z]; }), [0, 1.3, 0]);
-  both(B, sk, PAL.door);
-  // felt wipe and glass slot
-  both(B, facing(grid(30, 1, (u, v) => [0.8015 + v * 0.018, 1.0925 - v * 0.004, lerp(Z0 + 0.10, Z1 - 0.03, u)]), [0, 3, 0]), PAL.black);
-  // outer half of the door top, painted
-  const op = fillet([[0.8155, 1.075], [0.8175, 1.0955, 0.004], [0.870, 1.094, 0.03], [0.945, 1.060, 0.05], [0.968, 0.98]], { closed: false, seg: 6 });
-  both(B, facing(grid(24, op.length - 1, (u, v, i, j) => [op[j][0], op[j][1], lerp(-0.90, 0.50, u)]), [1.2, 2.5, 0]), PAL.paintInner);
-  const RY = Math.PI / 2; // plates are built facing +Z; the left door faces +X
-  const L = (x, y, z, rx = 0) => at(-x, y, z, rx, RY, 0);
-  const put = (g, m, x, y, z, rx) => { const M = L(x, y, z, rx); B.add(g, m, M); B.add(g, m, at(0, 0, 0, 0, 0, 0, [-1, 1, 1]).multiply(M)); };
-  // in plate coordinates +X runs toward −Z (forward)
-  put(plate(fillet([[-0.36, -0.105, 0.03], [0.44, -0.105, 0.03], [0.52, 0.055, 0.05], [-0.36, 0.055, 0.03]], { step: 0.09 }), [], { depth: 0.006, bevel: 0.004, seg: 2, max: 0.09 }), PAL.doorInsert, 0.7515, 0.985, -0.04);
-  put(plate(fillet([[-0.40, -0.115, 0.03], [0.80, -0.115, 0.05], [0.80, 0.085, 0.05], [-0.40, 0.085, 0.03]], { step: 0.08 }), [], { depth: 0.03, bevel: 0.012, seg: 4, max: 0.08 }), PAL.door, 0.727, 0.645, 0.02);
-  put(roundBox(1.02, 0.012, 0.05, 0.005, { n: [10, 1, 2] }), PAL.black, 0.7415, 0.734, -0.18);
-  // armrest with pull cup
-  put(roundBox(0.40, 0.052, 0.070, 0.020, { n: [14, 2, 3], seg: 4, deform: p => [p[0], p[1] + 0.006 * Math.cos(p[0] * 7) - 0.010 * ss(0.10, 0.20, p[0]), p[2] - 0.022 * ss(0.05, 0.20, p[0])] }), PAL.door, 0.727, 0.885, 0.10);
-  put(roundBox(0.10, 0.004, 0.026, 0.0015, { n: 2 }), PAL.black, 0.716, 0.9125, 0.03);
-  // window crank
-  put(lathe([[0, -0.004], [0.021, -0.004], [0.021, 0.004], [0.017, 0.010], [0, 0.0115]], 26), PAL.trimDark, 0.7515, 0.835, -0.30);
-  put(loft([[-0.004, 0.012, 0.010, 0.006], [0.03, 0.017, 0.009, 0.005], [0.085, 0.024, 0.008, 0.0045], [0.108, 0.027, 0.009, 0.0045]].map(([x, z, w, t]) => circle(1, 12).map(([a, b]) => [x, a * w, z + b * t])), { caps: true }), PAL.chromeDull, 0.7515, 0.835, -0.30, 0.3);
-  put(lathe([[0, 0.02], [0.008, 0.020], [0.0085, 0.026], [0.012, 0.034], [0.0125, 0.046], [0.009, 0.053], [0, 0.0545]], 20), PAL.trimDark, 0.7515, 0.835 - 0.030, -0.402);
-  // latch handle in its chrome cup
-  put(plate(roundRect(0.118, 0.050, 0.014), [], { depth: 0.006, bevel: 0.003, max: 0.03 }), PAL.trimDark, 0.7485, 1.012, -0.33);
-  put(roundBox(0.092, 0.022, 0.008, 0.0038, { n: [6, 2, 1], deform: p => [p[0], p[1], p[2] + 0.006 * Math.cos(p[0] * 30)] }), PAL.chrome, 0.742, 1.012, -0.333);
-  // lock pin through the sill
-  const pin = lathe([[0, 0], [0.0036, 0], [0.0036, 0.020], [0.0060, 0.0225], [0.0062, 0.030], [0.0048, 0.0345], [0, 0.0355]], 16);
-  both(B, pin.clone().applyMatrix4(at(0.780, 1.099, 0.33, -Math.PI / 2)), PAL.trimDark);
-  // speaker grille
-  const sg = []; for (let i = -6; i <= 6; i++) { const w = 2 * Math.sqrt(Math.max(0, 0.068 ** 2 - (i * 0.0098) ** 2)); if (w > 0.03) sg.push(roundRect(w, 0.0052, 0.0024, 0, i * 0.0098, 2)); }
-  put(plate(Array.from({ length: 40 }, (_, i) => [Math.cos(i / 40 * 6.28318) * 0.082, Math.sin(i / 40 * 6.28318) * 0.082]), sg, { depth: 0.008, bevel: 0.0014, seg: 1, max: 0.08 }), PAL.trimDark, 0.721, 0.640, -0.56);
-}
+const VISOR = { x: 0.360, z: -0.402, tilt: 0.105, roll: 0.064, drop: 0.0155 }; // it leans with the liner, both ways
+const place = (M, p) => { const e = M.elements; return [0, 1, 2].map(k => e[k] * p[0] + e[k + 4] * p[1] + e[k + 8] * p[2] + e[k + 12]); };
+/** Profile of the rear header panel, front to back [z, y]: a lip under the headliner, the flat with the lamp, a hollow, the roll above the window */
+const HEADER = fillet([[HEADER_Z - 0.001, 1.757], [HEADER_Z - 0.001, 1.7455, 0.004], [0.252, 1.7385, 0.016], [0.263, 1.7245, 0.010], [0.284, 1.7225, 0.013], [0.304, 1.7030, 0.013], [REAR_WINDOW.z1 - 0.018, REAR_WINDOW.y1 + 0.004]], { closed: false, seg: 5 });
+const headerY = (x, y, z) => y - 0.042 * Math.pow(Math.abs(x) / HEAD_X, 3) * (1 - 0.75 * clamp((z - HEADER_Z) / 0.13)), roofLine = table(HEADER.slice(3));
 
-function roof(B) {
-  const HL = (x, z) => 1.772 - 0.072 * Math.pow(Math.abs(x) / 0.672, 4) - 0.022 * ss(0.45, 0.69, z) - 0.006 * (1 - ss(-0.36, -0.1, z));
-  const zf = x => windshieldPoint(x / 0.665 * 0.5 + 0.5, 1)[2] + 0.030;
-  B.add(facing(grid(36, 24, (u, v) => { const x = lerp(-0.672, 0.672, u), z = lerp(zf(x), 0.70, v); return [x, HL(x, z), z]; }), [0, 0, 0]), PAL.headliner);
-  // header rail across the top of the windshield
-  const hs = fillet([[-0.004, 0.012], [-0.006, -0.010, 0.006], [0.030, -0.026, 0.012], [0.066, -0.018, 0.006], [0.068, 0.012]], { seg: 4 }); // [back, up]
-  const rings = []; for (let i = 0; i <= 40; i++) { const u = lerp(-0.0, 1.0, i / 40), p = windshieldPoint(u, 0.985); rings.push(hs.map(([b, y]) => [p[0], p[1] + y - 0.002, p[2] + b])); }
-  B.add(loft(rings), PAL.trimLight);
-  // sun visors, folded up
+function ceiling(B) {
+  // one moulded shell, let in a little where the visors rest
+  const rest = (x, z) => 0.007 * ss(0.255, 0.195, Math.abs(Math.abs(x) - VISOR.x)) * ss(0.125, 0.080, Math.abs(z - VISOR.z));
+  B.add(facing(grid(56, 34, (u, v) => { const k = u * 2 - 1, f = headFront(k * 0.69), z = lerp(f[2], HEADER_Z + 0.010, v), x = lerp(f[0], k * 0.672, Math.min(1, v * 4)); return [x, linerY(x, z) + rest(x, z), z]; }), [0, 0, 0]), PAL.headliner);
+  // rear header: one smooth panel from the headliner round to the head of the window, with a joint at each corner cap
+  const across = [...Array.from({ length: 13 }, (_, i) => 0.520 * i / 12), 0.543, 0.566, 0.590, 0.615, 0.640, 0.665, 0.690, 0.708].flatMap(x => (x ? [-x, x] : [0])).sort((a, b) => a - b);
+  B.add(facing(grid(across.length - 1, HEADER.length - 1, (u, v, i, j) => { const x = across[i], [z, y] = HEADER[j]; return [x, headerY(x, y, z), z]; }), [0, 1.2, -0.2]), PAL.trim);
+  // the joint: over the header, then down the panel behind the seat to the rubber of the window
+  const joint = HEADER.map(([z, y], i) => { const a = HEADER[Math.max(1, i) - 1], b = HEADER[Math.min(HEADER.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.0004; return [z + (b[1] - a[1]) / l, headerY(0.520, y, z) - (b[0] - a[0]) / l]; }).slice(1).filter(([z, y]) => z < rearZ(y) - 0.0004);
+  { const [, y] = joint[joint.length - 1]; for (let i = 0; i <= 9; i++) { const Y = lerp(y, REAR_WINDOW.y1 + 0.0045, i / 9), t = clamp((REAR_WINDOW.y1 + 0.011 - Y) / 0.007); joint.push([rearZ(Y) - 0.0004 + 0.007 * (1 - Math.sqrt(1 - t * t)), Y]); } }
   for (const s of [-1, 1]) {
-    B.add(plate(roundRect(0.395, 0.150, 0.030, 0, 0, 6, 0.03), [], { depth: 0.015, bevel: 0.0065, seg: 4, max: 0.05, back: true, bulge: (x, y) => 0.002 * Math.cos(y * 18) }), PAL.visor, at(s * 0.375, 1.731, -0.205, Math.PI / 2 - 0.10));
-    B.add(tube([[s * 0.60, 1.744, -0.292], [s * 0.57, 1.736, -0.283], [s * 0.18, 1.736, -0.283], [s * 0.155, 1.750, -0.285]], 0.0038, { n: 24, m: 8 }), PAL.chromeDull);
-    B.add(lathe([[0, 0], [0.018, 0], [0.018, 0.004], [0.010, 0.010], [0, 0.011]], 20), PAL.trimLight, at(s * 0.600, 1.758, -0.292, Math.PI / 2));
+    B.add(sweep(joint.map(([z, y]) => [s * 0.520, y, z]), circle(0.0007, 6), { up: [1, 0, 0] }), PAL.joint);
+    // coat hook: a broad flat tongue off the roll, turned up at its tip, a screw in its foot
+    B.add(sweep(curve([[s * 0.37, 1.7185, 0.292], [s * 0.37, 1.7100, 0.283], [s * 0.37, 1.7020, 0.266], [s * 0.37, 1.7020, 0.250], [s * 0.37, 1.7115, 0.241]], 14), t => circle(lerp(0.013, 0.0085, t * t), 12, lerp(0.0050, 0.0034, t)), { up: [0, 1, 0] }), PAL.trimFine);
+    B.add(plate(roundRect(0.030, 0.024, 0.008), [], { depth: 0.008, bevel: 0.003, seg: 2 }), PAL.trimFine, at(s * 0.37, 1.7065, 0.2985, 0.75, Math.PI)); B.add(lathe([[0, 0], [0.0038, 0], [0.0038, 0.0008], [0, 0.0012]], 10), PAL.steel, at(s * 0.37, 1.7063, 0.2978, 0.75, Math.PI));
   }
-  // dome lamp
-  B.add(plate(roundRect(0.115, 0.062, 0.012), [], { depth: 0.012, bevel: 0.004, max: 0.03 }), { ...PAL.trimLight, c: [0.42, 0.40, 0.35] }, at(0, 1.760, 0.12, Math.PI / 2));
-  B.add(plate(roundRect(0.080, 0.044, 0.008), [], { depth: 0.006, bevel: 0.003, max: 0.03 }), { c: [0.55, 0.54, 0.50], r: 0.25, l: 4, s: 0, d: 0 }, at(0, 1.755, 0.12, Math.PI / 2));
+  // dome lamp: milky in the middle, a clear ribbed reading lens each side, all in a thin black frame
+  const L = at(0, roofLine(0.212) - 0.0050, 0.212, Math.PI / 2 + 0.085), put = (g, m, x = 0, z = 0) => B.add(g, m, L.clone().multiply(at(x, 0, z)));
+  put(plate(roundRect(0.136, 0.052, 0.005), [0, -1, 1].map(k => roundRect(k ? 0.027 : 0.060, 0.042, 0.002, k * 0.0485, 0, 2)), { depth: 0.006, bevel: 0.0012, max: 0.05 }), PAL.recess);
+  put(plate(roundRect(0.064, 0.046, 0.002, 0, 0, 2), [], { depth: 0.004, bevel: 0.001, seg: 1, max: 0.012, bulge: (x, y) => 0.0024 * (1 - (x / 0.032) ** 2) * (1 - (y / 0.023) ** 2) }), PAL.domeLens, 0, -0.0026);
+  for (const k of [-1, 1]) put(facing(grid(1, 40, (u, v) => [(u - 0.5) * 0.029, (v - 0.5) * 0.045, 0.0008 * Math.cos(v * 20 * Math.PI)]), [0, 0, 9]), PAL.readLens, k * 0.0485, -0.0030);
 }
 
-function rear(B) {
-  const W = REAR_WINDOW, yc = (W.y0 + W.y1) / 2, h = W.y1 - W.y0;
-  B.add(plate(fillet([[-0.76, 0.47, 0.02], [0.76, 0.47, 0.02], [0.755, 1.10], [0.690, 1.775, 0.05], [-0.690, 1.775, 0.05], [-0.755, 1.10]], { step: 0.12, seg: 3 }), [roundRect(W.hw * 2, h, W.r, 0, yc, 6, 0.10)], { depth: 0.03, bevel: 0.006, max: 0.11 }), PAL.trimLight, at(0, 0, W.z, 0, Math.PI));
-  const ring = roundRect(W.hw * 2 - 0.004, h - 0.004, W.r, 0, yc, 8, 0.05).map(p => [p[0], p[1], W.z + 0.004]);
-  B.add(sweep(ring, circle(0.0085, 8), { closed: true, up: [0, 0, 1] }), PAL.rubber);
-}
-
-function floor(B) {
-  const y = (x, z) => { const hump = 0.150 * Math.exp(-Math.pow(Math.abs(x) / 0.20, 3)) * (1 - 0.3 * ss(-0.2, 0.3, z)); const toe = 0.30 * Math.pow(clamp((-0.68 - z) / 0.32), 1.1); return 0.470 + Math.max(hump, toe) + 0.004 * Math.sin(x * 26) * Math.sin(z * 21) * 0.4; };
-  B.add(facing(grid(48, 44, (u, v) => { const x = lerp(-0.77, 0.77, u), z = lerp(-1.005, 0.70, v); return [x, y(x, z), z]; }), [0, 2, 0]), PAL.floor);
-  B.add(facing(grid(20, 10, (u, v) => [lerp(-0.80, 0.80, u), lerp(0.70, 1.04, v), -1.0]), [0, 0.9, 0]), PAL.gap);
-  // dark inner shell behind the door skins and kick panels, so no daylight shows through joints
-  for (const s of [-1, 1]) B.add(facing(grid(14, 6, (u, v) => [s * 0.800, lerp(0.42, 1.09, v), lerp(-1.0, 0.70, u)]), [0, 0.8, -0.2]), PAL.gap);
-  // ribbed rubber mats
+/** Folded up under the roof: a cushion in cloth with a welt round it, on a rod in its outer front corner, its inner end in a clip. */
+function visors(B) {
+  const o = fillet([[-0.205, -0.085, 0.030], [0.128, -0.085, 0.045], [0.205, -0.022, 0.040], [0.205, 0.085, 0.034], [-0.205, 0.085, 0.034]], { seg: 6, step: 0.026 }), n = o.length;
+  const nrm = o.map((_, i) => { const a = o[(i + n - 1) % n], b = o[(i + 1) % n], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [-(b[1] - a[1]) / l, (b[0] - a[0]) / l]; });
+  const inset = (d, z) => o.map(([x, y], i) => [x + nrm[i][0] * d, y + nrm[i][1] * d, z]), soft = (x, y) => 0.0011 * Math.sin(x * 31 + 2.6 * Math.sin(y * 26)) * Math.sin(y * 37 + 1.3) + 0.0006 * Math.sin(x * 73 + y * 41);
+  const rings = [inset(0.010, -0.0180), inset(0.003, -0.0160), inset(0, -0.0110), inset(0.0006, -0.0060), inset(0.0028, -0.0022), inset(0.0056, -0.0014), inset(0.0078, -0.0034), inset(0.0092, -0.0036), inset(0.0112, -0.0014), inset(0.0170, 0.0000), inset(0.0180, 0.0000)];
+  const face = plate(inset(0.0172, 0), [], { depth: 0.002, bevel: 0.0003, seg: 1, max: 0.024, bulge: (x, y) => { const k = (1 - Math.pow(Math.min(1, Math.abs(x) / 0.19), 4)) * (1 - Math.pow(Math.min(1, y / 0.068), 2)); return 0.0001 + k * 0.0026 + soft(x, y) * Math.min(1, k * 2); } });
   for (const s of [-1, 1]) {
-    const m = roundBox(0.44, 0.40, 0.010, 0.004, { n: [44, 3, 1], seg: 1, deform: p => { const X = s * 0.46 + p[0], Z = -0.47 - p[1]; const rib = 0.0025 * (Math.abs((p[0] * 60) % 1) < 0.5 ? 1 : 0) * (Math.abs(p[0]) < 0.19 && Math.abs(p[1]) < 0.17 ? 1 : 0); return [X, y(X, Z) + 0.008 + p[2] * 0.6 + rib * (p[2] > 0 ? 1 : 0), Z]; } });
-    B.add(m, PAL.rubber);
+    const y = linerY(VISOR.x, VISOR.z) - VISOR.drop, M = at(s * VISOR.x, y, VISOR.z, 0, 0, -s * VISOR.roll, [s, 1, 1]).multiply(at(0, 0, 0, Math.PI / 2 - VISOR.tilt)), put = (g, m, ...p) => B.add(g, m, p.length ? M.clone().multiply(at(...p)) : M);
+    put(facing(grid(n, rings.length - 1, (u, v, i, j) => rings[j][i], { closeU: true }), [0, 0, 1]), PAL.visor); put(face, PAL.visor);
+    put(plate(roundRect(0.026, 0.015, 0.001, 0, 0, 1), [], { depth: 0.0010, bevel: 0.0003, seg: 1 }), PAL.label, -0.166, 0.052, 0.0022);
+    // rod and its two-screw bracket in the corner by the pillar; the clip that holds the other end of the front edge
+    const K = at(s * 0.624, linerY(0.624, -0.452) - 0.0045, -0.452, 0, 0, -s * 0.16, [s, 1, 1]).multiply(at(0, 0, 0, Math.PI / 2 - 0.10));
+    B.add(plate(roundRect(0.036, 0.050, 0.009), [], { depth: 0.012, bevel: 0.003, max: 0.03 }), PAL.trimFine, K); for (const k of [-1, 1]) B.add(lathe([[0, 0], [0.0040, 0], [0.0036, 0.0012], [0, 0.0016]], 12), PAL.steel, K.clone().multiply(at(0.006, k * 0.0155, 0)));
+    B.add(tube([place(K, [-0.004, 0, -0.004]), place(K, [-0.006, 0, 0.007]), place(K, [-0.018, -0.003, 0.0085]), ...[[0.196, -0.054, -0.009], [0.150, -0.056, -0.009]].map(p => place(M, p))], 0.0048, { n: 18, m: 10 }), PAL.trimFine);
+    put(roundBox(0.014, 0.024, 0.018, 0.004, { n: 2 }), PAL.trimFine, -0.214, -0.062, -0.010); put(roundBox(0.022, 0.007, 0.008, 0.003, { n: 1 }), PAL.trimFine, -0.206, -0.076, -0.0065);
   }
 }
 
-function seat(B) {
-  // three-across bench: vinyl shell with raised pleated cloth panels
-  const pleat = (x, w, k) => 0.0045 * Math.pow(Math.abs(Math.cos(x / w * Math.PI * k)), 0.35);
-  const cushion = (cx, w, k) => {
-    B.add(roundBox(w - 0.006, 0.170, 0.58, 0.055, { n: [10, 3, 14], seg: 5, deform: p => { const e = Math.abs(p[0]) / (w / 2); return [cx + p[0], 0.730 + p[1] + (p[1] > 0 ? 0.020 * ss(0.55, 0.95, e) - 0.020 * Math.exp(-(((p[2] - 0.06) / 0.22) ** 2)) * (1 - e * e) : 0) - 0.05 * (p[2] / 0.58), -0.005 + p[2]]; } }), PAL.seatVinyl);
-    B.add(roundBox(w * 0.76, 0.030, 0.50, 0.013, { n: [44, 1, 7], seg: 2, deform: p => { const e = Math.abs(p[0]) / (w / 2); return [cx + p[0], 0.806 + p[1] + (p[1] > 0 ? pleat(p[0], w * 0.76, k) : 0) + 0.014 * ss(0.55, 0.95, e) - 0.020 * Math.exp(-(((p[2] - 0.06) / 0.22) ** 2)) * (1 - e * e) - 0.05 * (p[2] / 0.58), -0.012 + p[2]]; } }), PAL.cloth);
-  };
-  const lean = 0.30, base = [0.815, 0.235];
-  const back = (cx, w, k, H) => {
-    const P = (x, a, d) => { const h = a; return [cx + x, base[0] + h * Math.cos(lean) + d * Math.sin(lean), base[1] + h * Math.sin(lean) - d * Math.cos(lean)]; }; // a: up the backrest, d: toward the driver
-    B.add(roundBox(w - 0.006, H, 0.135, 0.050, { n: [10, 14, 3], seg: 5, deform: p => { const e = Math.abs(p[0]) / (w / 2); return P(p[0] * (1 - 0.06 * ss(0.3, 0.5, p[1] / H)), p[1] + H / 2 - 0.03, p[2] + (p[2] > 0 ? 0.018 * ss(0.55, 0.95, e) : 0)); } }), PAL.seatVinyl);
-    B.add(roundBox(w * 0.76, H * 0.80, 0.030, 0.013, { n: [44, 7, 1], seg: 2, deform: p => { const e = Math.abs(p[0]) / (w / 2); return P(p[0], p[1] + H * 0.47 - 0.02, 0.062 + p[2] + (p[2] > 0 ? pleat(p[0], w * 0.76, k) : 0) + 0.012 * ss(0.55, 0.95, e) + 0.008 * Math.sin((p[1] / H + 0.5) * 3.14)); } }), PAL.cloth);
-  };
-  for (const [cx, w, k, H] of [[-0.415, 0.52, 7, 0.60], [0.0, 0.305, 4, 0.545], [0.415, 0.52, 7, 0.60]]) { cushion(cx, w, k); back(cx, w, k, H); }
-  // head restraints on twin posts
-  for (const s of [-1, 1]) {
-    B.add(roundBox(0.250, 0.125, 0.085, 0.036, { n: [8, 4, 3], seg: 5, deform: p => [s * 0.415 + p[0], 1.470 + p[1] * 1 + 0.02 * p[2], 0.408 + p[2] + p[1] * 0.24 + 1.4 * p[0] * p[0]] }), PAL.seatVinyl);
-    for (const q of [-1, 1]) B.add(tube([[s * 0.415 + q * 0.055, 1.36, 0.392], [s * 0.415 + q * 0.055, 1.44, 0.412]], 0.0055, { n: 3, m: 10 }), PAL.chromeDull);
-  }
+/** On the passenger's pillar only: an oval grip, broad and flat at the top where a cap hides its bolt, curling back into the pillar below. */
+function handle(B) {
+  const N0 = [-0.90, -0.18, 0.40], p = [[0.700, -0.018], [0.662, 0.004], [0.600, 0.022], [0.500, 0.037], [0.390, 0.045], [0.300, 0.044], [0.245, 0.036], [0.216, 0.020], [0.211, 0.000], [0.224, -0.030]].map(([v, off]) => { const w = windshieldPoint(1, v); return [w[0] + 0.006 + N0[0] * (off + 0.022), w[1] + N0[1] * off, w[2] + 0.050 + N0[2] * (off + 0.022)]; });
+  const wide = table([[0, 0.024], [0.3, 0.0215], [0.55, 0.0180], [0.8, 0.0165], [1, 0.014]]), thick = table([[0, 0.012], [0.25, 0.0095], [0.6, 0.0100], [0.85, 0.0105], [1, 0.010]]), P = curve(p, 40);
+  const sec = t => circle(1, 22).map(([a, b]) => [Math.sign(a) * Math.pow(Math.abs(a), 0.72) * wide(t), Math.sign(b) * Math.pow(Math.abs(b), 0.80) * thick(t)]);
+  B.add(sweep(P, sec, { up: N0, twist: true }), PAL.trimFine);
+  const i = 9, T = unit(sub(P[i + 1], P[i - 1])), X = unit(cross(T, N0)), N = unit(cross(X, T)), cap = (w, h, e, m) => { const g = plate(roundRect(w, h, 0.007 * w / 0.021), [], { depth: 0.004, bevel: 0.001, seg: 2 }); B.add(warp(g, (x, y, z) => [0, 1, 2].map(k => P[i][k] + X[k] * x + T[k] * y + N[k] * (0.0104 + z + e - 11 * x * x))), m); };
+  cap(0.0225, 0.0315, 0.0000, PAL.gap); cap(0.0205, 0.0295, 0.0006, PAL.trimFine);
 }
 
-function belts(B) {
-  const strap = (pts, up) => sweep(pts, fillet([[-0.0235, -0.0006], [0.0235, -0.0006], [0.0235, 0.0006], [-0.0235, 0.0006]], { seg: 1 }), { up });
-  for (const s of [-1, 1]) {
-    B.add(strap([[s * 0.688, 1.500, 0.545], [s * 0.690, 1.30, 0.540], [s * 0.694, 1.05, 0.535], [s * 0.700, 0.80, 0.530], [s * 0.705, 0.60, 0.525]], [1, 0, 0]), PAL.belt);
-    B.add(roundBox(0.012, 0.050, 0.070, 0.005, { n: 2 }), PAL.trimLight, at(s * 0.690, 1.515, 0.545));
-    B.add(plate(roundRect(0.056, 0.060, 0.008), [roundRect(0.046, 0.010, 0.002, 0, 0.014, 2)], { depth: 0.003, bevel: 0.0008, max: 0.03, back: true }), PAL.chromeDull, at(s * 0.682, 0.92, 0.532, 0, -s * Math.PI / 2));
-    B.add(roundBox(0.034, 0.075, 0.020, 0.005, { n: 2 }), PAL.trimDark, at(s * 0.155, 0.850, 0.200, -0.5));
-  }
+/** Upper belt anchors: a slotted rail let into the back pillar, the slide on it that sets the height, and its release button. */
+function anchors(B) {
+  const K = at(0.728, 1.480, 0.270, 0, 0, 0.33), on = (g, m, ...p) => both(B, g.clone().applyMatrix4(K.clone().multiply(at(...p))), m);
+  const rail = (g, m, off) => both(B, facing(warp(g, (a, b, c) => { const z = 0.270 + a, y = 1.516 + b, x = pillarX(z, y), n = unit([-1, (pillarX(z, y + 0.004) - x) / 0.004, (pillarX(z + 0.004, y) - x) / 0.004]); return [x, y, z].map((q, i) => q + n[i] * (c + off)); }), [0, 1.5, 0]), m); // it follows the curve of the cover
+  rail(plate(roundRect(0.038, 0.186, 0.015), [roundRect(0.014, 0.160, 0.0068)], { depth: 0.007, bevel: 0.0025, max: 0.04 }), PAL.trimFine, 0.0045); rail(plate(roundRect(0.020, 0.166, 0.008), [], { depth: 0.001, bevel: 0.0003, seg: 1, max: 0.04 }), PAL.gap, 0.0022);
+  on(roundBox(0.040, 0.070, 0.086, 0.011, { n: [1, 3, 3], deform: ([x, y, z]) => [x - (x < 0 ? 0.004 * (1 - (z / 0.043) ** 2) : 0), y, z * (1 - 1.6 * y)] }), PAL.trimFine, 0.010, 0.002, 0);
+  on(roundBox(0.006, 0.013, 0.026, 0.0025, { n: 1 }), PAL.charcoal, -0.0135, 0.016, 0); on(roundBox(0.010, 0.004, 0.056, 0.0018, { n: 1 }), PAL.gap, -0.002, -0.0330, 0);
 }
 
-function pedals(B) {
-  const ped = (x, y, z, w, h, tilt) => {
-    const M = at(x, y, z, tilt); B.add(roundBox(w, h, 0.012, 0.005, { n: 3 }), PAL.rubber, M);
-    for (let i = 0; i < 5; i++) B.add(roundBox(w * 0.82, h * 0.07, 0.004, 0.0015, { n: 2, seg: 1 }), PAL.rubber, M.clone().multiply(at(0, (i - 2) * h * 0.17, 0.0065)));
-    B.add(tube([[x, y + h * 0.3, z - 0.01], [x, y + 0.13, z - 0.05], [x, y + 0.30, z - 0.09]], 0.006, { n: 10, m: 8 }), PAL.gap);
-  };
-  ped(-0.425, 0.640, -0.735, 0.115, 0.062, -0.55); ped(-0.262, 0.605, -0.765, 0.055, 0.130, -0.75); ped(-0.690, 0.625, -0.800, 0.062, 0.050, -0.5);
+function rearPanel(B) {
+  const W = REAR_WINDOW, trap = (e, r = W.r) => fillet([[-W.half0 - e, W.y0 - e, r], [W.half0 + e, W.y0 - e, r], [W.half1 + e, W.y1 + e, r], [-W.half1 - e, W.y1 + e, r]], { seg: 7, step: 0.08 });
+  const out = [[0.80, 0.46], [0.86, 0.80], [0.855, 1.163], [0.815, 1.344], [0.760, 1.52], [0.732, 1.60], [0.719, 1.66], [0.714, 1.685], [0.710, 1.712]]; // ends behind the covers of the pillars, inside the round corner of the cab
+  B.add(facing(warp(plate([...out, ...out.map(([x, y]) => [-x, y]).reverse()], [trap(0.004)], { depth: 0.020, bevel: 0.007, seg: 3, max: 0.18 }), (x, y, z) => [x, y, rearZ(y) - z]), [0, 1.2, -1]), PAL.trim);
+  const glassZ = y => lerp(W.z0, W.z1, (y - W.y0) / (W.y1 - W.y0));
+  // rubber round the pane, standing up a little, and the black print on the glass inside it
+  B.add(facing(warp(plate(trap(0.008), [trap(-0.008, 0.036)], { depth: 0.014, bevel: 0.005, seg: 2, max: 0.25 }), (x, y, z) => [x, y, glassZ(y) - 0.014 - z]), [0, 1.45, -1]), PAL.seal);
+  B.add(facing(warp(plate(trap(-0.004), [trap(-0.030, 0.034)], { depth: 0.004, bevel: 0.0004, seg: 1, max: 0.25 }), (x, y, z) => [x, y, glassZ(y) - 0.004 - z]), [0, 1.45, -1]), PAL.border);
+}
+
+/** Shell of the interior mirror, its tab, and the short arm to a button on the windshield. */
+function interiorMirror(B) {
+  const m = MIRRORS[2], H = MIRROR.h + 0.018, ring = (e, z, k = 1) => insideOutline(MIRROR.w + 0.018, H, e).map(([x, y]) => [x * k, y * k, z]);
+  B.add(loft([ring(0.0116, -0.0020), ring(0.0112, 0.0022), ring(0.0098, 0.0040), ring(0.0070, 0.0048), ring(0.0036, 0.0036), ring(0.0010, 0.0008), ring(0, -0.0035), ring(0.0004, -0.0130), ring(0.0030, -0.0215), ring(0.0085, -0.0290), ring(0.0160, -0.0335), ring(0.0160, -0.0360, 0.62), ring(0.0160, -0.0372, 0.02)]), PAL.mirrorShell, m.M);
+  // tab for the night position
+  B.add(roundBox(0.026, 0.013, 0.007, 0.003, { n: 2, deform: ([x, y, z]) => [x * (1 + 0.10 * y / 0.0065), y, z + 0.12 * (y + 0.0065)] }), PAL.mirrorShell, m.M.clone().multiply(at(0, -H / 2 - 0.0035, -0.012)));
+  // ball joint, arm, and the hood over the button on the glass
+  const [, fy, fz] = windshieldPoint(0.5, 0.834), foot = [0, fy - 0.006, fz + 0.005], root = [0, -0.002, -0.032].map((x, i) => x + MIRROR.center[i]), dir = unit(sub(foot, root)), on = t => root.map((x, i) => x + dir[i] * t), span = Math.hypot(...sub(foot, root));
+  B.add(sweep([0, 0.18, 0.34, 0.50, 0.70, 0.88, 1].map(t => on(t * span)), t => circle(table([[0, 0.0140], [0.18, 0.0140], [0.34, 0.0115], [0.7, 0.0110], [1, 0.0120]])(t), 14), { up: [1, 0, 0] }), PAL.mirrorShell);
+  B.add(loft([[0, 0.0225, 0.026], [0.003, 0.0225, 0.026], [0.007, 0.0205, 0.024], [0.0115, 0.0160, 0.019], [0.0150, 0.0100, 0.012], [0.0162, 0.0010, 0.001]].map(([z, w, h]) => circle(w, 22, h).map(([x, y]) => [x, y + (y > 0 ? 0.004 * (1 - z / 0.016) : 0), z]))), PAL.mirrorShell, at(0, fy - 0.0008, fz + 0.0006, 0.89));
 }

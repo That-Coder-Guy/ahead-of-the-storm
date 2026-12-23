@@ -14,6 +14,7 @@ import { createAdaptive, createGpuTimer, createPacer } from './core/adaptive.js'
 import { QUALITY, createLearner, gpuName, guessQuality } from './core/quality.js';
 import { Pass } from './core/pass.js';
 import { dismiss } from './props/aside.js';
+import { askForms } from './car/cockpit-ask.js';
 export { QUALITY };
 
 // ---------------------------------------------------------------- settings
@@ -102,6 +103,10 @@ async function boot() {
     time: 0, dt: 1 / 60, frame: 0, modules: {}, SUNRISE, SUNSET,
   };
   window.__game = ctx;
+  const only = params.only !== undefined ? params.only.split(',') : null, skip = (params.skip || '').split(',');
+  const names = Object.keys(MODULES).filter(n => (!only || only.includes(n)) && !skip.includes(n) && !(params.ui === '0' && n === 'ui'));
+  // the shape of the truck takes other threads most of a second: the first thing to ask for
+  if (names.includes('cockpit')) ctx.forms = askForms(quality.detail);
   ctx.cockpit.add(ctx.truck); ctx.scene.add(ctx.truckExterior);
   ctx.storm = { rain: 0, wet: 0, wind: [0, 0], gust: 0 };
   ctx.car = createVehicle(ctx); ctx.car.reset(num('z') ?? 400);
@@ -138,8 +143,6 @@ async function boot() {
   const taken = () => { handOver = 0; ctx.car.holdSpeed = 0; }; bus.on('autopilot', taken); bus.on('reset', taken); bus.on('cruise', () => { if (handOver > 0) ctx.car.autopilot = false; taken(); });
   ctx.setMode = m => { const from = ctx.state.mode; if (m === from) return; ctx.state.mode = m; bus.emit('mode', { mode: m, from }); };
 
-  const only = params.only !== undefined ? params.only.split(',') : null, skip = (params.skip || '').split(',');
-  const names = Object.keys(MODULES).filter(n => (!only || only.includes(n)) && !skip.includes(n) && !(params.ui === '0' && n === 'ui'));
   const labels = { sky: 'Building thunderheads', ground: 'Sowing grass', road: 'Paving the highway', props: 'Stringing fence wire', cockpit: 'Assembling the truck', glass: 'Fitting the windshield', fx: 'Seeding the rain', audio: 'Tuning the engine', ui: 'Almost there' };
   // ask for every file at once: one round trip to the server instead of one per module
   const loading = Object.fromEntries(names.map(n => [n, import(MODULES[n])])); for (const n of names) loading[n].catch(() => {});
@@ -168,12 +171,12 @@ async function boot() {
     { of: 'sky', name: 'sky-', draw: () => { ctx.atmosphere.update(); ctx.pipeline.sky.render(); }, long: true },
   ];
   const drawFirst = more => { for (const d of [...first]) { const m = ctx.modules[d.of]; if (!m || (d.long && !more) || !ready(d.name)) continue; first.splice(first.indexOf(d), 1); d.draw(m); hold(drained()); } };
-  const order = ['sky', 'ground', 'road', 'fx', 'glass', 'cockpit', 'props', 'audio', 'ui'].filter(n => names.includes(n)); let i = 0, sky = null; if (!test) compile();
+  const order = ['sky', 'ground', 'road', 'fx', 'glass', 'cockpit', 'props', 'audio', 'ui'].filter(n => names.includes(n)); let i = 0; const others = {}; if (!test) compile();
   for (const n of order) {
     progress(labels[n], 0.1 + 0.55 * i / names.length); await breathe(first.length ? 12 : 0); drawFirst(i++ < order.length - 3);
-    try { const made = (await loading[n]).create(ctx).then(m => { ctx.modules[n] = m || {}; }); if (n === 'sky') { sky = made; sky.catch(() => {}); } else await made; if (n === order[0]) for (const k of ['road', 'cockpit', 'props']) if (names.includes(k)) await begin(k); if (!test) compile(); } catch (e) { console.error(`module "${n}" failed:`, e); }
+    try { const made = (await loading[n]).create(ctx).then(m => { ctx.modules[n] = m || {}; }); if (n === 'sky' || n === 'cockpit') { others[n] = made; made.catch(() => {}); } else await made; /* these two mostly wait for other threads */ if (n === order[0]) for (const k of ['road', 'cockpit', 'props']) if (names.includes(k)) await begin(k); if (!test) compile(); } catch (e) { console.error(`module "${n}" failed:`, e); }
   }
-  try { await sky; } catch (e) { console.error('module "sky" failed:', e); } drawFirst(true);
+  for (const n of ['cockpit', 'sky']) try { await others[n]; } catch (e) { console.error(`module "${n}" failed:`, e); } drawFirst(true);
   if (!ctx.modules.ground) { ctx.modules.ground = createDefaultGround(ctx); if (!names.includes('ground')) names.unshift('ground'); }
   ctx.storm.place(settings.stormKm * 1000, true); if (!test && !settings.driven) { ctx.storm.noiseX = FIRST_STORM; ctx.storm.sample(); }
   if (params.speed) ctx.car.setSpeed(num('speed')); if (params.auto) { ctx.car.autopilot = true; ctx.car.cruise = num('speed') || 27; }
@@ -195,12 +198,14 @@ async function boot() {
   const autoControls = dt => {
     const c = ctx.car, s = ctx.storm; const y = U.uSunDir.value.y, dark = y < 0.11 || s.rain > 0.12 || (s.s > -500 && s.s < 14000 && y < 0.6) || (s.s > -10000 && s.s < 14000 && y < 0.22);
     c.lights = c.lightMode === 'auto' ? (dark ? 1 : 0) : { off: 0, low: 1, high: 2 }[c.lightMode];
-    U.uHeadlight.value += (c.lights - U.uHeadlight.value) * (1 - Math.exp(-dt * 14));
+    c.drl = c.engineOn && !c.lights && c.handbrake < 0.1; // daytime running lamps: the low beam at a fraction, tail lamps and dash dark. By day nobody in the cab sees it
+    U.uHeadlight.value += ((c.lights || (c.drl && y < 0.02 ? 0.15 : 0)) - U.uHeadlight.value) * (1 - Math.exp(-dt * 14));
     U.uCabinLight.value += ((c.lights ? 1 : 0) - U.uCabinLight.value) * (1 - Math.exp(-dt * 5));
     c.wiperSpeed = c.wiperMode === 'auto' ? (s.rain > 0.45 ? 2 : s.rain > 0.12 ? 1 : s.rain > 0.015 ? 0.5 : 0) : { off: 0, low: 1, high: 2 }[c.wiperMode];
   };
   ctx.tick = tick;
 
+  if (ctx.params.cam || params.view === 'outside') await ctx.view.goOutside(true);
   progress('Compiling shaders', 0.7); await breathe();
   ctx.view.update(1 / 60); ctx.storm.writeUniforms(); ctx.atmosphere.update();
   compile();

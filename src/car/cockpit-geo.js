@@ -34,6 +34,9 @@ export function smooth(g) {
 }
 export function flip(g) { const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } const n = g.attributes.normal.array; for (let i = 0; i < n.length; i++) n[i] = -n[i]; return g; }
 
+/** Moves every point of a part and works out its normals again. */
+export function warp(g, f) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i += 3) { const q = f(p[i], p[i + 1], p[i + 2]); p[i] = q[0]; p[i + 1] = q[1]; p[i + 2] = q[2]; } return smooth(g); }
+
 /** f(u,v) → [x,y,z], nu × nv cells. Outward normal is dP/du × dP/dv. Closed directions share their seam. */
 export function grid(nu, nv, f, { closeU = false, closeV = false, us, vs } = {}) {
   const cu = closeU ? nu : nu + 1, cv = closeV ? nv : nv + 1, pos = [], uv = [], idx = [];
@@ -44,6 +47,8 @@ export function grid(nu, nv, f, { closeU = false, closeV = false, us, vs } = {})
   }
   return geoFrom(pos, idx, uv);
 }
+/** The cells of a grid that keep(i, j) wants; the shading stays that of the whole */
+export const cells = (g, across, keep) => { const h = g.clone(), ix = g.index.array, out = []; for (let i = 0; i < ix.length; i += 6) if (keep(i / 6 % across, Math.floor(i / 6 / across))) out.push(...ix.slice(i, i + 6)); h.setIndex(out); return h; };
 const signedVolume = g => { const p = g.attributes.position.array, ix = g.index.array; let v = 0; for (let i = 0; i < ix.length; i += 3) { const a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3; v += p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) + p[a + 1] * (p[b + 2] * p[c] - p[b] * p[c + 2]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c]); } return v; };
 /** Make a (nearly) closed surface face outward. */
 export const outward = g => (signedVolume(g) < 0 ? flip(g) : g);
@@ -122,6 +127,9 @@ export function subdivide(pos, idx, max) {
   return idx;
 }
 
+/** Smallest distance from the points of one closed outline to the lines of another */
+const between = (a, b) => { let d = Infinity; for (const p of a) for (let i = 0; i < b.length; i++) { const q = b[i], r = b[(i + 1) % b.length], x = r.x - q.x, y = r.y - q.y, t = clamp(((p.x - q.x) * x + (p.y - q.y) * y) / (x * x + y * y || 1)); d = Math.min(d, Math.hypot(p.x - q.x - x * t, p.y - q.y - y * t)); } return d; };
+
 /**
  * Flat plate in the XY plane, front face at z = 0 looking +Z, `depth` thick behind it, bevelled edges and holes.
  * outline / holes: arrays of [x,y]. bulge(x,y) → z offset shapes the front.
@@ -135,6 +143,8 @@ export function plate(outline, holes = [], { depth = 0.01, bevel = 0.0015, seg =
     const a = v[(i + v.length - 1) % v.length], b = v[(i + 1) % v.length]; let e1x = p.x - a.x, e1y = p.y - a.y, e2x = b.x - p.x, e2y = b.y - p.y; const l1 = Math.hypot(e1x, e1y) || 1, l2 = Math.hypot(e2x, e2y) || 1; e1x /= l1; e1y /= l1; e2x /= l2; e2y /= l2;
     let nx = -(e1y + e2y), ny = e1x + e2x; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l; const k = Math.min(1.8, 1 / Math.max(0.3, nx * -e1y + ny * e1x)); return new THREE.Vector2(p.x + nx * d * k, p.y + ny * d * k);
   });
+  // where a hole leaves only a narrow rim, the two bevels must not meet: beyond that the front face turns over and covers the hole
+  for (const [i, h] of H.entries()) for (const l of [O, ...H.slice(0, i)]) { const gap = Math.min(between(h, l), between(l, h)); if (bevel > gap * 0.45) bevel = gap * 0.45; }
   const loops = [O, ...H], inner = loops.map(l => inset(l, bevel));
   const tri = THREE.ShapeUtils.triangulateShape(inner[0], inner.slice(1)); const flat = inner.flat(); const pos = []; flat.forEach(p => pos.push(p.x, p.y, 0)); let idx = []; tri.forEach(t => idx.push(...t));
   // bevel and side walls share the front rim vertices so shading rounds over the edge
@@ -181,7 +191,7 @@ const _m = new THREE.Matrix4(), _e = new THREE.Euler(), _q = new THREE.Quaternio
 export const at = (x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz, 'YXZ')), Array.isArray(s) ? _s.set(...s) : _s.set(s, s, s));
 
 /** Detail-texture layers (see cockpit-mat.js). */
-export const LAYER_VINYL = 0, LAYER_PLASTIC = 1, LAYER_CLOTH = 2, LAYER_FELT = 3, LAYER_SMOOTH = 4;
+export const LAYER_VINYL = 0, LAYER_PLASTIC = 1, LAYER_CLOTH = 2, LAYER_FELT = 3, LAYER_SMOOTH = 4, LAYER_SKIN = 0.47; // skin: the vinyl grain, moulded. Other fractions: 0.1 to 0.38 cockpit-touch.js
 
 /** Collects parts: add(geometry, material, matrix?). material = { c:[r,g,b] linear, r: roughness, m: metalness, l: detail layer, s: detail strength, d: dust 0..1, k: specular } */
 export class Builder {
@@ -205,3 +215,7 @@ export class Builder {
     set('position', pos, 3); set('normal', nor, 3); set('uv', uv, 2); set('aCol', col, 4); set('aMat', mat, 4); o.setIndex(new THREE.BufferAttribute(idx, 1)); o.computeBoundingSphere(); return o;
   }
 }
+
+/** A geometry as plain arrays, to be handed from one thread to another, and back */
+export const apiece = g => ({ index: g.index.array, attributes: Object.fromEntries(Object.entries(g.attributes).map(([k, a]) => [k, [a.array, a.itemSize, a.normalized]])) });
+export const geometry = f => { const g = new THREE.BufferGeometry(); for (const k in f.attributes) g.setAttribute(k, new THREE.BufferAttribute(...f.attributes[k])); return g.setIndex(new THREE.BufferAttribute(f.index, 1)); };

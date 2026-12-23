@@ -46,16 +46,16 @@ export function createPuffs(ctx, env) {
   }
 
   /** Emit behind one tyre for this step. acc: fractional particle carried over; returns the new carry.
-   *  density: how thick the spray is. Our own is thin and stays low, because the mirror looks along both trails lengthwise. */
-  function wheel(x, z, vx, vz, surface, dt, acc, scale, density) {
+   *  density: how thick the spray is. Our own is thin and stays low, because the mirror looks along both trails lengthwise. wide: metres it is spread sideways; the wider, the more and the thinner puffs */
+  function wheel(x, z, vx, vz, surface, dt, acc, scale, density, wide = 0.12) {
     const v = Math.hypot(vx, vz), st = ctx.storm; if (v < 2.5) return 0;
     const wetRoad = surface === 'asphalt' ? st.wet : st.wet * 0.45, dirt = surface === 'asphalt' ? 0 : env.dry * (surface === 'grass' ? 0.45 : 1) * (1 - 0.75 * st.dust); // in the gust front it is torn away at once
     const spray = wetRoad * sstep(7, 27, v) * (0.35 + 0.65 * Math.min(1, st.rain * 1.6)), amount = Math.max(spray, dirt * sstep(2, 13, v));
     if (amount < 0.03) return 0;
-    const dust = dirt > spray ? 1 : 0; acc += dt * (12 + 1.1 * v) * scale;
+    const dust = dirt > spray ? 1 : 0; acc += dt * (12 + 1.1 * v) * scale * (wide > 0.3 ? 2 : 1);
     for (; acc > 1; acc--) {
       const back = hash(seed++, 9) * dt, drag = dust ? 0.25 : 0.42;
-      emit(x - vx * back + rnd() * 0.12, groundHeight(x, z) + 0.12 + 0.1 * scale, z - vz * back + rnd() * 0.12, vx * drag + rnd() * 1.1, dust ? 0.7 + 0.03 * v + rnd() * 0.5 : (0.35 + 0.02 * v + rnd() * 0.3) * scale, vz * drag + rnd() * 1.1,
+      emit(x - vx * back + rnd() * wide, groundHeight(x, z) + 0.12 + 0.1 * scale, z - vz * back + rnd() * wide, vx * drag + rnd() * 1.1, dust ? 0.7 + 0.03 * v + rnd() * 0.5 : (0.35 + 0.02 * v + rnd() * 0.3) * scale, vz * drag + rnd() * 1.1,
         0.32 * scale, (dust ? 1.8 : 1.25) * scale, dust ? 2.8 + rnd() * 0.8 : 1.5 + rnd() * 0.5, amount * (dust ? 0.16 + density : density), dust);
     }
     return acc;
@@ -71,8 +71,11 @@ export function createPuffs(ctx, env) {
     update(dt) {
       const { car, origin: o, storm } = ctx;
       if (dt > 0) {
-        const s = Math.sin(car.yaw), c = Math.cos(car.yaw);
-        for (let i = 0; i < 2; i++) { const l = i ? -TRUCK.track : TRUCK.track, bx = car.x + s * (TRUCK.b + 0.25) - c * l, bz = car.z + c * (TRUCK.b + 0.25) + s * l; ownCarry[i] = wheel(bx, bz, car.vx, car.vz, car.surface[2 + i], dt, ownCarry[i], 1, surfaceIsLoose(car.surface[2 + i]) ? 0.02 : 0.10); }
+        const s = Math.sin(car.yaw), c = Math.cos(car.yaw), out = ctx.view.outside; // from outside one looks across the trails, not along them: a cloud as wide as the truck, that leaves the tyres free
+        for (let i = 0; i < 2; i++) {
+          const l = (i ? -1 : 1) * (out ? 0.62 : TRUCK.trackR), b = TRUCK.b + (out ? 0.75 : 0.25), bx = car.x + s * b - c * l, bz = car.z + c * b + s * l, loose = surfaceIsLoose(car.surface[2 + i]);
+          ownCarry[i] = out ? wheel(bx, bz, car.vx, car.vz, car.surface[2 + i], dt, ownCarry[i], 1.1, loose ? 0 : 0.17, 0.42) : wheel(bx, bz, car.vx, car.vz, car.surface[2 + i], dt, ownCarry[i], 1, loose ? 0.02 : 0.10);
+        }
         for (const t of vehicles()) {
           if (!t || t.active === false || Math.abs(t.z - car.z) > 260) continue;
           const yaw = t.yaw ?? t.heading ?? 0, vx = t.vx ?? -Math.sin(yaw) * (t.speed || 0), vz = t.vz ?? -Math.cos(yaw) * (t.speed || 0), big = clamp01(((t.length || 5) - 5) / 12);

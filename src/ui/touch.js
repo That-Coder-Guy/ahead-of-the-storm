@@ -31,7 +31,7 @@ export function createTouch(ctx) {
   const button = (code, text) => h('button', { type: 'button', onclick: () => ctx.input.trigger(code) }, text);
   const el = h('div.touch', { hidden: true }, pad,
     h('div.right', {},
-      h('div.switches', {}, button('KeyV', 'Wipers'), button('KeyH', 'Lights'), button('KeyC', 'Cruise')),
+      h('div.switches', {}, button('KeyV', 'Wipers'), button('KeyH', 'Lights'), button('KeyC', 'Cruise'), button('KeyO', 'View')),
       h('div.pedals', {}, brake.el, gas.el)));
   el.addEventListener('contextmenu', e => e.preventDefault());
 

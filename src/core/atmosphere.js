@@ -108,6 +108,8 @@ export function createAtmosphere(ctx) {
   U.tSkyView.value = view.texture;
 
   const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // what the eye is used to in front of a storm: ln(average luminance) of the view against the sine of the sun's elevation, without the moon (measured)
+  const DARK = [[-0.16, -7.8], [-0.088, -7.3], [-0.04, -5.7], [0.01, -3.7], [0.06, -2.6], [0.2, -1.5], [1, -0.5]];
   const at = [9, 9, 9, 0];              // what the sky-view LUT was last drawn for
   return {
     lut, uE,
@@ -119,6 +121,8 @@ export function createAtmosphere(ctx) {
       // the moon only matters once the sun is well down
       const moonE = MOON_E0 * (1 - ss(-0.16, -0.08, s[1])) * ss(-0.05, 0.08, m[1]);
       uE.value.set(SUN_E0, moonE);
+      { let i = 1; while (i < DARK.length - 1 && s[1] > DARK[i][0]) i++; const [a, b] = [DARK[i - 1], DARK[i]], sun = a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (s[1] - a[0]) / (b[0] - a[0])));
+        const S = Math.min(1, Math.exp(0.8 * (Math.log(Math.exp(sun) + 0.052 * moonE * Math.min(1, Math.max(0, m[1]) / 0.3)) + 2))); U.uFlashEye.value.set(S ** 0.6, 0.12 * (1 / S - 1), S ** 0.55, 0.25 * (1 / S - 1)); }
       const sunVis = ss(-0.012, 0.012, s[1]);
       if (s[1] > -0.02) {
         const T = groundTransmittance(Math.max(s[1], 0)); U.uKeyDir.value.set(s[0], Math.max(s[1], 0.004), s[2]).normalize();

@@ -152,6 +152,8 @@
 #ui .readout > div { display: grid; grid-template-columns: 96px auto; }
 #ui .readout dt { color: var(--muted); }
 #ui .readout dd { font-family: var(--mono); font-weight: 500; }
+#ui .readout.brief > :not(.speed), #ui .readout.brief dt { display: none; }
+#ui .readout.brief > .speed { display: block; font-size: 18px; }
 
 /* ------------------------------------------------------------ touch */
 #ui .touch { position: absolute; inset: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

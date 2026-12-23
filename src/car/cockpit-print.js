@@ -1,153 +1,135 @@
-// Printed graphics: instrument face, telltales, odometer digits, radio and heater panels, radio display, road map.
-// Canvas channels are ink masks, coloured in the shader: R white ink (back-lit), G red/orange ink, B grey ink (not lit).
+// The instrument face: where every dial sits, how value turns into angle, and the drawing of its print, warning lamps and drum digits.
+// Traced from a flattened photo of the real one: U = 65.3 mm is the radius of the speedometer; origin at its hub, x right, y up; angles anticlockwise from 3 o'clock.
 import * as THREE from 'three';
+import { CLUSTER, table } from '../core/dims.js';
+import { RAD, sheet, texture } from './cockpit-sheet.js';
 
-export const FACE = { w: 0.402, h: 0.136 };            // metres
-const FONT = '"Helvetica Neue", Arial, "Liberation Sans", sans-serif';
-const RAD = Math.PI / 180;
-const CPU = { willReadFrequently: true };               // a canvas on the graphics card would wait until the driver is done compiling
-/** Gauge layout in face metres, angles in degrees anticlockwise from +x. value range → sweep. Shared with the needles. */
+const U = CLUSTER.U, steps = (from, by, deg) => deg.map((a, i) => [from + i * by, a]);
+/** What the printed sheet covers, metres */
+export const FACE = { x: -0.10 * U, y: 0.16 * U, w: 5.56 * U, h: 2.30 * U };
+/** Dials: middle, radius of the ticks, length of the needle, metres; angle = table of [value, degrees], straight lines between. */
 export const GAUGES = {
-  speed: { x: 0, y: -0.0015, R: 0.0635, a0: 214, a1: -34, lo: 0, hi: 100, len: 0.050 },
-  tach: { x: 0.1235, y: -0.0015, R: 0.0480, a0: 208, a1: -28, lo: 0, hi: 6, len: 0.0365 },
-  fuel: { x: -0.1595, y: 0.0165, R: 0.0290, a0: 150, a1: 30, lo: 0, hi: 1, len: 0.0245 },
-  temp: { x: -0.0965, y: 0.0165, R: 0.0290, a0: 150, a1: 30, lo: 0, hi: 1, len: 0.0245 },
-  oil: { x: -0.1595, y: -0.0475, R: 0.0290, a0: 150, a1: 30, lo: 0, hi: 1, len: 0.0245 },
-  volts: { x: -0.0965, y: -0.0475, R: 0.0290, a0: 150, a1: 30, lo: 0, hi: 1, len: 0.0245 },
+  speed: { x: 0, y: 0, R: 0.0653, len: 0.061, at: steps(0, 5, [198.0, 190.6, 180.2, 171.0, 159.5, 147.2, 137.4, 127.1, 115.1, 102.8, 91.1, 81.0, 70.3, 57.6, 46.7, 36.9, 25.7, 13.8, 2.3, -7.9, -17.1]) },
+  tach: { x: -0.0957, y: -0.0118, R: 0.0550, len: 0.051, at: steps(0, 0.5, [197.3, 189.0, 178.2, 168.5, 156.2, 143.9, 133.9, 122.5, 110.1, 97.4, 86.0, 75.8, 63.1]) },
+  fuel: { x: 0.0946, y: 0.0124, R: 0.0249, len: 0.023, at: steps(0, 0.25, [132.5, 111.4, 90.8, 69.9, 49.3]) },
+  volts: { x: 0.1444, y: 0.0124, R: 0.0249, len: 0.023, at: steps(9, 2.5, [134.5, 113.0, 90.5, 68.0, 46.5]) },
+  oil: { x: 0.0946, y: -0.0276, R: 0.0249, len: 0.023, at: steps(0, 20, [134.0, 112.2, 90.8, 69.2, 47.6]) },
+  temp: { x: 0.1444, y: -0.0276, R: 0.0249, len: 0.023, at: [[100, 133.2], [155, 111.8], [210, 91.0], [235, 69.8], [260, 48.3]] },
 };
-export const ODO = { x: -0.0035, y: -0.0240, cw: 0.0047, ch: 0.0074 };
-export const PRNDL = { x: 0.0005, y: -0.0368, step: 0.0088, marks: ['P', 'R', 'N', 'D', '2', '1'] };
+for (const k in GAUGES) { const q = GAUGES[k]; q.lo = q.at[0][0]; q.hi = q.at[q.at.length - 1][0]; q.deg = table(q.at, true); }
+const KMH = table([[0, 198.0], [10, 188.0], [20, 175.5], [30, 162.9], [40, 147.5], [50, 135.3], [60, 121.7], [70, 106.4], [80, 91.7], [90, 79.2], [100, 64.8], [110, 49.9], [120, 37.9], [130, 24.0], [140, 9.1], [150, -4.4], [160, -15.9]], true);
+/** Drums: middle of the first one, from one to the next, width and height of one. count includes the tenths. */
+export const ODO = { x: -1.4225 * U, y: -0.6637 * U, cw: 0.0952 * U, w: 0.0885 * U, ch: 0.0062, count: 7 }, TRIP = { x: -2.5576 * U, y: -0.6720 * U, cw: 0.1342 * U, w: 0.0940 * U, ch: 0.0060, count: 4 };
+export const PRNDL = { y: -0.357 * U, bar: -0.505 * U, marks: ['P', 'R', 'N', 'D', '3', '2', '1'], x: [-0.384, -0.258, -0.126, 0, 0.128, 0.257, 0.376].map(x => x * U) };
 
-function texture(canvas, renderer, mips = true) {
-  const t = new THREE.CanvasTexture(canvas); t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = mips; t.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
-  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); return t;
-}
-/** 2-D context with metres as units, origin at the centre, +y up; text helper keeps glyphs upright. */
-function sheet(w, h, px) {
-  const c = document.createElement('canvas'); c.width = px; c.height = Math.round(px * h / w); const g = c.getContext('2d', CPU), k = px / w; g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height);
-  const X = x => (x + w / 2) * k, Y = y => (h / 2 - y) * k; g.lineCap = 'butt';
-  const p = {
-    c, g, k, X, Y,
-    ink: s => { g.fillStyle = g.strokeStyle = { white: '#f00', red: '#0f0', grey: '#00f', off: '#000' }[s] || s; },
-    line: (x0, y0, x1, y1, t) => { g.lineWidth = t * k; g.beginPath(); g.moveTo(X(x0), Y(y0)); g.lineTo(X(x1), Y(y1)); g.stroke(); },
-    arc: (x, y, r, a0, a1, t) => { g.lineWidth = t * k; g.beginPath(); g.arc(X(x), Y(y), r * k, -a0 * RAD, -a1 * RAD, a1 > a0); g.stroke(); },
-    tick: (x, y, a, r0, r1, t) => p.line(x + Math.cos(a * RAD) * r0, y + Math.sin(a * RAD) * r0, x + Math.cos(a * RAD) * r1, y + Math.sin(a * RAD) * r1, t),
-    text: (s, x, y, size, { weight = 500, align = 'center', squeeze = 1, space = 0 } = {}) => { g.font = `${weight} ${size * k}px ${FONT}`; g.textAlign = align; g.textBaseline = 'middle'; if ('letterSpacing' in g) g.letterSpacing = `${space * k}px`; g.save(); g.translate(X(x), Y(y) + size * k * 0.04); g.scale(squeeze, 1); g.fillText(s, 0, 0); g.restore(); },
-    path: (pts, close = true) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); if (close) g.closePath(); },
-  };
-  return p;
-}
-
-export function drawFace(renderer, metric, canvas) {
-  const p = sheet(FACE.w, FACE.h, 2560), G = GAUGES; const ang = (q, v) => q.a0 + (q.a1 - q.a0) * (v - q.lo) / (q.hi - q.lo);
-  // ---- speedometer. The needle works in mph; km/h marks are placed at their true positions
-  const s = G.speed, K = 1.609344;
-  const scale = (max, step, minor, unit, r0, r1, rt, size, w) => {
-    for (let v = 0; v <= max + 1e-6; v += minor) { const a = ang(s, v / unit), big = Math.abs(v / step - Math.round(v / step)) < 1e-6, mid = !big && Math.abs(v / (step / 2) - Math.round(v / (step / 2))) < 1e-6; p.ink('white'); p.tick(s.x, s.y, a, big ? r0 : mid ? lerp(r0, r1, 0.25) : lerp(r0, r1, 0.45), r1, big ? w : w * 0.55); }
-  };
-  const lerp = (a, b, t) => a + (b - a) * t;
-  if (!metric) {
-    scale(100, 10, 2, 1, s.R - 0.0072, s.R, 0, 0, 0.00105); p.ink('white');
-    for (let v = 0; v <= 100; v += 10) { const a = ang(s, v) * RAD, r = s.R - 0.0148 - (v === 100 ? 0.0018 : 0); p.text(String(v), s.x + Math.cos(a) * r, s.y + Math.sin(a) * r, 0.0114, { weight: 700, squeeze: 0.90 }); }
-    p.ink('grey'); for (let v = 0; v <= 160; v += 20) { const a = ang(s, v / K); p.tick(s.x, s.y, a, 0.0340, 0.0358, 0.0005); const r = 0.0302; p.text(String(v), s.x + Math.cos(a * RAD) * r, s.y + Math.sin(a * RAD) * r, 0.0040, { weight: 500 }); }
-    p.ink('white'); p.text('MPH', s.x, s.y + 0.0205, 0.0046, { weight: 600, space: 0.0003 }); p.ink('grey'); p.text('km/h', s.x, s.y + 0.0140, 0.0038);
-  } else {
-    scale(160, 20, 5, K, s.R - 0.0072, s.R, 0, 0, 0.00105); p.ink('white');
-    for (let v = 0; v <= 160; v += 20) { const a = ang(s, v / K) * RAD, r = s.R - 0.0140 - (v >= 100 ? 0.0010 : 0); p.text(String(v), s.x + Math.cos(a) * r, s.y + Math.sin(a) * r, 0.0092, { weight: 700, squeeze: 0.86 }); }
-    p.ink('grey'); for (let v = 0; v <= 100; v += 10) { const a = ang(s, v); p.tick(s.x, s.y, a, 0.0350, 0.0370, 0.0005); const r = 0.0313; p.text(String(v), s.x + Math.cos(a * RAD) * r, s.y + Math.sin(a * RAD) * r, 0.0038); }
-    p.ink('white'); p.text('km/h', s.x, s.y + 0.0205, 0.0048, { weight: 600 }); p.ink('grey'); p.text('MPH', s.x, s.y + 0.0140, 0.0036);
+// ---------------------------------------------------------------- lettering
+/** The wide squarish letters of the dash, as strokes, because no font on the player's computer is sure to look like them. [width, strokes]; strokes are separated
+    by |, their points are x,y or x,y,radius of the bend, z closes. The unit is the height of a capital. 0..1 is the middle of the pen at either side of the
+    letter; what goes beyond is cut off square at its edges. */
+const GLYPH = {
+  0: [1.06, '0,0,.34 1,0,.34 1,1,.34 0,1,.34 z'], 1: [0.47, '-1,1 1,1 1,-.3'], 2: [1.06, '0,.62 0,1,.30 1,1,.32 1,.48,.26 0,.44,.30 0,0 1.3,0'], 3: [1.04, '0,.70 0,1,.28 .95,1,.30 .95,.53,.22 .36,.53|.5,.53 1,.53,.22 1,0,.32 0,0,.32 0,.30'],
+  4: [1.13, '.84,-.3 .84,1 .62,1 -.04,.26 1.3,.26'], 5: [1.05, '1.3,1 .04,1 .01,.58 1,.60,.28 1,0,.32 0,0,.16 -.1,.16'], 6: [1.06, '1,.74 1,1,.26 0,1,.36 0,0,.36 1,0,.30 1,.57,.28 0,.57'], 7: [1.02, '-.3,1 1,1 .34,-.2'],
+  8: [1.05, '.04,.53,.22 .96,.53,.22 .96,1,.26 .04,1,.26 z|0,0,.30 1,0,.30 1,.53,.24 0,.53,.24 z'], 9: [1.06, '0,.26 0,0,.26 1,0,.36 1,1,.36 0,1,.30 0,.43,.28 1,.43'],
+  A: [1.08, '-.10,-.2 .5,1.06 1.10,-.2|.2,.24 .8,.24'], B: [1.05, '0,-.3 0,1 .95,1,.24 .95,.53,.20 0,.53|.4,.53 1,.53,.22 1,0,.26 -.2,0'], C: [1.05, '1,.70 1,1,.30 0,1,.38 0,0,.38 1,0,.30 1,.30'], D: [1.06, '0,0 0,1 1,1,.38 1,0,.38 z'], E: [0.96, '1.3,1 0,1 0,0 1.3,0|0,.51 .98,.51'],
+  F: [0.94, '1.3,1 0,1 0,-.3|0,.48 .96,.48'], G: [1.06, '1,.72 1,1,.30 0,1,.38 0,0,.38 1,0,.30 1,.48 .55,.48'], H: [1.06, '0,-.3 0,1.3|1,-.3 1,1.3|0,.52 1,.52'], I: [0, '0,-.3 0,1.3'], K: [1.05, '0,-.3 0,1.3|1.05,1.15 .12,.42|.36,.56 1.05,-.15'], L: [0.94, '0,1.3 0,0 1.3,0'],
+  M: [1.46, '0,-.3 0,1.3|1,-.3 1,1.3|0,1.12 .5,.04 1,1.12'], N: [1.08, '0,-.3 0,1.3|1,-.3 1,1.3|-.02,1.05 1.02,-.05'], O: [1.10, '0,0,.34 1,0,.34 1,1,.34 0,1,.34 z'], P: [1.04, '0,-.3 0,1 1,1,.28 1,.41,.28 0,.41'], R: [1.08, '0,-.3 0,1 1,1,.26 1,.45,.24 0,.45|.5,.45 1,.45,.20 1,-.3'],
+  S: [1.04, '1,.74 1,1,.26 0,1,.28 0,.52,.24 1,.51,.24 1,0,.28 0,0,.28 0,.27'], T: [1.02, '-.3,1 1.3,1|.5,1 .5,-.3'], U: [1.06, '0,1.3 0,0,.38 1,0,.38 1,1.3'], V: [1.08, '-.06,1.15 .5,-.02 1.06,1.15'], Y: [1.06, '-.12,1.15 .5,.42 1.12,1.15|.5,.5 .5,-.3'],
+  k: [0.80, '0,-.3 0,1.3|.95,.70 .10,.24|.38,.40 1.02,-.12'], m: [1.22, '0,-.3 0,.76|0,.68 .5,.68,.22 .5,-.3|.5,.68 1,.68,.22 1,-.3'], h: [0.82, '0,-.3 0,1.3|0,.68 1,.68,.24 1,-.3'], '/': [0.50, '0,-.1 1,1.1', 1], '-': [0.46, '-.3,.42 1.3,.42'], ' ': [0.50, ''],
+};
+/** Writes on a sheet: (text, middle x, y, height of the capitals, { w: width of the whole word, v: thickness of the uprights, t: of the level strokes, gap }), all lengths but the first four in heights. */
+const letters = ({ g, X, Y, k }) => (s, x, y, h, { w, v = 0.225, t = 0.155, gap = 0.07, space = 0.5 } = {}) => {
+  const set = [...String(s)].map(c => { const [a, d, tall] = GLYPH[c]; return { a: c === ' ' ? space : a || v, thin: !a, d, tall }; }), fixed = set.reduce((n, c) => n + (c.thin ? c.a : 0), 0), gaps = gap * (set.length - 1);
+  const natural = set.reduce((n, c) => n + (c.thin ? 0 : c.a), 0), sx = w ? (w / h - gaps - fixed) / natural : 1; let at = x - (natural * sx + fixed + gaps) * h / 2;
+  for (const { a, thin, d, tall } of set) {
+    const W = thin ? a : a * sx, px = q => X(at + (v / 2 + q * (W - v)) * h), py = q => Y(y + (t / 2 + q * (1 - t) - 0.5) * h);
+    if (d) {
+      g.save(); g.beginPath(); g.rect(X(at) - (tall ? h * k : 0), Y(y + h / 2) - (tall ? 0.1 * h * k : 0), W * h * k + (tall ? 2 * h * k : 0), h * k * (tall ? 1.2 : 1)); g.clip(); g.beginPath();
+      for (const line of d.split('|')) {
+        const closed = line.endsWith('z'), P = line.replace(' z', '').split(' ').map(q => { const [a, b, r = 0] = q.split(',').map(Number); return [px(a), py(b), r * h * k]; }), n = P.length;
+        const toward = (p, q, r) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]), f = Math.min(r / l, 0.5); return [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f]; };
+        if (closed) g.moveTo((P[0][0] + P[n - 1][0]) / 2, (P[0][1] + P[n - 1][1]) / 2); else g.moveTo(P[0][0], P[0][1]);
+        for (let i = closed ? 0 : 1; i < n; i++) { const p = P[i], a = P[(i + n - 1) % n], b = P[(i + 1) % n]; if (p[2] && (closed || i < n - 1)) { const e = toward(p, a, p[2]), f = toward(p, b, p[2]), c = 0.62; g.lineTo(...e); g.bezierCurveTo(e[0] + (p[0] - e[0]) * c, e[1] + (p[1] - e[1]) * c, f[0] + (p[0] - f[0]) * c, f[1] + (p[1] - f[1]) * c, ...f); } else g.lineTo(p[0], p[1]); }
+        if (closed) g.closePath();
+      }
+      g.scale(v / t, 1); g.lineWidth = t * h * k; g.lineJoin = 'miter'; g.miterLimit = 6; g.stroke(); g.restore(); // the pen is wider than high
+    }
+    at += (W + gap) * h;
   }
-  p.ink('white'); p.arc(s.x, s.y, s.R + 0.0004, s.a0 + 0.4, s.a1 - 0.4, 0.0006);
-  // ---- tachometer
-  const t = G.tach; for (let v = 0; v <= 6.0001; v += 0.25) { const a = ang(t, v), big = Math.abs(v - Math.round(v)) < 1e-6, mid = Math.abs(v * 2 - Math.round(v * 2)) < 1e-6; p.ink(v >= 4.99 ? 'red' : 'white'); p.tick(t.x, t.y, a, t.R - (big ? 0.0060 : mid ? 0.0045 : 0.0030), t.R, big ? 0.00100 : 0.00055); }
-  for (let v = 0; v <= 6; v++) { p.ink(v >= 5 ? 'red' : 'white'); const a = ang(t, v) * RAD, r = t.R - 0.0112; p.text(String(v), t.x + Math.cos(a) * r, t.y + Math.sin(a) * r, 0.0088, { weight: 700 }); }
-  p.ink('red'); p.arc(t.x, t.y, t.R + 0.0016, ang(t, 5), ang(t, 6), 0.0014); p.ink('white'); p.arc(t.x, t.y, t.R + 0.0004, t.a0 + 0.4, ang(t, 5), 0.0006);
-  p.ink('grey'); p.text('RPM', t.x, t.y - 0.0180, 0.0038, { weight: 600 }); p.text('× 1000', t.x, t.y - 0.0232, 0.0034);
-  // ---- four small gauges
-  const small = (q, labels, icon, redFrom) => {
-    for (let i = 0; i <= 8; i++) { const v = i / 8, a = ang(q, v); const red = redFrom && redFrom(v); p.ink(red ? 'red' : 'white'); p.tick(q.x, q.y, a, q.R - (i % 4 === 0 ? 0.0056 : 0.0034), q.R, i % 4 === 0 ? 0.0010 : 0.0006); }
-    p.ink('white'); p.arc(q.x, q.y, q.R + 0.0003, q.a0 + 0.8, q.a1 - 0.8, 0.0005);
-    const put = (s2, a, r) => p.text(s2, q.x + Math.cos(a * RAD) * r, q.y + Math.sin(a * RAD) * r, 0.0056, { weight: 600 }); p.ink('white'); put(labels[0], q.a0 + 1, q.R - 0.0098); put(labels[1], q.a1 - 1, q.R - 0.0098); icon(q.x, q.y + 0.0100);
+};
+
+// ---------------------------------------------------------------- the printed face
+/** Inks (cockpit-gauges.js reads them): red = white print the bulbs shine through, green = orange print, blue = white print they hardly reach */
+const LIT = '#f00', ORANGE = '#0f0', DIM = 'rgb(125,0,130)', UNLIT = 'rgb(16,0,204)', FAINT = 'rgb(4,0,141)';
+export function drawFace(renderer, metric, canvas) {
+  const p = sheet(FACE.w, FACE.h, 2560, FACE.x, FACE.y), G = GAUGES, { g, X, Y, k } = p, put = letters(p), t = (s, x, y, mm, o = {}) => put(s, x * U, y * U, mm / 1000, { ...o, w: o.w && o.w / 1000 });
+  const ticks = (q, n, f, major, mid) => { for (let i = 0; i <= n; i++) { const big = i % major === 0, m = !big && i % mid === 0; p.tick(q.x, q.y, f(i), q.R - (big ? 0.0069 : m ? 0.0048 : 0.0036), q.R, big ? 0.00145 : m ? 0.00100 : 0.00052); } };
+  // ---- speedometer. Outer ring in the player's unit, the other one inside, as on the Canadian face. The needle works in mph
+  const s = G.speed, inner = { v: 0.20, t: 0.15, gap: 0.15 }, small = (deg, r, big) => p.tick(0, 0, deg, r * U - 0.00105, r * U + 0.00105, big ? 0.00090 : 0.00050); p.ink(LIT);
+  if (!metric) {
+    ticks(s, 100, s.deg, 10, 5); [[-0.757, -0.261], [-0.791, -0.007], [-0.707, 0.268], [-0.550, 0.535], [-0.360, 0.723], [-0.026, 0.815], [0.286, 0.758], [0.553, 0.551], [0.690, 0.326], [0.759, 0.036], [0.683, -0.260]].forEach(([x, y], i) => t(String(i * 10), x, y, 6.6)); p.ink(DIM); t('MPH', -0.742, -0.440, 5.2, { w: 20.4, gap: 0.16 });
+    [0.638, 0.6355, 0.637, 0.637, 0.637, 0.637, 0.667, 0.714, 0.668, 0.654, 0.636, 0.6365, 0.622, 0.6375, 0.635, 0.609].forEach((r, i) => small(KMH(i * 10 + 10), r, i & 1));
+    [[20, -0.536, 0.040], [40, -0.465, 0.306], [60, -0.299, 0.486], [80, -0.019, 0.659], [100, 0.262, 0.539], [120, 0.447, 0.330], [140, 0.515, 0.092], [160, 0.470, -0.160]].forEach(([v, x, y]) => t(String(v), x, y, 3.4, inner)); t('km/h', -0.516, -0.187, 4.0, { w: 16.2, v: 0.165, t: 0.13, gap: 0.16 });
+  } else {
+    ticks(s, 80, i => KMH(i * 2), 10, 5); [[0, -0.752, -0.261], [20, -0.700, 0.052], [40, -0.590, 0.450], [60, -0.325, 0.735], [80, -0.026, 0.815], [100, 0.335, 0.735], [120, 0.600, 0.470], [140, 0.700, 0.125], [160, 0.683, -0.260]].forEach(([v, x, y]) => t(String(v), x, y, 6.2, v > 99 ? { gap: 0.05 } : {})); p.ink(DIM); t('km/h', -0.749, -0.440, 5.4, { w: 21.5, v: 0.19, t: 0.14, gap: 0.14 });
+    for (let v = 0; v <= 100; v += 10) small(s.deg(v), v === 50 ? 0.690 : 0.632, v % 20 === 0); for (const [v, x, y] of [[20, -0.460, 0.190], [40, -0.225, 0.500], [60, 0.180, 0.520], [80, 0.460, 0.235], [100, 0.455, -0.170]]) t(String(v), x, y, 3.4, inner); t('MPH', -0.450, -0.170, 3.4, { ...inner, gap: 0.2 });
+  }
+  // ---- tachometer. An automatic has no red zone
+  p.ink(LIT); ticks(G.tach, 60, i => G.tach.deg(i / 10), 10, 5); [[-2.077, -0.376], [-2.102, -0.156], [-2.062, 0.093], [-1.901, 0.306], [-1.686, 0.452], [-1.417, 0.477], [-1.172, 0.404]].forEach(([x, y], i) => t(String(i), x, y, 6.4));
+  t('RPM', -1.695, 0.110, 4.75, { w: 19.8, gap: 0.14 }); t('/', -1.500, 0.110, 4.75, { v: 0.15 }); t('1000', -1.294, 0.110, 4.75, { w: 20.0, gap: 0.09 });
+  // ---- four small dials: 17 ticks each; the ends that mean trouble are orange, with a block beside them
+  const dial = (q, orange, blocks, gone) => {
+    for (let i = 0; i <= 16; i++) { if (gone.includes(i)) continue; const j = Math.min(3, i >> 2), a = q.at[j][1] + (q.at[j + 1][1] - q.at[j][1]) * (i / 4 - j), big = i % 4 === 0; p.ink(orange.includes(i) ? ORANGE : LIT); p.tick(q.x, q.y, a, q.R - (big ? 0.0049 : 0.0033), q.R + (big ? 0.0002 : 0), !big ? 0.00055 : i % 8 ? 0.0012 : 0.00135); }
+    p.ink(ORANGE); for (const [a, b] of blocks) p.tick(q.x, q.y, a, q.R - 0.0034, q.R + 0.0001, b);
   };
-  const { g, X, Y, k } = p; const box = (x, y, w, h, r = 0.0004) => { g.beginPath(); g.roundRect(X(x - w / 2), Y(y + h / 2), w * k, h * k, r * k); };
-  const pump = (x, y) => { p.ink('white'); box(x - 0.0006, y, 0.0034, 0.0054); g.fill(); p.ink('off'); box(x - 0.0006, y + 0.0013, 0.0020, 0.0014, 0.0001); g.fill(); p.ink('white'); box(x - 0.0006, y - 0.0028, 0.0046, 0.0007, 0.0001); g.fill(); g.lineWidth = 0.0005 * k; p.path([[x + 0.0011, y + 0.0002], [x + 0.0019, y + 0.0002], [x + 0.0019, y - 0.0016], [x + 0.0027, y - 0.0016], [x + 0.0027, y + 0.0014], [x + 0.0018, y + 0.0024]], false); g.stroke(); };
-  const thermo = (x, y) => { p.ink('white'); g.beginPath(); g.arc(X(x), Y(y - 0.0014), 0.0011 * k, 0, 7); g.fill(); box(x, y + 0.0009, 0.0010, 0.0040); g.fill(); for (const d of [0.0020, 0.0010]) p.line(x + 0.0004, y + d, x + 0.0018, y + d, 0.0004); g.lineWidth = 0.0004 * k; for (const yy of [-0.0030]) { g.beginPath(); for (let i = 0; i <= 20; i++) { const xx = -0.003 + i * 0.0003; const fn = i ? 'lineTo' : 'moveTo'; g[fn](X(x + xx), Y(y + yy + 0.0003 * Math.sin(i * 1.25))); } g.stroke(); } };
-  const can = (x, y) => { p.ink('white'); p.path([[x - 0.0026, y + 0.0006], [x + 0.0012, y + 0.0006], [x + 0.0030, y + 0.0016], [x + 0.0012, y - 0.0016], [x - 0.0026, y - 0.0016]]); g.fill(); box(x - 0.0008, y + 0.0014, 0.0014, 0.0008, 0.0001); g.fill(); g.beginPath(); g.arc(X(x + 0.0032), Y(y - 0.0004), 0.0005 * k, 0, 7); g.fill(); };
-  const batt = (x, y) => { p.ink('white'); g.lineWidth = 0.0005 * k; box(x, y - 0.0002, 0.0058, 0.0036, 0.0003); g.stroke(); box(x - 0.0017, y + 0.0021, 0.0012, 0.0008, 0.0001); g.fill(); box(x + 0.0017, y + 0.0021, 0.0012, 0.0008, 0.0001); g.fill(); p.line(x - 0.0024, y, x - 0.0010, y, 0.0005); p.line(x + 0.0010, y, x + 0.0024, y, 0.0005); p.line(x + 0.0017, y - 0.0007, x + 0.0017, y + 0.0007, 0.0005); };
-  small(G.fuel, ['E', 'F'], pump, v => v < 0.1); small(G.temp, ['C', 'H'], thermo, v => v > 0.9); small(G.oil, ['L', 'H'], can, v => v < 0.1); small(G.volts, ['8', '18'], batt, v => v < 0.1 || v > 0.9);
-  // ---- shift quadrant and odometer window
-  p.ink('white'); PRNDL.marks.forEach((m, i) => p.text(m, PRNDL.x + (i - 2.5) * PRNDL.step, PRNDL.y, 0.0060, { weight: 700 })); p.ink('grey');
-  g.lineWidth = 0.0004 * k; box(ODO.x + ODO.cw * 0.5 + 0.0012, ODO.y, ODO.cw * 7 + 0.0030, ODO.ch + 0.0016, 0.0008); g.stroke();
-  // fine moulded frames around the gauge groups
-  p.ink('#000014'); g.lineWidth = 0.0005 * k; box(-0.128, 0, 0.133, 0.128, 0.006); g.stroke();
+  dial(G.fuel, [0], [[126.6, 0.0021]], [1]); dial(G.volts, [0, 16], [[125.0, 0.0035], [56.0, 0.0035]], [1, 2, 14, 15]); dial(G.oil, [0], [], []); dial(G.temp, [16], [], []); p.ink(LIT);
+  const thin = { v: 0.20, t: 0.15 }; for (const [v, x, y, mm, w] of [['E', 1.186, 0.363, 4.25, 4.1], ['F', 1.702, 0.370, 4.25, 4.0], ['9', 1.970, 0.360, 3.8, 4.2], ['14', 2.210, 0.460, 3.7, 6.1], ['19', 2.462, 0.362, 3.7, 6.0], ['0', 1.208, -0.268, 3.8, 4.1], ['40', 1.447, -0.161, 3.8, 8.6], ['80', 1.697, -0.263, 3.7, 8.7], ['100', 1.994, -0.260, 3.7, 10.7], ['210', 2.211, -0.154, 3.7, 10.7], ['260', 2.444, -0.257, 3.7, 12.8]]) t(v, x, y, mm, { ...thin, w });
+  t('1', 1.399, 0.453, 4.0, { ...thin, w: 1.75 }); t('/', 1.428, 0.453, 4.0, { v: 0.13, t: 0.13, w: 1.8 }); t('2', 1.482, 0.453, 4.0, { ...thin, w: 4.1 });
+  // ---- signs beside them; no bulb behind, nor behind the two lines of small print
+  p.ink(UNLIT); g.lineJoin = 'miter'; const at = (ox, oy, u) => (...q) => q.map(([x, y]) => [ox * U + x * u, oy * U + y * u]), draw = (pts, w, close) => { g.lineWidth = w * k; p.path(pts, close); g.stroke(); }, fill = pts => { p.path(pts); g.fill(); };
+  { const q = at(1.270, 0.119, 0.001), w = 0.00045; draw(q([-3.0, 3.35], [-0.2, 3.35], [0.05, -3.2], [-3.2, -3.2]), w, true); draw(q([-3.0, 0.75], [-0.1, 0.75]), w); fill(q([-3.7, -2.95], [0.6, -2.95], [0.6, -3.65], [-3.7, -3.65])); draw(q([1.0, 3.2], [2.4, 1.7], [2.7, -2.1], [2.35, -2.7], [1.5, -2.65], [0.95, -1.8], [0.60, 0.35], [0, 0.72]), w); }
+  { const q = at(2.018, 0.108, 0.001), w = 0.00045; draw(q([-3.7, 2.0], [3.7, 2.0], [3.7, -2.3], [-3.7, -2.3]), w, true); for (const s of [-1, 1]) fill(q([s * 2.0 - 0.85, 2.9], [s * 2.0 + 0.85, 2.9], [s * 2.0 + 0.85, 1.9], [s * 2.0 - 0.85, 1.9])); draw(q([-2.7, 0.3], [-1.2, 0.3]), w); draw(q([1.2, 0.3], [2.7, 0.3]), w); draw(q([1.95, 1.05], [1.95, -0.45]), w); }
+  { const q = at(1.240, -0.510, 0.001), w = 0.00055; draw(q([-5.5, 2.05], [-3.55, 1.25], [-3.75, 0], [-5.75, 0.55]), w, true); draw(q([-3.6, 0.6], [-3.35, -2.1], [1.5, -2.1], [3.55, 1.0]), w); draw(q([-3.6, 0.6], [-0.55, 0.6], [0.95, 0.1], [3.6, 1.15], [5.35, 1.65]), w); fill(q([-2.3, 2.25], [-0.4, 2.25], [-0.95, 1.7], [-0.95, 0.6], [-1.9, 0.6], [-1.9, 1.7])); fill(q([5.15, 0.2], [5.6, -0.85], [5.15, -1.4], [4.7, -0.85])); }
+  { const q = at(2.020, -0.484, 0.001), w = 0.00050, wave = (x0, x1, y) => q(...Array.from({ length: 25 }, (_, i) => { const x = x0 + (x1 - x0) * i / 24; return [x, y - 0.32 * Math.cos(x * 2.42)]; })); draw(q([0, 5.0], [0, -1.1]), 0.0009); for (const y of [3.7, 2.25, 0.8]) draw(q([0.4, y], [2.3, y]), w); g.lineJoin = 'round'; draw(wave(-4.4, -1.6, -0.7), w); draw(wave(1.6, 4.4, -0.7), w); draw(wave(-3.9, 3.9, -2.4), w); }
+  p.ink(FAINT); t('UNLEADED', 1.246, 0.643, 3.35, { w: 26.3, v: 0.205, t: 0.16, gap: 0.09 }); t('FUEL', 1.546, 0.643, 3.35, { w: 11.9, v: 0.205, t: 0.16, gap: 0.09 }); t('ONLY', 1.745, 0.643, 3.35, { w: 12.2, v: 0.205, t: 0.16, gap: 0.09 });
+  p.ink(UNLIT); t('APPLY BRAKE TO SHIFT FROM PARK', 1.826, -0.6705, 3.35, { w: 87.3, v: 0.19, t: 0.155, gap: 0.12, space: 0.42 }); g.lineWidth = 0.00055 * k; g.beginPath(); g.roundRect(X(1.125 * U), Y(-0.614 * U), 1.405 * U * k, 0.112 * U * k, 0.0017 * k); g.stroke();
+  // ---- gears and counters
+  p.ink(LIT); PRNDL.marks.forEach((m, i) => t(m, PRNDL.x[i] / U, PRNDL.y / U, m === 'D' ? 3.3 : 5, m === 'D' ? { w: 3.2, v: 0.25, t: 0.22 } : { v: 0.215, t: 0.15 })); g.lineWidth = 0.00060 * k; g.beginPath(); g.roundRect(X(-0.00262), Y(PRNDL.y + 0.00275), 0.00524 * k, 0.0055 * k, 0.0014 * k); g.stroke();
+  p.ink(UNLIT); t('TRIP', -1.962, -0.672, 3.8, { w: 14.7, v: 0.19, t: 0.15, gap: 0.12 });
   if (canvas) { canvas.image = p.c; canvas.needsUpdate = true; return canvas; }
   return texture(p.c, renderer);
 }
 
-/** Telltale atlas: one row of square cells. R = glyph. */
-export const TELL = ['left', 'right', 'high', 'cruise', 'engine', 'battery', 'oil', 'brake', 'belt'];
+// ---------------------------------------------------------------- warning lamps
+const RED = [1.0, 0.085, 0.045], AMBER = [1.0, 0.47, 0.02], TEAL = [0.02, 1.0, 0.72];
+/** Invisible when off: place in U, size in mm, colour of the light. No lamp for the cruise control, oil or theft alarm: the real one has none. */
+export const TELL = [
+  { id: 'left', at: [-1.03, 0.73], mm: [8.6, 9.3], c: TEAL }, { id: 'right', at: [0.97, 0.74], mm: [8.6, 9.3], c: TEAL }, { id: 'high', at: [-0.01, 0.39], mm: [10, 6.2], c: [0.01, 0.22, 1.0] }, { id: 'belt', at: [1.19, 0.84], mm: [10, 11.8], c: RED },
+  { id: 'brake', at: [1.58, 0.82], mm: [17, 10.4], c: RED }, { id: 'antilock', at: [1.95, 0.85], mm: [11.4, 15.4], c: AMBER }, { id: 'gages', at: [-2.16, 0.95], mm: [12.9, 8.4], c: RED }, { id: 'battery', at: [-2.18, 0.71], mm: [12.9, 8.6], c: RED },
+  { id: 'engine', at: [-2.55, 0.33], mm: [16.6, 12.6], c: AMBER }, { id: 'airbag', at: [-1.87, 0.90], mm: [10.4, 10.0], c: RED }, { id: 'drl', at: [-1.47, 0.91], mm: [9.6, 6.0], c: [0.04, 1.0, 0.12] },
+];
+const EDGE = 1.5, SHEET = { w: TELL.reduce((n, t) => n + t.mm[0] + 2 * EDGE, 0), h: 19 }; { let x = 0; for (const t of TELL) { t.x = x + EDGE + t.mm[0] / 2; x += t.mm[0] + 2 * EDGE; } }
+/** Where a lamp lies on the common sheet: x, y in mm from its middle → uv */
+export const tellUv = (t, x, y) => [(t.x + x) / SHEET.w, 0.5 + y / SHEET.h];
 export function drawTelltales(renderer) {
-  const S = 128, n = TELL.length, c = document.createElement('canvas'); c.width = S * n; c.height = S; const g = c.getContext('2d', CPU); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, S); g.fillStyle = g.strokeStyle = '#f00'; g.lineJoin = 'round';
-  const cell = (i, f) => { g.save(); g.translate(S * i + S / 2, S / 2); g.lineWidth = 8; g.beginPath(); f(); g.restore(); };
-  const P = pts => { pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); };
-  const arrow = s => () => { P([[-50 * s, 0], [-4 * s, -40], [-4 * s, -17], [44 * s, -17], [44 * s, 17], [-4 * s, 17], [-4 * s, 40]]); g.fill(); };
-  cell(0, arrow(1)); cell(1, arrow(-1));
-  cell(2, () => { g.arc(8, 0, 30, -Math.PI / 2, Math.PI / 2); g.lineTo(-4, 30); g.quadraticCurveTo(-14, 0, -4, -30); g.closePath(); g.fill(); g.beginPath(); for (let i = -2; i <= 2; i++) { g.moveTo(-18, i * 13); g.lineTo(-50, i * 13); } g.stroke(); });
-  const word = (s, size, dy = 0) => () => { g.font = `700 ${size}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, 0, dy); };
-  cell(3, word('CRUISE', 32)); cell(4, () => { word('CHECK', 34, -18)(); word('ENGINE', 32, 18)(); });
-  cell(5, () => { g.strokeRect(-42, -20, 84, 50); g.fillRect(-32, -34, 18, 12); g.fillRect(14, -34, 18, 12); g.moveTo(-30, 4); g.lineTo(-12, 4); g.moveTo(12, 4); g.lineTo(30, 4); g.moveTo(21, -5); g.lineTo(21, 13); g.stroke(); });
-  cell(6, () => { P([[-44, -8], [14, -8], [46, -24], [14, 24], [-44, 24]]); g.fill(); g.fillRect(-26, -22, 22, 10); g.beginPath(); g.arc(48, 6, 6, 0, 7); g.fill(); });
-  cell(7, word('BRAKE', 36)); cell(8, () => { g.arc(0, -32, 13, 0, 7); g.fill(); g.beginPath(); P([[-24, -12], [24, -12], [20, 40], [-20, 40]]); g.stroke(); g.beginPath(); g.moveTo(-20, 36); g.lineTo(20, -8); g.stroke(); });
-  return texture(c, renderer);
-}
-/** Digits 0-9 stacked bottom to top (v = digit/10). */
-export function drawDigits(renderer) {
-  const W = 64, H = 100, c = document.createElement('canvas'); c.width = W; c.height = H * 10; const g = c.getContext('2d', CPU); g.fillStyle = '#000'; g.fillRect(0, 0, W, H * 10); g.fillStyle = '#f00'; g.font = `600 78px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (let i = 0; i < 10; i++) g.fillText(String(i), W / 2, H * (9 - i) + H * 0.54); const t = texture(c, renderer); t.wrapT = THREE.RepeatWrapping; return t;
-}
-
-/** Radio face labels, 182 × 54 mm. */
-export function drawRadio(renderer) {
-  const p = sheet(0.182, 0.054, 1024); p.ink('white'); const s = 0.0030;
-  ['1', '2', '3', '4', '5', '6'].forEach((t, i) => p.text(t, -0.0475 + i * 0.019, -0.0195, 0.0040, { weight: 600 }));
-  p.text('VOL', -0.0755, -0.0215, s, { weight: 600 }); p.text('TUNE', 0.0755, -0.0215, s, { weight: 600 }); p.text('AM FM', -0.0755, 0.0215, s, { weight: 600 }); p.text('CLOCK', 0.0755, 0.0215, s, { weight: 600 });
-  p.ink('grey'); p.text('AUTO REVERSE CASSETTE', 0, -0.0010, 0.0024, { space: 0.0002 }); return texture(p.c, renderer);
-}
-/** Heater panel, 182 × 52 mm. */
-export function drawHvac(renderer) {
-  const p = sheet(0.182, 0.052, 1024), { g, X } = p; p.ink('white');
-  const modes = ['OFF', 'MAX', 'A/C', 'VENT', 'BI-LEV', 'HEAT', 'DEF']; modes.forEach((m, i) => p.text(m, -0.0795 + i * 0.0172, 0.0205, 0.0030, { weight: 600, squeeze: 0.95 }));
-  p.text('COOL', -0.0755, -0.0215, 0.0030, { weight: 600 }); p.ink('red'); p.text('HOT', 0.0225, -0.0215, 0.0030, { weight: 600 });
-  const w = g.createLinearGradient(X(-0.066), 0, X(0.016), 0); w.addColorStop(0, '#00a'); w.addColorStop(0.5, '#200'); w.addColorStop(1, '#0c0'); g.fillStyle = w; p.path([[-0.066, -0.0215], [0.016, -0.0232], [0.016, -0.0198]]); g.fill();
-  p.ink('white'); for (let i = 0; i <= 4; i++) { const a = 220 - i * 65; p.text(['O', '1', '2', '3', '4'][i], 0.066 + Math.cos(a * RAD) * 0.0195, 0.0005 + Math.sin(a * RAD) * 0.0195, 0.0036, { weight: 600 }); } p.text('FAN', 0.066, -0.0225, 0.0030, { weight: 600 });
+  const p = sheet(SHEET.w / 1000, SHEET.h / 1000, 2048, SHEET.w / 2000, 0), { g, X, Y, k } = p, put = letters(p), m = 0.001, on = Object.fromEntries(TELL.map(t => [t.id, t.x])); g.lineJoin = 'miter';
+  const mm = (id, pts) => pts.map(([x, y]) => [(on[id] + x) * m, y * m]), fill = (id, ...pts) => { p.ink(LIT); p.path(mm(id, pts)); g.fill(); }, line = (id, w, close, ...pts) => { p.ink(LIT); g.lineWidth = w * m * k; p.path(mm(id, pts), close); g.stroke(); }, arc = (id, x, y, r, a, b, w) => { p.ink(LIT); p.arc((on[id] + x) * m, y * m, r * m, a, b, w * m); }, dot = (id, x, y, r, ink = LIT) => { p.ink(ink); g.beginPath(); g.arc(X((on[id] + x) * m), Y(y * m), r * m * k, 0, 7); g.fill(); };
+  const word = (id, s, x, y, h, w, o) => { p.ink(LIT); put(s, (on[id] + x) * m, y * m, h * m, { w: w * m, v: 0.19, t: 0.16, gap: 0.15, ...o }); };
+  for (const [id, s] of [['left', -1], ['right', 1]]) fill(id, [s * -4.2, 2.1], [s * 0.2, 2.1], [s * 0.2, 4.6], [s * 4.3, 0], [s * 0.2, -4.6], [s * 0.2, -2.1], [s * -4.2, -2.1]);
+  for (let i = -2; i <= 2; i++) line('high', 0.55, false, [-4.9, i * 1.28], [-1.3, i * 1.28]); p.ink(LIT); g.beginPath(); { const x = q => X((on.high + q) * m), y = q => Y(q * m); g.moveTo(x(-0.6), y(2.95)); g.bezierCurveTo(x(3.2), y(3.3), x(4.9), y(1.5), x(4.9), y(0)); g.bezierCurveTo(x(4.9), y(-1.5), x(3.2), y(-3.3), x(-0.6), y(-2.95)); g.quadraticCurveTo(x(-1.1), y(0), x(-0.6), y(2.95)); g.fill(); }
+  line('battery', 0.95, true, [-5.9, 2.7], [5.9, 2.7], [5.9, -3.7], [-5.9, -3.7]); for (const s of [-1, 1]) fill('battery', [s * 3.4 - 1.05, 4.1], [s * 3.4 + 1.05, 4.1], [s * 3.4 + 1.05, 2.8], [s * 3.4 - 1.05, 2.8]); line('battery', 0.55, false, [-4.6, 0.1], [-2.2, 0.1]); line('battery', 0.55, false, [2.2, 0.1], [4.6, 0.1]); line('battery', 0.55, false, [3.4, 1.3], [3.4, -1.1]);
+  // somebody sitting, belted
+  dot('belt', -0.9, 4.45, 1.4); fill('belt', [-2.2, 2.35], [-1.5, 3.0], [0.3, 3.0], [1.1, 2.4], [2.3, -0.6], [2.5, -1.7], [-3.2, -1.7], [-3.1, 1.0]); line('belt', 0.9, false, [0.9, 2.6], [2.3, 4.35]); p.ink('#000'); g.lineWidth = 0.42 * m * k; p.path(mm('belt', [[-3.2, -1.75], [1.25, 3.35]]), false); g.stroke();
+  line('belt', 0.95, false, [-4.7, -3.5], [-3.0, -2.2], [-0.3, -1.9], [2.4, -2.0], [4.7, -2.8]); line('belt', 1.15, false, [-2.4, -2.5], [-1.0, -5.3]); line('belt', 1.15, false, [1.8, -2.4], [1.0, -5.3]);
+  for (const s of [-1, 1]) { const x = s * 4.25, y = 1.9; arc('brake', x, y, 2.55, 0, 360, 0.55); arc('brake', x, y, 3.65, 140, 220, 0.95); arc('brake', x, y, 3.65, -40, 40, 0.95); } line('brake', 0.5, false, [-4.25, 3.6], [-4.25, 1.2]); dot('brake', -4.25, 0.45, 0.32); word('brake', 'P', 4.35, 1.9, 2.9, 2.0, { v: 0.15, t: 0.14 }); word('brake', 'BRAKE', 0, -3.55, 2.9, 11.2, { v: 0.17, t: 0.15 });
+  arc('antilock', 0, 4.5, 2.6, 0, 360, 0.55); arc('antilock', 0, 4.5, 3.75, 140, 220, 1.0); arc('antilock', 0, 4.5, 3.75, -40, 40, 1.0); word('antilock', 'ABS', 0, 4.5, 1.7, 3.6, { v: 0.17, t: 0.15 }); word('antilock', 'ANTI-', 0.6, -1.55, 2.9, 9.6, { v: 0.16, t: 0.14 }); word('antilock', 'LOCK', 0, -5.7, 2.9, 8.6, { v: 0.16, t: 0.14 });
+  word('gages', 'CHECK', 0, 2.2, 3.5, 12.3); word('gages', 'GAGES', 0, -2.2, 3.5, 12.6); word('engine', 'SERVICE', 0, 4.3, 3.5, 16.2); word('engine', 'ENGINE', 0, 0, 3.5, 14.0); word('engine', 'SOON', 0, -4.3, 3.5, 10.8); word('airbag', 'AIR', 0, 2.7, 4.2, 7.8, { v: 0.17 }); word('airbag', 'BAG', 0, -2.7, 4.2, 10.0, { v: 0.17 });
+  p.ink(LIT); g.lineWidth = 0.55 * m * k; g.beginPath(); { const x = q => X((on.drl + q) * m), y = q => Y(q * m); g.moveTo(x(0.6), y(2.5)); g.bezierCurveTo(x(3.4), y(2.8), x(4.5), y(1.3), x(4.5), y(0)); g.bezierCurveTo(x(4.5), y(-1.3), x(3.4), y(-2.8), x(0.6), y(-2.5)); g.quadraticCurveTo(x(0.1), y(0), x(0.6), y(2.5)); g.stroke(); } for (const y of [-1, 0, 1]) for (let i = 0; i < 3; i++) dot('drl', -0.9 - i * 1.4 - (y ? 0 : 0.3), y * 2.0, 0.62 - i * 0.13);
   return texture(p.c, renderer);
 }
-
-/** Vacuum-fluorescent radio display, redrawn when its text changes. */
-export function createDisplay(renderer) {
-  const c = document.createElement('canvas'); c.width = 768; c.height = 144; const g = c.getContext('2d', CPU), t = texture(c, renderer); let last = '';
-  const SEG = { 0: 'abcdef', 1: 'bc', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgcd', 6: 'afgedc', 7: 'abc', 8: 'abcdefg', 9: 'abcdfg', '-': 'g', ' ': '' };
-  const seg = (ch, x, y, w, h) => { // slanted seven-segment digit; unlit segments stay faintly visible
-    const q = 11, S = { a: [0, 0, 1, 0], b: [1, 0, 1, 0.5], c: [1, 0.5, 1, 1], d: [0, 1, 1, 1], e: [0, 0.5, 0, 1], f: [0, 0, 0, 0.5], g: [0, 0.5, 1, 0.5] };
-    for (const n in S) { const [a, b, d, e] = S[n], on = (SEG[ch] || '').includes(n); g.strokeStyle = on ? '#fff' : '#0b0b0b'; g.lineWidth = q; g.lineCap = 'butt'; const dx = a === d ? 0 : 8, dy = a === d ? 8 : 0, sl = yy => (1 - yy) * 9; g.beginPath(); g.moveTo(x + a * w + dx + sl(b), y + b * h + dy); g.lineTo(x + d * w - dx + sl(e), y + e * h - dy); g.stroke(); }
-  };
-  return {
-    texture: t,
-    set(clock, temp, unit) {
-      const key = clock + temp + unit; if (key === last) return; last = key; g.fillStyle = '#000'; g.fillRect(0, 0, 768, 144);
-      const [h, m] = clock.split(':'); const H = h.padStart(2, ' '); seg(H[0], 34, 30, 40, 84); seg(H[1], 104, 30, 40, 84); g.fillStyle = '#fff'; g.fillRect(172, 50, 11, 11); g.fillRect(168, 86, 11, 11); seg(m[0], 200, 30, 40, 84); seg(m[1], 270, 30, 40, 84);
-      const T = String(temp).padStart(3, ' '); [...T].forEach((ch, i) => seg(ch, 470 + i * 68, 30, 40, 84)); g.fillStyle = '#fff'; g.font = `700 46px ${FONT}`; g.textAlign = 'left'; g.fillText('°' + unit, 684, 62); g.font = `700 22px ${FONT}`; g.fillText('OUT', 414, 48); g.fillText('SIDE', 414, 72); g.fillRect(380, 26, 3, 92); t.needsUpdate = true;
-    },
-  };
-}
-
-/** The road map on the dash: invented county roads on cream paper. sRGB canvas. */
-export function drawMap(renderer) {
-  const W = 1024, H = 480, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', CPU); let s = 7; const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
-  g.fillStyle = '#ddd5bd'; g.fillRect(0, 0, W, H); g.fillStyle = '#d3d8b8'; for (let i = 0; i < 9; i++) { g.beginPath(); g.ellipse(r() * W, r() * H, 60 + r() * 120, 30 + r() * 70, r() * 3, 0, 7); g.fill(); }
-  g.strokeStyle = '#8fb4cf'; g.lineWidth = 4; for (let j = 0; j < 3; j++) { g.beginPath(); let y = 80 + j * 160; g.moveTo(0, y); for (let x = 0; x < W; x += 16) { y += (r() - 0.5) * 16; g.lineTo(x, y); } g.stroke(); }
-  g.strokeStyle = '#b9b2a0'; g.lineWidth = 1.5; for (let x = 30; x < W; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); } for (let y = 20; y < H; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
-  for (const [col, w, n] of [['#a8584c', 3, 4], ['#b98d4a', 4, 1]]) { g.strokeStyle = col; g.lineWidth = w; for (let i = 0; i < n; i++) { const y = (i + 0.6) / (n + 0.2) * H; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(W * 0.3, y + (r() - 0.5) * 90, W * 0.6, y + (r() - 0.5) * 90, W, y + (r() - 0.5) * 60); g.stroke(); } }
-  g.fillStyle = '#4a4640'; g.font = `500 15px ${FONT}`; for (const n of ['Dry Creek', 'Anselm', 'Weller', 'Tryon Jct', 'Broken Fork', 'Loup City Rd', 'Merrin', 'Oconto Flat', 'Sargo', 'Hyde', 'Callan']) { const x = 40 + r() * (W - 160), y = 24 + r() * (H - 40); g.beginPath(); g.arc(x - 8, y - 5, 3.4, 0, 7); g.fill(); g.fillText(n, x, y); }
-  const t = texture(c, renderer); return t;
+/** Digits 0-9 of the counters stacked bottom to top (v = digit/10), narrower and rounder than the print. A cell is DIGIT mm high, the distance from one to the next on the drum. */
+export const DIGIT = 5.4;
+export function drawDigits(renderer) {
+  const p = sheet(0.0045, DIGIT * 0.010, 64, 0, DIGIT * 0.005), put = letters(p); p.ink(LIT);
+  for (let i = 0; i < 10; i++) put(i, 0, (i + 0.5) * DIGIT / 1000, 0.0045, { w: i === 1 ? 0.0017 : 0.0034, v: 0.17, t: 0.15 });
+  const t = texture(p.c, renderer); t.wrapT = THREE.RepeatWrapping; return t;
 }

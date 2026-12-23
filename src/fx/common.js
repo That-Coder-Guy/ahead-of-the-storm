@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
 import { SKY_LIB } from '../core/glsl.js';
 import { hash } from '../core/world.js';
+import { BODY, BED, ROOF } from '../core/dims.js';
+import { HOOD_GLSL } from '../core/body-lines.js';
 import { aside } from '../props/aside.js';
 import { clamp01 } from './noise.js';
 
@@ -56,10 +58,11 @@ float pixelAt(float d){ return d*2.0/(projectionMatrix[1][1]*uRes.y); }
 /** Is a render-space point inside our own truck (cab, bed and hood)? Needs uniform mat4 uTruckInv. */
 export const TRUCK_GLSL = /* glsl */`
 uniform mat4 uTruckInv;
+${HOOD_GLSL}
 bool insideTruck(vec3 P){
   vec3 q = (uTruckInv*vec4(P, 1.0)).xyz;
-  if (abs(q.x) > 1.0 || abs(q.z) > 2.75) return false;
-  float roof = q.z < -1.0 ? 1.08 : q.z > 0.95 ? 1.25 : mix(1.08, 1.86, smoothstep(-1.0, -0.38, q.z));
+  if (abs(q.x) > 0.97 || q.z < ${BODY.nose} || q.z > ${BODY.tail}) return false;
+  float roof = q.z < -1.133 ? hoodTop(q.xz) : q.z > ${BED.outerFront.toFixed(1)} ? ${BED.rim} : mix(1.25, ${ROOF.y}, smoothstep(-1.133, -0.48, q.z));
   return q.y < roof;
 }`;
 

@@ -5,13 +5,14 @@ import { SKY_LIB } from './glsl.js';
 import { Pass, makeRT } from './pass.js';
 import { createDefaultSky } from './sky-default.js';
 import { createPost } from './post.js';
+import { MIRROR, EYE } from './dims.js';
 
 /** Object layers. Everything defaults to MAIN. */
-export const LAYER = { MAIN: 0, NO_MIRROR: 1, MIRROR_ONLY: 2, SHADOW0: 10 };
+export const LAYER = { MAIN: 0, NO_MIRROR: 1, MIRROR_ONLY: 2, AROUND: 3, SHADOW0: 10 }; // AROUND: only in the pictures of the surroundings that the paint mirrors, outside
 
 export function createPipeline(ctx) {
   const { renderer, scene, cockpit, camera } = ctx;
-  camera.layers.enable(LAYER.NO_MIRROR);
+  camera.layers.enable(LAYER.NO_MIRROR); const far = 12; // of the cockpit's scene
   const domeRT = makeRT(1024, 512, { mips: true, wrapS: THREE.RepeatWrapping });
   const irrRT = makeRT(48, 32, { wrapS: THREE.RepeatWrapping });
   renderer.setRenderTarget(domeRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.setRenderTarget(irrRT); renderer.clear();
@@ -64,7 +65,7 @@ export function createPipeline(ctx) {
     return { i, rt, cam, half, depth, ahead, stage, list: [], dark: false, stale: true, M: U['uShadowM' + i].value };
   };
   const sr = ctx.quality.shadowRes;
-  const cascades = [makeCascade(0, sr, 48, 400, 26), makeCascade(1, sr, 380, 2400, 230), makeCascade(2, Math.min(sr, 2048), 2.1, 8, 0)];
+  const cascades = [makeCascade(0, sr, 48, 400, 26), makeCascade(1, sr, 380, 2400, 230), makeCascade(2, Math.min(sr, 2048), 1.8, 8, 0.98)];
   const saved = [], shadows = {
     /** Register an object (and its children) as a shadow caster. Materials must come from createWorldMaterial or carry userData.depth. */
     add(obj, { near = true, far = true, cabin = false } = {}) {
@@ -102,7 +103,7 @@ export function createPipeline(ctx) {
   }
 
   const tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3(), o = new THREE.Vector3();
-  const aim = c => { const p = U.uCarPos.value; return c.i === 2 ? tmp.set(p.x, p.y + 1.15, p.z).addScaledVector(U.uCarFwd.value, 0.55) : tmp.copy(p).addScaledVector(U.uCarFwd.value, c.ahead); };
+  /* the last one holds the cab, the hood and the mirrors: z −2.4 .. 0.4 */ const aim = c => { const p = U.uCarPos.value; tmp.copy(p).addScaledVector(U.uCarFwd.value, c.ahead); if (c.i === 2) tmp.y += 1.12; return tmp; };
   const shown = m => { for (; m; m = m.parent) if (!m.visible) return false; return true; };
   function renderShadows() {
     dir.copy(U.uKeyDir.value); let lit = U.uKeyColor.value.y > 1e-5;
@@ -161,25 +162,50 @@ export function createPipeline(ctx) {
   // ---------------------------------------------------------------- targets
   let ext, main, W = 1, H = 1;
   const rw = ctx.quality.mirror ? 1024 : 512, rearRaw = makeRT(rw, rw / 4, { depth: true, stencil: true, samples: 2 }), rear = makeRT(rw, rw / 4, { mips: true });
+  rearRaw.depthTexture = new THREE.DepthTexture(rw, rw / 4, THREE.UnsignedInt248Type); rearRaw.depthTexture.format = THREE.DepthStencilFormat; rearRaw.resolveDepthBuffer = true;
   U.tRear.value = rear.texture;
-  const flip = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vec2(1.0 - vUv.x, vUv.y), 0.0).rgb, 1.0); }', { tSrc: { value: rearRaw.texture } }, { name: 'mirror-flip' });
+  // alpha carries 1/distance, so that the door mirrors, which look from elsewhere, can move the picture to where it belongs. Things are a little wider there, so that their
+  // soft edges go with them. What is far off counts as endlessly far: it would hardly move, and a thin pole, which the depth buffer misses in places, would come apart
+  const flip = new Pass(/* glsl */`uniform sampler2D tSrc, tDepth; void main(){ vec2 uv = vec2(1.0 - vUv.x, vUv.y), p = 1.0/vec2(textureSize(tDepth, 0)); float d = 1.0;
+    for (float i = -2.0; i < 3.0; i++) d = min(d, min(textureLod(tDepth, uv + vec2(p.x*i, 0.0), 0.0).r, textureLod(tDepth, uv + vec2(0.0, p.y*i), 0.0).r));
+    float w = 1.666667 - d*1.666633; gl_FragColor = vec4(textureLod(tSrc, uv, 0.0).rgb, w*smoothstep(0.004, 0.012, w)); }`, { tSrc: { value: rearRaw.texture }, tDepth: { value: rearRaw.depthTexture } }, { name: 'mirror-flip' });
   const rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 30000); rearCam.layers.enable(LAYER.MIRROR_ONLY);
   const post = createPost(ctx), mirrors = [], frustum = new THREE.Frustum(), view = new THREE.Matrix4(); let looked = false;
   // the outside picture behind the cab: after everything solid in the cockpit, before the glass, and only where nothing solid stands
   const copy = new THREE.Mesh(bg.geometry, new THREE.ShaderMaterial({ name: 'copy', uniforms: U, depthWrite: false, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }', fragmentShader: 'uniform sampler2D tExterior; void main(){ gl_FragColor = vec4(texelFetch(tExterior, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }' }));
   copy.frustumCulled = false; copy.renderOrder = 1000; cockpit.add(copy);
 
+  // The rear view is taken from where the driver's eye would be behind the interior mirror, so that the bed and the road shift against each other as they do in glass
+  const behind = new THREE.Vector3(...MIRROR.center).addScaledVector(new THREE.Vector3(...MIRROR.look), -Math.hypot(...MIRROR.center.map((x, i) => x - EYE[i])));
+
+  let out = false, guests = [];
   const pipe = {
     domeRT, irrRT, bg, shadows, scale: 1, sky: null, post, rearCam,
     dark: () => cascades.map(c => c.dark), get width() { return W; }, get height() { return H; },
     /** Solid things in the cockpit that hide the outside. Each brings a lighter geometry for this in userData.outline (cockpit-view.js). */
     occlude(meshes, hood = false) { for (const of of meshes) { const m = new THREE.Mesh(of.userData.outline, hideMat); if (of.material.side !== THREE.FrontSide) throw new Error('occluders are one-sided'); m.frustumCulled = false; m.userData.of = of; m.userData.hood = hood; hideScene.add(m); } },
+    /** Seen from outside, the truck is one thing among others: grass and other cars stand in front of it, rain and dust drift past it. Then all that is in the cockpit's
+        scene moves to the outside one, where one depth buffer sorts it out, and there is no second picture to draw. */
+    get outside() { return out; }, set outside(on) {
+      if (on === out) return; out = on; if (on) { guests = cockpit.children.filter(o => o !== copy); scene.add(...guests); renderer.setRenderTarget(hidden); renderer.clear(); } else cockpit.add(...guests);
+      stamp.mesh.visible = !on;
+    },
+    /** Draws the meshes under `root`, which nobody has seen yet, once each, a few milliseconds at a time: their programs, shadow twins and buffers are ready after that */
+    async rehearse(root) {
+      const all = [], jobs = [], stage = new THREE.Scene(), c = cascades[2]; let t = performance.now(); const pause = async () => { if (performance.now() - t > 3) { await new Promise(r => setTimeout(r, 6)); t = performance.now(); } };
+      const both = (m, f) => { const own = m.material, twin = own.userData.depth; f(m, camera, main); if (twin) { m.material = twin; f(m, c.cam, c.rt); m.material = own; } }; // as it is seen, and as the sun's map sees it
+      stage.matrixWorldAutoUpdate = false; root.updateMatrixWorld(true); root.traverse(o => { if (o.isMesh) all.push(o); });
+      for (const m of all) { both(m, (m, cam) => jobs.push(renderer.compileAsync(m, cam))); await pause(); } await Promise.all(jobs);
+      for (const m of all) { stage.children[0] = m; both(m, (m, cam, target) => { renderer.setRenderTarget(target); renderer.render(stage, cam); }); await pause(); } stage.children.length = 0;
+    },
     /** Is any mirror glass on screen? With none, the rear view need not be drawn; it is redrawn at once when one comes back. */
     mirrorInView() {
-      if (!mirrors.length) cockpit.traverse(o => { if (/^mirror\d/.test(o.name)) mirrors.push(o); }); if (!mirrors.length) return true;
+      if (!mirrors.length) ctx.truck.traverse(o => { if (/^mirror\d/.test(o.name)) mirrors.push(o); }); if (!mirrors.length) return true;
       frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); frustum.planes[4].constant += 2; frustum.planes[5].constant += 2; // the camera's near plane is that of the outside view: mirrors are closer
-      return mirrors.some(m => frustum.intersectsObject(m));
+      return mirrors.some(m => m.visible && frustum.intersectsObject(m));
     },
+    /** Puts the rear camera where it belongs this frame: level across the road. The mirrors look its picture up by direction */
+    poseRear() { rearCam.position.copy(behind).applyMatrix4(ctx.truck.matrixWorld); rearCam.rotation.set(-0.02 - ctx.car.pitch, ctx.car.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld(); return rearCam; },
     setSky(s) { pipe.sky = s; bg.material = s.background; },
     resize() {
       const s = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -187,33 +213,31 @@ export function createPipeline(ctx) {
       if (w === W && h === H && ext) return;
       W = w; H = h; ext?.dispose(); main?.dispose();
       ext = makeRT(W, H, { depth: true, stencil: true, samples: ctx.quality.msaa, mips: true }); main = makeRT(W, H, { depth: true, samples: ctx.quality.msaa });
-      U.tExterior.value = ext.texture; outline?.dispose(); hidden?.dispose(); const small = { type: THREE.UnsignedByteType, format: THREE.RedFormat }; outline = makeRT(W >> 1, H >> 1, small); hidden = makeRT(W >> 1, H >> 1, { ...small, min: THREE.NearestFilter, mag: THREE.NearestFilter }); U.tHidden.value = hidden.texture; post.resize(W, H, s.x, s.y);
+      U.tExterior.value = ext.texture; outline?.dispose(); hidden?.dispose(); const small = { type: THREE.UnsignedByteType, format: THREE.RedFormat }; outline = makeRT(W >> 1, H >> 1, small); hidden = makeRT(W >> 1, H >> 1, { ...small, min: THREE.NearestFilter, mag: THREE.NearestFilter }); U.tHidden.value = hidden.texture; if (out) { renderer.setRenderTarget(hidden); renderer.clear(); } post.resize(W, H, s.x, s.y);
       ctx.bus.emit('resize', { width: W, height: H });
     },
     render() {
       const cp = U.uCamPos.value; rememberArrays(renderer.info.programs);
       scene.matrixWorldAutoUpdate = cockpit.matrixWorldAutoUpdate = false; scene.updateMatrixWorld(); cockpit.updateMatrixWorld();
       cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
-      camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix(); hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
+      camera.near = 0.03; camera.far = far; camera.updateProjectionMatrix(); if (!out) hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
       ctx.atmosphere.update(); dissolve();
       pipe.sky.render();
       irr.render(renderer, irrRT);
-      paintFill();
+      if (!out) paintFill();
       renderShadows();
       const looking = pipe.mirrorInView(); if (looking && (ctx.frame % (ctx.quality.mirror ? 2 : 3) === 0 || ctx.test || !looked)) {
-        const c = ctx.car;
-        rearCam.position.set(c.x - ctx.origin.x, c.y + 1.62, c.z - ctx.origin.z).addScaledVector(U.uCarFwd.value, -0.4);
-        rearCam.rotation.set(-0.02 - c.pitch, c.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld();
-        cp.copy(rearCam.position); U.uMirror.value = 1; U.uRes.value.set(rear.width, rear.height);
-        renderer.setRenderTarget(rearRaw); renderer.clear(); renderer.render(scene, rearCam); flip.render(renderer, rear); // mirror image
+        pipe.poseRear(); cp.copy(rearCam.position); U.uMirror.value = 1; U.uRes.value.set(rear.width, rear.height);
+        renderer.setRenderTarget(rearRaw); renderer.clear(); ctx.truck.visible = false; renderer.render(scene, rearCam); ctx.truck.visible = true; flip.render(renderer, rear); // mirror image
         cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
       } looked = looking;
+      if (out) for (const f of cockpit.userData.before || []) f(renderer, camera); // what the cab's own picture would have waited for
       // the sky and the copy fill whatever is left open, so colours need no clearing. With samples it costs nothing and keeps the target compressed
       const wipe = ctx.quality.msaa > 0;
       renderer.setRenderTarget(ext); renderer.clear(wipe, true, true);
-      renderer.render(scene, camera);
+      renderer.render(scene, camera); if (out) { post.render(ext.texture, ctx.dt); return; }
       renderer.setRenderTarget(main); renderer.clear(wipe, true, false);
-      camera.near = 0.03; camera.far = 12; camera.updateProjectionMatrix();
+      camera.near = 0.03; camera.far = far; camera.updateProjectionMatrix();
       renderer.render(cockpit, camera);
       camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
       post.render(main.texture, ctx.dt);
@@ -230,7 +254,7 @@ export function createPipeline(ctx) {
       const all = []; root.traverse(o => { if (o.isMesh || o.isLine || o.isPoints || o.isSprite) all.push(o); }); const list = [...first.values()];
       for (let i = 0; i < list.length; i += 6) steps.push(() => {
         const group = new Set(list.slice(i, i + 6)), masks = all.map(o => o.layers.mask); all.forEach(o => { if (!group.has(o)) o.layers.mask = 0; });
-        renderer.setRenderTarget(target); if (root === cockpit) { camera.near = 0.03; camera.far = 12; } camera.updateProjectionMatrix(); try { renderer.render(root, camera); } finally { all.forEach((o, k) => { o.layers.mask = masks[k]; }); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix(); }
+        renderer.setRenderTarget(target); if (root === cockpit) { camera.near = 0.03; camera.far = far; } camera.updateProjectionMatrix(); try { renderer.render(root, camera); } finally { all.forEach((o, k) => { o.layers.mask = masks[k]; }); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix(); }
       });
     }
     steps.push(() => post.render(main.texture, 1 / 60));

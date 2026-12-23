@@ -1,6 +1,6 @@
 # Ahead of the storm
 
-A first-person driving game set on the mostly empty grass plains of Nebraska as a thunderstorm rolls in. It runs in the browser. Everything you see and hear is generated in code: there are no image, model or sound files in the game.
+A first-person driving game set on the mostly empty grass plains of Nebraska as a thunderstorm rolls in. It runs in the browser. Everything you see and hear is generated in code: there are no image, model or sound files in the game. The truck is a 1997 Chevrolet C1500 Work Truck, modelled from drawings and photos.
 
 **[Play it in your browser](https://that-coder-guy.github.io/ahead-of-the-storm/)**
 
@@ -37,6 +37,7 @@ Time of day and distance to the storm are on the title screen. Press Esc to chan
 | W A S D or arrows | Drive |
 | Space | Handbrake |
 | Mouse | Look around, after clicking the view |
+| O | Outside view; the mouse circles the truck |
 | B | Look back while held |
 | V | Wipers |
 | H | Headlights |

@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
 import { UNIFORMS_GLSL, COMMON_GLSL, SHADOW_GLSL } from '../core/glsl.js';
 import { WORLD_GLSL } from '../core/world.js';
+import { BODY } from '../core/dims.js';
 
 // The shared shadow lookup, made legal for vertex shaders: no gl_FragCoord, and D3D has no textureLod for comparison samplers there.
 export const VERTEX_SHADOWS = SHADOW_GLSL.replaceAll('gl_FragCoord.xy', 'shadowSeed').replace(/texture(?:Lod|Grad)\(t, (.*?), (?:0\.0|vec2\(0\.0\), vec2\(0\.0\))\);/, 'texture(t, $1);');
@@ -10,7 +11,7 @@ export const VERTEX_SHADOWS = SHADOW_GLSL.replaceAll('gl_FragCoord.xy', 'shadowS
 /** Distance outside the truck's footprint, m (negative inside) */
 export const TRUCK_GAP = /* glsl */`
 float truckGap(vec2 p){
-  vec2 d = p - uCarPos.xz, f = normalize(uCarFwd.xz + 1e-6); vec2 a = abs(vec2(dot(d, vec2(-f.y, f.x)), dot(d, f))) - vec2(1.02, 2.72);
+  vec2 d = p - uCarPos.xz, f = normalize(uCarFwd.xz + 1e-6); vec2 a = abs(vec2(dot(d, vec2(-f.y, f.x)), dot(d, f) + ${((BODY.nose + BODY.tail) / 2).toFixed(3)})) - vec2(1.02, ${((BODY.tail - BODY.nose) / 2 + 0.05).toFixed(2)});
   return length(max(a, 0.0)) + min(max(a.x, a.y), 0.0);
 }`;
 

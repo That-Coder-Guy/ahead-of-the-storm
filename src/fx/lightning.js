@@ -3,6 +3,7 @@
 // thinner than about a pixel; bloom does the rest.
 import * as THREE from 'three';
 import { hash, groundHeight } from '../core/world.js';
+import { U } from '../core/uniforms.js';
 import { FX_LIB, FX_VERT_LIB, fxMaterial, addMesh, ORDER, sstep } from './common.js';
 
 const POOL = 4, NODES = 2600;
@@ -124,7 +125,7 @@ export function createLightning(ctx) {
         let main = ctx.storm.flashLevel(ev), br = first(ev) + main * 0.05, grow = 2;
         if (ctx.settings.reduceFlashes) { main = br = ev.energy * 0.05 * sstep(0, 0.12, ev.t) * (1 - sstep(0.25, last + 0.8, ev.t)); br *= 0.4; } // one slow, dim glow
         if (b.crawler) { grow = 1.1 * Math.pow(Math.min(1, ev.t / (last + 0.25)), 0.7) + 0.05; const env = 1 - sstep(last + 0.15, last + 0.85, ev.t); main = env * (0.008 + main * 0.03); br = main * 0.6; }
-        b.un.uLevel.value.set(main, br, grow); b.mesh.visible = main > 0.0008;
+        const eye = U.uFlashEye.value.x ** 0.6; b.un.uLevel.value.set(main * eye, br * eye, grow); b.mesh.visible = main > 0.0008;
         b.mesh.matrix.makeTranslation(ev.x - o.x, b.y, ev.z - o.z);
         const d = Math.hypot(ev.x - ctx.car.x, ev.z - ctx.car.z); b.flare.visible = !b.crawler && d < 2500 && main > 0.02;
         if (b.flare.visible) { b.flare.matrix.makeTranslation(ev.x - o.x, b.y + 2, ev.z - o.z); b.glow.uSize.value = 34; const k = main * 2.6; b.glow.uGlow.value.set(0.80 * k, 0.78 * k, 1.05 * k); }

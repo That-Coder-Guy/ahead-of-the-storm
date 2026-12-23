@@ -4,10 +4,14 @@
 //   one-shots (foley.js) ─► cab ────────────────────┤
 //   thunder, birds, insects, horn ─► outside ─ glass ┼─► scene ─► limiter ─► soft clip ─► volume ─► out
 //   radio ─► AM speaker ────────────────────────────┘
+//
+// While ctx.view.outside is on the listener rides along at the camera behind the truck (listen() below): the kernels get `out` = 1, the glass opens, what
+// sounds in the cab sinks to a murmur, and one-shots that also sound outdoors reach the ear by a second way, `open`, which is shut in the cab.
 import { KERNELS, kernelSource, Rand } from './kernels.js';
 import { thunder, THUNDER_RANGE, SOUND_SPEED } from './thunder.js';
 import { tune } from './radio.js';
 import { roadX, crossDist, hash } from '../core/world.js';
+import { TRUCK } from '../core/vehicle.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -17,6 +21,7 @@ const db = x => 10 ** (x / 20);
 // strike still has somewhere to go.
 const MIX = { engine: -4, road: 0, wind: -9.5, rain: 0.5, thunder: -2.5, nature: -8, foley: -9, radio: -20 };
 const STORM = { rain: 5, wind: 8.5, mask: 2.5 }; // dB the rain and the wind grow by at full force, and how far the running gear sinks under them
+const GLIDE = 0.07;               // s, time constant of the step out of the cab: 95 % of the way after 0.2 s
 const VOICES = 8, PENDING = 14;   // thunder: how many may sound at once, how many may be in preparation
 const BLINK = 1.45;               // turn-signal flashes per second, in phase with the lamp in src/car/cockpit-gauges.js
 const SEAM_CELL = 11;             // metres; about half of these cells hold a tar seam
@@ -37,7 +42,7 @@ export class Rig {
   /** ac: any BaseAudioContext; lib: result of bakeLibrary(); studio: see studio.js, without one everything is computed here */
   constructor(ac, lib, studio = () => Promise.resolve(null)) {
     this.ac = ac; this.lib = lib; this.studio = studio; this.ready = false; this.rand = new Rand(4242); this.last = new Map();
-    this.thunders = []; this.playing = []; this.horns = []; this.radioOn = false; this.blink = false;
+    this.thunders = []; this.playing = []; this.horns = []; this.radioOn = false; this.blink = false; this.out = 0; this.at = { x: 0, z: 0, yaw: 0 };
   }
 
   async init({ worklet = true } = {}) {
@@ -56,24 +61,28 @@ export class Rig {
     // ---- buses
     const B = this.bus = {}; for (const k in MIX) B[k] = G(db(MIX[k]));
     this.cab = G(1); this.cab.connect(scene); this.bed = G(1); this.bed.connect(this.cab); for (const k of ['engine', 'road', 'wind', 'rain']) B[k].connect(this.bed); for (const k of ['foley', 'radio']) B[k].connect(this.cab);
-    const shelf = this.outside = F('highshelf', 1900, 0.7, -5); shelf.connect(F('lowpass', 5200, 0.5)).connect(scene); // through the closed windows
+    const shelf = this.outside = F('highshelf', 1900, 0.7, -5), panes = F('lowpass', 5200, 0.5); shelf.connect(panes).connect(scene); // through the closed windows
     B.thunder.connect(F('lowshelf', 75, 0.7, -5)).connect(shelf); B.nature.connect(shelf); // the deepest rumble would eat all the headroom
     // the cab is a small upholstered box: a handful of early reflections
     const ir = ac.createBuffer(2, Math.round(ac.sampleRate * 0.05), ac.sampleRate), r = new Rand(99);
     for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let k = 0; k < 26; k++) { const t = 0.0018 + 0.045 * r.next() ** 1.5; d[Math.floor(t * ac.sampleRate)] += r.bi() * Math.exp(-t / 0.011); } }
-    const room = ac.createConvolver(), damp = F('lowpass', 3200, 0.5); room.normalize = false; room.buffer = ir; B.foley.connect(damp); B.rain.connect(damp); damp.connect(room).connect(G(0.32)).connect(this.bed);
+    const room = ac.createConvolver(), damp = F('lowpass', 3200, 0.5), walls = G(0.32); room.normalize = false; room.buffer = ir; B.foley.connect(damp); B.rain.connect(damp); damp.connect(room).connect(walls).connect(this.bed);
+    this.open = G(0); this.open.connect(F('highpass', 110, 0.6)).connect(this.cab); // outdoors a blow on the axle is a slap, without the boom of the floor
 
     // ---- sources
     this.k = {}; for (const name in KERNELS) { this.k[name] = this.kernel(name); this.k[name].node.connect(B[name]); }
     this.buf = {}; for (const k in this.lib) this.buf[k] = Array.isArray(this.lib[k]) ? this.lib[k].map(b => this.toBuffer(b)) : this.toBuffer(this.lib[k]);
     const loop = (name, dest) => { const g = G(0); this.loop(this.buf[name]).connect(g).connect(dest); return g; };
-    this.loops = { crickets: loop('crickets', B.nature), frogs: loop('frogs', B.nature), dayInsects: loop('dayInsects', B.nature), grass: loop('grass', B.nature), motor: loop('motor', B.foley) };
-    const grille = F('lowpass', 2100, 0.6); grille.connect(scene); this.loops.horn = loop('horn', grille);
+    this.loops = { crickets: loop('crickets', B.nature), frogs: loop('frogs', B.nature), dayInsects: loop('dayInsects', B.nature), grass: loop('grass', B.nature), motor: loop('motor', B.foley), antilock: loop('antilock', B.foley) };
+    const grille = F('lowpass', 2100, 0.6), paper = F('lowpass', 3700, 0.9); grille.connect(scene); this.loops.horn = loop('horn', grille);
 
     // ---- AM radio: narrow band, small paper cone, slightly overdriven
     const drive = ac.createWaveShaper(), dc = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1; dc[i] = Math.tanh(x * 1.7) / Math.tanh(1.7); } drive.curve = dc;
     this.radioIn = G(1); this.radioGain = G(0);
-    this.radioIn.connect(F('highpass', 330, 0.8)).connect(drive).connect(F('lowpass', 3300, 0.7)).connect(F('lowpass', 3700, 0.9)).connect(F('peaking', 1250, 1.2, 6)).connect(this.radioGain).connect(B.radio);
+    this.radioIn.connect(F('highpass', 330, 0.8)).connect(drive).connect(F('lowpass', 3300, 0.7)).connect(paper).connect(F('peaking', 1250, 1.2, 6)).connect(this.radioGain).connect(B.radio);
+    // what changes on the way out of the cab: [parameter, inside, outside]
+    this.ways = [[B.foley.gain, db(MIX.foley), db(MIX.foley - 26)], [this.open.gain, 0, db(MIX.foley + 2)], [walls.gain, 0.32, 0], [B.radio.gain, db(MIX.radio), db(MIX.radio - 6)], [paper.frequency, 3700, 620],
+      [B.nature.gain, db(MIX.nature), db(MIX.nature + 1.5)], [B.thunder.gain, db(MIX.thunder), db(MIX.thunder + 0.5)], [shelf.gain, -5, 0], [panes.frequency, 5200, 12000], [grille.frequency, 2100, 5200]];
     this.ready = true; return this;
   }
 
@@ -99,20 +108,29 @@ export class Rig {
     this.last.set(param, v); param.setTargetAtTime(v, this.ac.currentTime, tau);
   }
 
-  /** play a one-shot (or a random one of several); returns the source */
-  shot(buffer, { gain = 1, rate = 1, pan = 0, at = 0, bus = this.bus.foley, lowpass = 0, skip = 0 } = {}) {
+  /** play a one-shot (or a random one of several); returns the source. air: it also sounds outdoors */
+  shot(buffer, { gain = 1, rate = 1, pan = 0, at = 0, bus = this.bus.foley, air = false, lowpass = 0, skip = 0 } = {}) {
     if (Array.isArray(buffer)) buffer = buffer[this.rand.next() * buffer.length | 0];
     const { ac } = this, s = ac.createBufferSource(), g = ac.createGain(); s.buffer = buffer; s.playbackRate.value = rate; g.gain.value = gain; let n = s.connect(g);
     if (lowpass) { const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lowpass; f.Q.value = 0.5; n = n.connect(f); }
     if (pan && ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); n = n.connect(p); }
     if (skip) { const t = ac.currentTime + Math.max(0, at); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + 0.09); }
-    n.connect(bus); s.start(ac.currentTime + Math.max(0, at), skip); s.onended = () => n.disconnect(); return s;
+    n.connect(bus); if (air) n.connect(this.open); s.start(ac.currentTime + Math.max(0, at), skip); s.onended = () => n.disconnect(); return s;
   }
 
   // ------------------------------------------------------------------------------------------------ events
-  /** where something is relative to the driver: {distance, bearing (0 ahead, + right), pan} */
-  locate(car, x, z) {
-    const dx = x - car.x, dz = z - car.z, sn = Math.sin(car.yaw), cs = Math.cos(car.yaw), ahead = -sn * dx - cs * dz, right = cs * dx - sn * dz, d = Math.hypot(dx, dz);
+  /** the listener takes his seat, or his place behind the truck; what is sounding goes on, no click */
+  listen(out) {
+    this.out = out; for (const k in this.k) this.k[k].set('out', out); for (const [param, inside, outside] of this.ways) param.setTargetAtTime(out ? outside : inside, this.ac.currentTime, GLIDE);
+    for (const h of this.horns) h.d = 0; // a jump of the ear is no speed
+  }
+
+  /** {x, z, yaw} of who listens */
+  ear({ car, camera, origin, view }) { if (!this.out) return car; const a = this.at; a.x = camera.position.x + origin.x; a.z = camera.position.z + origin.z; a.yaw = car.yaw + view.look[0]; return a; }
+
+  /** where something is relative to the listener: {distance, bearing (0 ahead, + right), pan} */
+  locate(game, x, z) {
+    const ear = this.ear(game), dx = x - ear.x, dz = z - ear.z, sn = Math.sin(ear.yaw), cs = Math.cos(ear.yaw), ahead = -sn * dx - cs * dz, right = cs * dx - sn * dz, d = Math.hypot(dx, dz);
     return { distance: d, bearing: Math.atan2(right, ahead), pan: d > 0.1 ? right / d : 0 };
   }
 
@@ -120,7 +138,7 @@ export class Rig {
     // An AM receiver hears the stroke itself, at the speed of light: that is why the crackle comes with the flash.
     if (this.radioOn) for (const s of ev.strokes) this.shot(this.buf.sferic, { gain: clamp(s.amp * ev.energy * 1.7 * (9000 / Math.max(2500, ev.distance)) ** 0.7, 0, 2.2), rate: 0.8 + 0.4 * this.rand.next(), at: s.t, bus: this.radioIn });
     if (!(ev.distance < THUNDER_RANGE)) return;
-    const { bearing } = this.locate(game.car, ev.x, ev.z), q = this.thunders;
+    const { bearing } = this.locate(game, ev.x, ev.z), q = this.thunders;
     const { distance, type, strokes, energy, y0, seed } = ev, sound = { distance, type, strokes, energy, y0, seed, bearing }, job = { gen: null, t0: game.time, due: game.time + Math.max(0, ev.distance - 60) / SOUND_SPEED, loud: ev.energy / Math.max(300, ev.distance), distance: ev.distance, out: null };
     if (q.length >= PENDING) { const faint = q.reduce((a, b) => (b.loud < a.loud ? b : a)); if (faint.loud >= job.loud) return; q.splice(q.indexOf(faint), 1); }
     q.push(job); this.studio('thunder', sound).then(r => { if (r) this.thunderDone(job, r); else job.gen = thunder(sound); });
@@ -152,37 +170,38 @@ export class Rig {
   }
 
   impact(ev, game) {
-    const v = Math.abs(ev.speed || 0), pan = ev.x !== undefined ? this.locate(game.car, ev.x, ev.z).pan : 0, r = this.rand;
-    if (ev.type === 'soft') { this.shot(this.buf.brush, { gain: clamp(0.25 + v * 0.03, 0, 1), rate: 0.85 + 0.3 * r.next(), pan: pan * 0.6 }); return; }
-    this.shot(this.buf.crash, { gain: clamp(0.25 + v * 0.14, 0, 2.6), rate: clamp(1.25 - v * 0.02, 0.85, 1.2), pan: pan * 0.4 }); if (v > 5) this.shot(this.buf.thud, { gain: 1.2 });
+    const v = Math.abs(ev.speed || 0), pan = ev.x !== undefined ? this.locate(game, ev.x, ev.z).pan : 0, r = this.rand;
+    if (ev.type === 'soft') { this.shot(this.buf.brush, { gain: clamp(0.25 + v * 0.03, 0, 1), rate: 0.85 + 0.3 * r.next(), pan: pan * 0.6, air: true }); return; }
+    this.shot(this.buf.crash, { gain: clamp(0.25 + v * 0.14, 0, 2.6), rate: clamp(1.25 - v * 0.02, 0.85, 1.2), pan: pan * 0.4, air: true }); if (v > 5) this.shot(this.buf.thud, { gain: 1.2, air: true });
   }
 
   /** Something large goes by. All optional: {speed (relative, m/s), distance (lateral, m), pan | side | x,z, size 0..1} */
   pass(ev, game) {
     const v = Math.abs(ev.speed ?? game.car.speed), size = ev.size ?? 0.6, d = Math.max(1.5, ev.distance ?? 3.6);
-    const pan = ev.pan ?? (ev.side !== undefined ? Math.sign(ev.side) * 0.8 : ev.x !== undefined ? this.locate(game.car, ev.x, ev.z ?? game.car.z).pan : -0.8);
-    this.shot(this.buf.whoosh, { gain: clamp((v / 30) ** 1.5 * size * 3 / d, 0, 1.6), rate: clamp(v / 45, 0.35, 1.7), pan, lowpass: 3500, skip: 0.62 }); // the event comes as it draws level: join the recording just before its middle
+    const pan = ev.pan ?? (ev.side !== undefined ? Math.sign(ev.side) * 0.8 : ev.x !== undefined ? this.locate(game, ev.x, ev.z ?? game.car.z).pan : -0.8);
+    const rate = clamp(v / 45, 0.35, 1.7), turn = this.out ? game.view.look[0] : 0, late = this.out && ev.oncoming ? 7 * Math.cos(turn) / v * rate : 0; // the camera meets it later than the cab, or before it when it looks back from ahead
+    this.shot(this.buf.whoosh, { gain: clamp((v / 30) ** 1.5 * size * 3 / d, 0, 1.6), rate, pan: pan * Math.cos(turn), lowpass: this.out ? 9000 : 3500, skip: clamp(0.62 - late, 0.3, 0.75), air: true }); // the event comes as it draws level: join the recording just before its middle
   }
 
   /** Another driver leans on the horn: a short warning, then a long one that sweeps past. {id, type, x, z} */
   otherHorn(ev, game) {
     if (ev.x === undefined || this.horns.length >= 3) return; const { ac } = this, big = ev.type === 'semi', g = ac.createGain(), air = ac.createBiquadFilter(); g.gain.value = 0; air.type = 'lowpass'; air.Q.value = 0.5; air.frequency.value = 2500;
     const pan = ac.createStereoPanner ? ac.createStereoPanner() : ac.createGain(); g.connect(air).connect(pan).connect(this.outside);
-    const src = (big ? [0.62, 0.78] : [1.02]).map(k => { const s = this.loop(this.buf.horn); s.connect(g); return { s, k }; });
-    this.horns.push({ id: ev.id, x: ev.x, z: ev.z, d: 0, v: 0, t: -this.locate(game.car, ev.x, ev.z).distance / SOUND_SPEED, end: 0.42 + (big ? 4.2 : 3.6), g, pan, air, src }); // it has to get here first
+    const src = (big ? [0.61, 0.735, 0.77, 0.925] : [1.0, 1.21]).map(k => { const s = this.loop(this.buf.horn); s.connect(g); return { s, k }; });
+    this.horns.push({ id: ev.id, x: ev.x, z: ev.z, d: 0, v: 0, t: -this.locate(game, ev.x, ev.z).distance / SOUND_SPEED, end: 0.42 + (big ? 4.2 : 3.6), g, pan, air, src }); // it has to get here first
   }
   stepHorns(game, dt) {
     for (let i = this.horns.length - 1; i >= 0; i--) {
       const h = this.horns[i], v = game.traffic?.find?.(o => o.id === h.id); if (v) { h.x = v.x; h.z = v.z; }
-      const at = this.locate(game.car, h.x, h.z), t = h.t += dt; if (h.d) h.v += (clamp((h.d - at.distance) / dt, -75, 75) - h.v) * 0.25; h.d = at.distance; if (h.v < -4 && t > 1.2) h.end = Math.min(h.end, t + 0.35); // lets go once it is past you
+      const at = this.locate(game, h.x, h.z), t = h.t += dt; if (h.d) h.v += (clamp((h.d - at.distance) / dt, -75, 75) - h.v) * 0.25; h.d = at.distance; if (h.v < -4 && t > 1.2) h.end = Math.min(h.end, t + 0.35); // lets go once it is past you
       const on = (t > 0 && t < 0.28) || (t > 0.42 && t < h.end); this.to(h.g.gain, on ? Math.min(1.1, 2.6 / (1 + h.d / 40)) : 0, on ? 0.015 : 0.03);
-      this.to(h.air.frequency, 1200 + 5000 / (1 + h.d / 60), 0.05); if (h.pan.pan) this.to(h.pan.pan, at.pan * 0.8, 0.05); for (const { s, k } of h.src) this.to(s.playbackRate, k * SOUND_SPEED / (SOUND_SPEED - h.v), 0.04);
+      this.to(h.air.frequency, (1200 + 5000 / (1 + h.d / 60)) * (1 + this.out), 0.05); if (h.pan.pan) this.to(h.pan.pan, at.pan * 0.8, 0.05); for (const { s, k } of h.src) this.to(s.playbackRate, k * SOUND_SPEED / (SOUND_SPEED - h.v), 0.04);
       if (t > h.end + 0.4) { for (const { s } of h.src) s.stop(); h.pan.disconnect(); this.last.delete(h.g.gain); this.horns.splice(i, 1); }
     }
   }
 
   shift() { this.shot(this.buf.seam, { gain: 0.10, rate: 1.15 }); } // automatic box: only a nudge through the floor
-  startEngine(now) { this.crankAt = now; this.shot(this.buf.starter, { gain: 0.34 }); }
+  startEngine(now) { this.crankAt = now; this.shot(this.buf.starter, { gain: 0.34, air: true }); }
 
   setRadio(on) {
     this.radioOn = on; if (!this.ready) return; this.to(this.radioGain.gain, on ? 1 : 0, 0.08); this.shot(this.buf.tick, { gain: 0.3, rate: 0.7 });
@@ -194,16 +213,18 @@ export class Rig {
   playTune(sound) { const g = this.ac.createGain(); g.gain.value = 0; this.to(g.gain, 0.55, 0.4); this.loop(this.toBuffer(sound)).connect(g).connect(this.radioIn); }
 
   // ------------------------------------------------------------------------------------------------ every frame
-  /** game: {car, storm, state:{mode,time}, time, settings:{volume}}; dt = simulated seconds since the last call */
+  /** game: {car, storm, state:{mode,time}, time, settings:{volume}, view, camera, origin}; dt = simulated seconds since the last call */
   update(game, dt) {
     if (!this.ready) return; const { car, storm, state } = game, now = game.time, menu = state.mode === 'menu', paused = state.mode === 'paused', K = this.k, still = menu && !car.autopilot, v = still ? 0 : car.speed, av = Math.abs(v); // behind the menu the truck stands parked
     this.to(this.volume.gain, clamp(game.settings.volume ?? 0.8, 0, 1) ** 1.7, 0.03); this.to(this.scene.gain, paused ? 0 : 1, paused ? 0.06 : 0.18); this.to(this.cab.gain, menu ? 0.45 : 1, 0.4);
+    const out = game.view?.outside ? 1 : 0, front = out && 0.5 - 0.5 * Math.cos(game.view.look[0]); if (out !== this.out) this.listen(out);
     if (paused || dt <= 0) return; if (this.tuneGen) this.stepRadio(); this.stepThunder(now); this.stepHorns(game, dt);
 
     // ---- engine (with a cold start when a drive begins)
-    let run = menu || car.engineOn === false ? 0 : 1, rpm = car.rpm; const c = now - (this.crankAt ?? -1e9);
-    if (run && c >= 0 && c < 2.4 && av < 2) { if (c < 0.80) { run = 0; rpm = 210; } else rpm = Math.max(car.rpm, 680 + 820 * ss(0.8, 1.05, c) * (1 - ss(1.15, 2.3, c))); }
-    K.engine.set('rpm', rpm); K.engine.set('throttle', menu ? 0 : car.throttle); K.engine.set('load', car.engineLoad); K.engine.set('run', run); K.engine.set('whine', car.gear < 0 && !menu ? av : 0);
+    if (car.cranking && !this.cranking) this.startEngine(now); this.cranking = car.cranking; // after a stall
+    let run = menu ? 0 : car.engineOn ? 1 : car.rpm > 250 ? 0.3 : 0, rpm = car.rpm; const c = now - (this.crankAt ?? -1e9); // a dying engine still coughs a few times
+    if (run && c >= 0 && c < 2.4 && av < 2) { if (c < 0.80) { run = 0; rpm = 210; } else rpm = Math.max(car.rpm, 625 + 800 * ss(0.8, 1.05, c) * (1 - ss(1.15, 2.3, c))); }
+    K.engine.set('rpm', rpm); K.engine.set('throttle', menu ? 0 : car.throttle); K.engine.set('load', car.engineLoad); K.engine.set('run', run); const w = car.gear < 0 ? 1 : car.gear === 1 ? 0.35 : car.gear === 2 ? 0.12 : 0; K.engine.set('whine', menu ? 0 : av * (car.gear === 1 ? 1.34 : 1)); K.engine.set('whineA', w); K.engine.set('cold', car.cold); K.engine.set('front', front); // the low gears sing, reverse most
     if (this.gear !== undefined && (this.gear < 0) !== (car.gear < 0) && !menu) this.shot(this.buf.shifter, { gain: 0.5 }); this.gear = car.gear;
 
     // ---- tyres
@@ -212,7 +233,7 @@ export class Rig {
     T.set('speed', v); T.set('asphalt', asphalt); T.set('gravel', gravel); T.set('grass', grass); T.set('wet', clamp(storm.wet * 0.75 + storm.rain * 0.5, 0, 1)); T.set('slip', car.slip); T.set('strip', av > 0.5 ? this.rumbleStrip(car, fx, fz) : 0); T.set('bump', clamp(Math.abs(car.accel[1]) * 0.35, 0, 1.5));
     this.seams(car, av, fz, asphalt);
     const kick = Math.abs(car.accel[1]); this.thudWait = Math.max(0, (this.thudWait || 0) - dt); // suspension: a hard vertical kick, no more often than an axle can manage
-    if (kick > 2.3 && kick > (this.kick || 0) && !this.thudWait && av > 0.6) { this.thudWait = 0.24; this.shot(this.buf.thud, { gain: clamp((kick - 1.6) * 0.15, 0.08, 1.5), rate: 0.9 + 0.25 * this.rand.next() }); } this.kick = kick;
+    if (kick > 2.3 && kick > (this.kick || 0) && !this.thudWait && av > 0.6) { this.thudWait = 0.24; this.shot(this.buf.thud, { gain: clamp((kick - 1.6) * 0.15, 0.08, 1.5), rate: 0.9 + 0.25 * this.rand.next(), air: true }); } this.kick = kick;
 
     // ---- wind over the cab, in the frame of the truck; same gust phase as the force in vehicle.js, so you hear what shoves you
     const swell = Math.sin(now * 1.3) * Math.sin(now * 0.41 + 1), g = 1 + storm.gust * 0.5 * swell, Wx = storm.wind[0] * g, Wz = storm.wind[1] * g, W = Math.hypot(Wx, Wz), rx = Wx - (still ? 0 : car.vx), rz = Wz - (still ? 0 : car.vz), head = -(rx * fx + rz * fz), side = rx * -fz + rz * fx, air = Math.hypot(head, side), N = K.wind;
@@ -227,7 +248,7 @@ export class Rig {
     K.rain.set('rain', storm.rain); K.rain.set('hail', storm.hail); K.rain.set('speed', Math.max(0, head));
 
     // ---- controls
-    const L = this.loops; this.to(L.horn.gain, car.horn ? 0.30 : 0, car.horn ? 0.012 : 0.03); this.to(L.motor.gain, this.wiping ? 0.022 : 0, 0.06); this.flasher(car.signal, now);
+    const L = this.loops; this.to(L.horn.gain, car.horn ? 0.30 + 0.10 * front : 0, car.horn ? 0.012 : 0.03); this.to(L.motor.gain, this.wiping ? 0.022 : 0, 0.06); this.to(L.antilock.gain, 0.30 * car.abs, 0.02); this.flasher(car.signal, now);
     this.nature(state.time, storm, W, av, now, menu);
   }
 
@@ -239,18 +260,18 @@ export class Rig {
   /** 0..1 how much of the truck runs on the milled grooves (same place as in src/road/highway.js) */
   rumbleStrip(car, fx, fz) {
     if (Math.abs(Math.abs(car.x - roadX(car.z)) - 3.9) > 1.7 || crossDist(car.z) < 10) return 0; let k = 0;
-    for (let i = 0; i < 4; i++) { const lf = i < 2 ? 1.55 : -1.8, ll = i & 1 ? 0.82 : -0.82, wx = car.x + fx * lf + fz * ll, wz = car.z + fz * lf - fx * ll, au = Math.abs(wx - roadX(wz)); if (((wz % 16) + 16) % 16 > 3.6) k += 0.5 * ss(3.60, 3.76, au) * (1 - ss(4.05, 4.21, au)); }
+    for (let i = 0; i < 4; i++) { const lf = i < 2 ? TRUCK.a : -TRUCK.b, ll = i & 1 ? 0.815 : -0.815, wx = car.x + fx * lf + fz * ll, wz = car.z + fz * lf - fx * ll, au = Math.abs(wx - roadX(wz)); if (((wz % 16) + 16) % 16 > 3.6) k += 0.5 * ss(3.60, 3.76, au) * (1 - ss(4.05, 4.21, au)); }
     return Math.min(1, k);
   }
 
   /** irregular tar seams: front axle then rear axle, spaced by wheelbase and speed */
   seams(car, av, fz, asphalt) {
-    const z = car.z + fz * 1.55, prev = this.seamZ; this.seamZ = z; if (prev === undefined || Math.abs(z - prev) > 8 || av < 1.5 || asphalt < 0.5) return;
+    const z = car.z + fz * TRUCK.a, prev = this.seamZ; this.seamZ = z; if (prev === undefined || Math.abs(z - prev) > 8 || av < 1.5 || asphalt < 0.5) return;
     const a = Math.min(z, prev), b = Math.max(z, prev);
     for (let k = Math.floor(a / SEAM_CELL); k <= Math.floor(b / SEAM_CELL); k++) {
       if (hash(k, 771) > 0.5) continue; const at = (k + hash(k, 772)) * SEAM_CELL; if (at < a || at >= b) continue;
-      const gain = 0.30 * (0.25 + 0.9 * hash(k, 773) ** 2.5) * clamp(av / 24, 0.15, 1.2) * asphalt, rate = 0.85 + 0.3 * hash(k, 774) + av * 0.003;
-      this.shot(this.buf.seam, { gain, rate }); this.shot(this.buf.seam, { gain: gain * 0.8, rate: rate * 0.93, at: 3.35 / av });
+      const gain = 0.30 * (0.25 + 0.9 * hash(k, 773) ** 2.5) * clamp(av / 24, 0.15, 1.2) * asphalt, rate = (0.85 + 0.3 * hash(k, 774) + av * 0.003) * (1 + 0.6 * this.out);
+      this.shot(this.buf.seam, { gain, rate, air: true }); this.shot(this.buf.seam, { gain: gain * 0.8, rate: rate * 0.93, at: (TRUCK.a + TRUCK.b) / av, air: true });
     }
   }
 

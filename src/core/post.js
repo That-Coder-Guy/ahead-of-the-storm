@@ -86,7 +86,7 @@ export function createPost(ctx) {
     const z = Math.min(eye.z, -1e-3); S.uSun.value.set(0.5 - eye.x / z / (t * cam.aspect) * 0.5, 0.5 - eye.y / z / t * 0.5, eye.z, 0); sunLook.uniforms.uDisc.value.set(0.0046 / (t * cam.aspect) * 0.5, 0.0046 / t * 0.5);
     S.uClear.value = clearLevel(U.uSunDir.value.y);
     let f = 0; U.uFlashPos.value.forEach((p, i) => { f += U.uFlashI.value.getComponent(i) / (1 + p.distanceToSquared(U.uCarPos.value) / 6e6); });
-    f *= U.uNight.value; dazzle = f > dazzle ? f : dazzle + (f - dazzle) * (1 - Math.exp(-dt * 5)); S.uDazzle.value = 1 / (1 + 2.6 * dazzle); adapt.uniforms.uStrike.value = Math.min(1, dazzle * 12);
+    f *= 1 - U.uFlashEye.value.x; dazzle = f > dazzle ? f : dazzle + (f - dazzle) * (1 - Math.exp(-dt * 5)); S.uDazzle.value = 1 / (1 + 2.6 * dazzle); adapt.uniforms.uStrike.value = Math.min(1, dazzle * 12);
   }
   const fxaa = new Pass(/* glsl */`uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uTime, uReach;
     float h(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }

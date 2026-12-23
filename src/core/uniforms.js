@@ -87,13 +87,17 @@ export const U = {
   uStorm: u(V4(-20000, 0, 1, 0)),    // x: render-space z of the gust front, y: x-offset for noise, z: strength 0..1, w: slow evolution time
   uWind: u(V4(0, 0, 0, 0)),          // xy: wind at the car (x,z m/s), z: gustiness 0..1, w: accumulated wind phase (m)
   uFlashPos: u([V3(), V3(), V3(), V3()]), // render space
+  uFlashEye: u(V4(1, 0, 1, 0)),          // lightning for an eye used to the dark: gain and roll-off of what it lights, gain and roll-off of the glow in the clouds (atmosphere.js)
   uFlashI: u(V4()),                  // intensity of each flash channel now, 0 when dark
   // ---- the truck
-  uCarPos: u(V3()),                  // render space, ground point under the truck centre
+  uCarPos: u(V3()),                  // render space, the origin of truck space: on the road, 1.55 m behind the front axle
   uCarFwd: u(V3(0, 0, -1)),
   uHeadPos: u([V3(), V3()]),
   uHeadDir: u(V3(0, 0, -1)),
-  uHeadlight: u(0),                  // 0 off, 1 low beam, 2 high beam (smoothed)
+  uHeadlight: u(0),                  // 0 off, 1 low beam, 2 high beam instead (smoothed); 0.15 daytime running lamps after dark
+  uBeam: u([V4(), V4(), V4(), V4(), V4()]), // shape of the beam that burns now, four lobes: strength (1 = hot spot of the low beam), middle to the right, 1/width, middle up, 1/height, as sines
+  uLamp: u(V4(1, 0.68, 0.42, 0)),    // rgb: irradiance at 1 m where the strength is 1; w: how far the light to the left is held down
+  uTailLight: u(V3()),               // tail lamps, irradiance at 1 m straight behind each (only the rain shows it: the ground they light is out of sight of the seat): red of the left one, red of the right one, white of each when reversing
   uCabinLight: u(0),                 // instrument lighting 0..1
   // ---- screen inputs for the cockpit pass
   tExterior: u(BLACK),               // the finished HDR view outside the truck, mipmapped; uv = gl_FragCoord.xy/uRes

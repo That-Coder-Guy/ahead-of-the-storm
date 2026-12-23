@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { noiseTex } from '../core/uniforms.js';
 import { Pass, makeRT } from '../core/pass.js';
+import { BLADE_ENDS_GLSL } from './glass-wipers.js';
 
 const HASH = /* glsl */`
 float h11(float p){ p = fract(p*0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
@@ -23,10 +24,12 @@ vec4 h41(vec2 p){ vec4 q = fract(vec4(p.xyxy)*vec4(0.1031, 0.1030, 0.0973, 0.109
 `;
 
 const WIPER_GLSL = /* glsl */`
-uniform vec4 uWiper[2];     /* pivot (m), inner radius, outer radius */
+uniform vec4 uWiper[2];     /* pivot (m), the shortest and longest reach along the line of the blade */
+${BLADE_ENDS_GLSL}
+uniform vec2 uWiperOff;     /* how far that line passes from the pivot */
 uniform vec4 uWiperMove[2]; /* angle before, angle now, direction (+1 up, −1 down, 0 still), water pushed ahead 0..1 */
 uniform vec2 uWiperFlex;    /* how far the blade ends trail the middle, before / now (m, signed) */
-float bladeAngle(float a, float flex, float r, vec4 w){ float x = (r - w.z)/(w.w - w.z)*2.0 - 1.0; return a - flex*x*x/max(r, 0.05); }
+float bladeAngle(float a, float flex, float s, vec2 w){ float x = (s - w.x)/(w.y - w.x)*2.0 - 1.0; return a - flex*x*x/max(s, 0.05); }
 `;
 
 /* the blades' directions before and now, and how far their ends stray from them */
@@ -64,10 +67,10 @@ void main(){
 ${wipers ? /* glsl */`
   for (int i = 0; i < 2; i++) {
     vec4 w = uWiper[i], mv = uWiperMove[i]; if (mv.z == 0.0) continue;
-    vec2 p = m - w.xy; vec4 b = i == 0 ? vBlade0 : vBlade1;                      /* far ahead of the blade or behind its last place? sin x <= x, so nothing it can touch is left out */
-    if ((b.z*p.y - b.w*p.x)*mv.z > 0.013 + vSlack || (b.x*p.y - b.y*p.x)*mv.z < -0.0023 - vSlack) continue;
-    float r = length(p); if (r < w.z - 0.004 || r > w.w + 0.006) continue;
-    float a = atan(p.y, p.x), a0 = bladeAngle(mv.x, uWiperFlex.x, r, w), a1 = bladeAngle(mv.y, uWiperFlex.y, r, w);
+    vec2 p = m - w.xy; float o = i == 0 ? uWiperOff.x : uWiperOff.y; vec4 b = i == 0 ? vBlade0 : vBlade1;                      /* far ahead of the blade or behind its last place? sin x <= x, so nothing it can touch is left out */
+    if ((b.z*p.y - b.w*p.x - o)*mv.z > 0.013 + vSlack || (b.x*p.y - b.y*p.x - o)*mv.z < -0.0023 - vSlack) continue;
+    float r = sqrt(max(dot(p, p) - o*o, 1e-6)); if (r < w.z - 0.004 || r > w.w + 0.006) continue;   /* place along the blade when it gets here, and its angle then */
+    float a = atan(p.y, p.x) - atan(o, r); w.zw = bladeEnds(i, a); float a0 = bladeAngle(mv.x, uWiperFlex.x, r, w.zw), a1 = bladeAngle(mv.y, uWiperFlex.y, r, w.zw);
     float half_ = 0.0022/r, past = (a - a1)*mv.z;               /* past > 0: still ahead of the blade */
     float edge = smoothstep(w.z - 0.004, w.z, r)*(1.0 - smoothstep(w.w, w.w + 0.0015, r));
     bool swept = past <= half_ && (a - a0)*mv.z >= -half_; if (!swept && (past <= 0.0 || past*r > 0.0128)) continue;   /* nowhere near the blade */
@@ -105,7 +108,7 @@ void main(){
   vec2 dir = flowDir(m); float stretch = hail ? 1.0 : 1.0 + fast*(0.25 + 1.3*b.x*b.x);
   vec2 c = position.xy*1.25; vQ = c; vS = vec2(b.y*40.0, fast);
   float A = R*slope*0.5; vD = vec4(A, 2.0*slope/R, hail ? 1.0 : 0.30*fast*step(1.6, R), hail ? 1.0 : 0.0);
-  m += (dir*c.y*stretch + vec2(dir.y, -dir.x)*c.x)*R*0.001;
+  m += onGlass(m)*(dir*c.y*stretch + vec2(dir.y, -dir.x)*c.x)*R*0.001;
   gl_Position = vec4(m/uSize*2.0 - 1.0, 0.0, 1.0);
 }`;
 const IMPACT_FRAG = /* glsl */`
@@ -125,13 +128,14 @@ void main(){
 
 const DROP_VERT = /* glsl */`
 attribute vec4 iA; attribute vec4 iB; uniform vec2 uSize; uniform float uErase; varying vec2 vQ; varying vec3 vD;
+FIELD
 /* iA: position now, position before (m). iB: radius (mm), stretch, contact slope, kind (1 = runner) */
 void main(){
   vec2 c = position.xy*1.1; vQ = c; vD = vec3(iB.x*iB.z*0.5, 2.0*iB.z/iB.x, iB.w); float R = iB.x*0.001;
-  vec2 d = iA.xy - iA.zw; float len = length(d); vec2 dir = len > 1e-6 ? d/len : vec2(0.0, -1.0), side = vec2(dir.y, -dir.x), p;
+  vec2 d = iA.xy - iA.zw; float len = length(d); vec2 dir = len > 1e-6 ? d/len : vec2(0.0, -1.0), side = vec2(dir.y, -dir.x), p; mat2 G = onGlass(iA.xy);
   if (uErase > 0.5) { /* capsule from the tail of the old position to the new one */
-    vec2 mid = 0.5*(iA.xy + iA.zw); float hl = 0.5*len + R*(0.8 + 0.6*iB.y); p = mid - dir*R*0.35*(iB.y - 1.0) + dir*c.y*hl + side*c.x*R*1.12; vD.x = hl/(R*1.12);
-  } else p = iA.xy + dir*c.y*R*(c.y < 0.0 ? iB.y : 1.0) + side*c.x*R;   /* long tail, round head */
+    vec2 mid = 0.5*(iA.xy + iA.zw); float hl = 0.5*len + R*(0.8 + 0.6*iB.y); p = mid + dir*c.y*0.5*len + G*(dir*R*(c.y*(0.8 + 0.6*iB.y) - 0.35*(iB.y - 1.0)) + side*c.x*R*1.12); vD.x = hl/(R*1.12);
+  } else p = iA.xy + G*(dir*c.y*R*(c.y < 0.0 ? iB.y : 1.0) + side*c.x*R);   /* long tail, round head */
   gl_Position = vec4(p/uSize*2.0 - 1.0, 0.0, 1.0);
 }`;
 const DROP_FRAG = /* glsl */`
@@ -145,7 +149,8 @@ const quad = [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0];
 
 export class WaterField {
   /**
-   * size [w, h] in metres, mm per texel, field: GLSL `vec2 force(vec2 m)` (m/s² along the glass) and `vec2 flowDir(vec2 m)` (unit),
+   * size [w, h] in metres, mm per texel, field: GLSL `vec2 force(vec2 m)` (m/s² along the glass) and `vec2 flowDir(vec2 m)` (unit)
+   * and `mat2 onGlass(vec2 m)` (true metres → metres of the texture),
    * uniforms for it, rects of the panes (metres), wipers: true to include the wiper code, maxDrops for the CPU batch
    */
   constructor(renderer, { size, mm, field, uniforms, rects, wipers, maxDrops, maxImpacts }) {
@@ -166,7 +171,7 @@ export class WaterField {
     };
     this.iA = new THREE.InstancedBufferAttribute(new Float32Array(maxDrops * 4), 4).setUsage(THREE.DynamicDrawUsage); this.iB = new THREE.InstancedBufferAttribute(new Float32Array(maxDrops * 4), 4).setUsage(THREE.DynamicDrawUsage);
     this.impacts = mesh(IMPACT_VERT(rects.length).replace('FIELD', field), IMPACT_FRAG, add);
-    this.erase = mesh(DROP_VERT, ERASE_FRAG, mul); this.drops = mesh(DROP_VERT, DROP_FRAG, add, { uErase: u(0) });
+    const DROP = DROP_VERT.replace('FIELD', field); this.erase = mesh(DROP, ERASE_FRAG, mul); this.drops = mesh(DROP, DROP_FRAG, add, { uErase: u(0) });
     for (const m of [this.erase, this.drops]) { m.geometry.setAttribute('iA', this.iA); m.geometry.setAttribute('iB', this.iB); }
     this.impacts.renderOrder = 0; this.erase.renderOrder = 1; this.drops.renderOrder = 2;
     this.evapDebt = 0; this.impactDebt = 0; this.seed = 1; this.clear();

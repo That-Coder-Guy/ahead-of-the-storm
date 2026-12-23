@@ -4,15 +4,18 @@
 //   glass-runners.js   CPU drops that run
 //   glass-wipers.js    wiper motor and model
 //   glass-dirt.js      baked dust, bugs, wiper haze
-//   glass-shade.js     refraction, glints, reflections, tint
+//   glass-shade.js     refraction, glints, light on dust and spray
+//   glass-marks.js     what the glass maker printed in the corners
+//   glass-pane.js      border, tint, blue band, the dash mirrored in the glass
 import * as THREE from 'three';
 import { makeRT } from '../core/pass.js';
-import { WINDSHIELD, ATLAS, PANES, paneGeometry } from './glass-geometry.js';
+import { WINDSHIELD, WINDSHIELD_GLSL, ATLAS, PANES, paneGeometry } from './glass-geometry.js';
 import { WaterField } from './glass-water.js';
 import { Runners } from './glass-runners.js';
-import { createWipers, BLADES } from './glass-wipers.js';
+import { createWipers, BLADES, bladePoint, bladeAt, bladeEnds } from './glass-wipers.js';
 import { bakeDirt } from './glass-dirt.js';
 import { createGlassMaterials } from './glass-shade.js';
+import { glassMarks } from './glass-marks.js';
 import { beforeCockpit } from './cockpit-view.js';
 
 const LEVELS = { // mm per texel, looks per pixel, running drops, side pane rate
@@ -22,14 +25,19 @@ const LEVELS = { // mm per texel, looks per pixel, running drops, side pane rate
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // ---------------------------------------------------------------- forces along the glass (m/s² felt by a drop), GLSL and JS twins
+// The windshield lies back 51° (the nose-down stance takes 1.5° off), which leaves two thirds of gravity along it. The air comes to rest low in the middle
+// and speeds up from there, upward and out to the pillars, round which the glass turns away in its last quarter metre.
 const [GW, GH] = WINDSHIELD.size;
 const WS_FIELD = /* glsl */`
+${WINDSHIELD_GLSL}
+mat2 onGlass(vec2 m){ return trueMetres(m/vec2(${GW}, ${GH})); }
 uniform float uWindAcc;
-vec2 flowDir(vec2 m){ vec2 g = m/vec2(${GW}, ${GH}); return normalize(vec2((g.x - 0.5)*1.25, 0.85)); }
-vec2 force(vec2 m){ vec2 g = m/vec2(${GW}, ${GH}); return vec2(0.0, -7.2) + flowDir(m)*uWindAcc*(0.65 + 0.6*g.y); }`;
+vec2 flowDir(vec2 m){ float x = m.x*${(1 / GW).toFixed(5)} - 0.5; return normalize(vec2(x*(1.0 + 5.0*x*x), 0.85)); }
+vec2 force(vec2 m){ vec2 g = m/vec2(${GW}, ${GH}) - vec2(0.5, 0.0); return vec2(0.0, -6.4) + flowDir(m)*uWindAcc*(0.62 + 0.55*g.y + 1.4*g.x*g.x); }`;
 const SIDE_FIELD = /* glsl */`
+mat2 onGlass(vec2 m){ return mat2(1.0); }
 uniform float uWindAcc;
-float backSign(vec2 m){ return m.y > ${ATLAS.rearY} ? 0.0 : m.x < ${ATLAS.split} ? -1.0 : 1.0; }
+float backSign(vec2 m){ return m.y > ${ATLAS.rearY.toFixed(4)} ? 0.0 : m.x < ${ATLAS.split.toFixed(4)} ? -1.0 : 1.0; }
 vec2 flowDir(vec2 m){ return normalize(vec2(backSign(m), 0.12)); }
 vec2 force(vec2 m){ return vec2(0.0, -9.4) + vec2(backSign(m), 0.10)*uWindAcc; }`;
 
@@ -39,20 +47,20 @@ export async function create(ctx) {
 
   // ---- water on the windshield
   const wsAcc = { value: 0 }, sideAcc = { value: 0 };
-  const uWiper = { value: BLADES.map(b => new THREE.Vector4(...b.pivot, b.r0, b.r1)) }, uWiperMove = { value: BLADES.map(() => new THREE.Vector4()) }, uWiperFlex = { value: new THREE.Vector2() };
-  const front = new WaterField(renderer, { size: WINDSHIELD.size, mm: Q.mm, field: WS_FIELD, uniforms: { uWindAcc: wsAcc, uWiper, uWiperMove, uWiperFlex }, rects: [[0, 0, GW, GH]], wipers: true, maxDrops: Q.runners + 400, maxImpacts: 1200 });
+  const uWiper = { value: BLADES.map(b => { const e = Array.from({ length: 13 }, (_, i) => bladeEnds(b, b.park + b.sweep * (i / 10 - 0.1))); return new THREE.Vector4(...b.pivot, Math.min(...e.map(x => x[0])), Math.max(...e.map(x => x[1]))); }) }, uWiperMove = { value: BLADES.map(() => new THREE.Vector4()) }, uWiperFlex = { value: new THREE.Vector2() }, uWiperOff = { value: new THREE.Vector2(...BLADES.map(b => b.offset)) };
+  const front = new WaterField(renderer, { size: WINDSHIELD.size, mm: Q.mm, field: WS_FIELD, uniforms: { uWindAcc: wsAcc, uWiper, uWiperMove, uWiperFlex, uWiperOff }, rects: [[0, 0, GW, GH]], wipers: true, maxDrops: Q.runners + 400, maxImpacts: 1200 });
   const sides = new WaterField(renderer, { size: ATLAS.size, mm: Q.side, field: SIDE_FIELD, uniforms: { uWindAcc: sideAcc }, rects: PANES.map(p => p.rect), wipers: false, maxDrops: 160 + 400, maxImpacts: 400 });
   const frontDrops = new Runners(front, {
     rects: [[0, 0, GW, GH]], max: Q.runners, rnd,
-    force(x, y, o) { const gx = (x / GW - 0.5) * 1.25, l = Math.hypot(gx, 0.85), a = wsAcc.value * (0.65 + 0.6 * y / GH); o[0] = gx / l * a; o[1] = -7.2 + 0.85 / l * a; },
+    force(x, y, o) { const u = x / GW - 0.5, gx = u * (1 + 5 * u * u), l = Math.hypot(gx, 0.85), a = wsAcc.value * (0.62 + 0.55 * y / GH + 1.4 * u * u); o[0] = gx / l * a; o[1] = -6.4 + 0.85 / l * a; },
   });
   const sideDrops = new Runners(sides, { rects: PANES.map(p => p.rect), max: 160, rnd, force(x, y, o, p) { const s = p === 2 ? 0 : p === 0 ? -1 : 1; o[0] = s * sideAcc.value; o[1] = -9.4 + 0.1 * sideAcc.value; } });
 
   const wipers = createWipers(ctx);
-  // which grid cells each blade can reach, in polar form, so sweeping the CPU load map is a compare per cell
-  const reach = BLADES.map(b => { const l = []; for (let j = 0; j < frontDrops.gh; j++) for (let i = 0; i < frontDrops.gw; i++) { const x = (i + 0.5) * 0.03 - b.pivot[0], y = (j + 0.5) * 0.03 - b.pivot[1], r = Math.hypot(x, y); if (r > b.r0 && r < b.r1) l.push([j * frontDrops.gw + i, Math.atan2(y, x)]); } return l; });
+  // which grid cells each blade can reach and at what angle it gets there, so sweeping the CPU load map is a compare per cell
+  const reach = BLADES.map(b => { const l = []; for (let j = 0; j < frontDrops.gh; j++) for (let i = 0; i < frontDrops.gw; i++) { const p = bladeAt(b, (i + 0.5) * 0.03, (j + 0.5) * 0.03); const [s0, s1] = bladeEnds(b, p[1]); if (p[0] > s0 && p[0] < s1) l.push([j * frontDrops.gw + i, p[1]]); } return l; });
   const carry = [0, 0]; const span = [[0, 0], [0, 0]];
-  const swept = (x, y) => { if (!wipers.moving) return false; for (let i = 0; i < 2; i++) { const b = BLADES[i], dx = x - b.pivot[0], dy = y - b.pivot[1], r = Math.hypot(dx, dy); if (r < b.r0 || r > b.r1) continue; const a = Math.atan2(dy, dx); if (a >= span[i][0] - 0.004 && a <= span[i][1] + 0.012) return true; } return false; };
+  const swept = (x, y) => { if (!wipers.moving) return false; for (let i = 0; i < 2; i++) { const b = BLADES[i], [s, a] = bladeAt(b, x, y); if (a < span[i][0] - 0.004) continue; const [s0, s1] = bladeEnds(b, a); if (s < s0 || s > s1) continue; if (a >= span[i][0] - 0.004 && a <= span[i][1] + 0.012) return true; } return false; };
 
   // ---- panes
   const dual = renderer.extensions.has('WEBGL_blend_func_extended'); // two passes (tint, then the rest) where it is missing
@@ -66,13 +74,14 @@ export async function create(ctx) {
     return { geo, m };
   };
   const ws = addPane('windshield', paneGeometry(WINDSHIELD.point, 40, 24), front, { windshield: true, rect: [0, 0, GW, GH] });
+  group.add(glassMarks());
   for (const p of PANES) addPane('glass-' + p.name, paneGeometry(p.point, 16, 12, p.span), sides, { windshield: false, taps: Math.min(Q.taps, 4), rect: p.rect });
 
   // light smeared across the windshield: a pass of its own at half the resolution, between the outside picture and the cockpit
   const glare = new THREE.Scene(), pane = new THREE.Mesh(ws.geo, ws.m.glare); let glareRT = null; glare.add(pane); glare.matrixWorldAutoUpdate = false; pane.frustumCulled = false;
   const fit = ({ width, height }) => { glareRT?.dispose(); glareRT = makeRT((width + 1) >> 1, (height + 1) >> 1); tGlare.value = glareRT.texture; ws.m.glare.uniforms.uFull.value.set(width, height); };
   fit(ctx.pipeline); ctx.bus.on('resize', fit); renderer.compile(glare, ctx.camera);
-  beforeCockpit(ctx, (r, camera) => { pane.matrixWorld.copy(truck.matrixWorld); r.setRenderTarget(glareRT); r.clear(true, false, false); r.render(glare, camera); });
+  beforeCockpit(ctx, (r, camera) => { if (ctx.view.outside) return; pane.matrixWorld.copy(truck.matrixWorld); r.setRenderTarget(glareRT); r.clear(true, false, false); r.render(glare, camera); });
 
   /** the part of the side atlas worth simulating for where the driver looks: always the left door, the others when he turns his head */
   function inView() { const y = ctx.view ? ctx.view.look[0] : 0, h = (ctx.settings.fov || 62) / 57.3 * 0.9; const r = Math.cos(y) < Math.cos(2.1 - h), right = y - h < -0.7 || y + h > 5.4; return r ? [0, 0, ...ATLAS.size] : right ? [0, 0, ATLAS.size[0], ATLAS.rearY] : [0, 0, ATLAS.split, ATLAS.rearY]; }
@@ -85,7 +94,7 @@ export async function create(ctx) {
     const wx = storm.wind[0], wz = storm.wind[1], sy = Math.sin(car.yaw), cy = Math.cos(car.yaw), rain = storm.rain, hail = storm.hail || 0;
     const v = car.speed, head = v + (sy * wx + cy * wz), air = Math.max(Math.abs(head), 0), gusty = 1 + 0.18 * Math.sin(ctx.time * 1.7) * Math.sin(ctx.time * 0.61 + 1.0);
     const facing = head > 0 ? 1 : 0.25;
-    wsAcc.value = 7.2 * (head * gusty / 19) ** 2 * (head > 0 ? 1 : 0.1); sideAcc.value = 9.4 * (head * gusty / 17) ** 2 * Math.sign(head);
+    wsAcc.value = 6.4 * (head * gusty / 17) ** 2 * (head > 0 ? 1 : 0.1); sideAcc.value = 9.4 * (head * gusty / 17) ** 2 * Math.sign(head);
     // ---- wipers
     wipers.step(dt, warm ? 0 : car.wiperSpeed, wetF);
     for (let i = 0; i < 2; i++) {
@@ -93,7 +102,7 @@ export async function create(ctx) {
       let got = 0, seen = 0; if (wipers.moving) { for (const [c, a] of reach[i]) if (a >= lo - 0.02 && a <= hi + 0.02) { got += frontDrops.load[c]; frontDrops.load[c] *= 0.1; seen++; } carry[i] = clamp(carry[i] * Math.exp(-dt * 2.2) + (seen ? got / seen : 0) * dt * 6, 0, 1); }
       mv.set(a0, a1, wipers.moving && wipers.dir ? wipers.dir : 0, carry[i]);
       if (wipers.moving && carry[i] > 0.12) { // the ridge lets go of a few drops, most of them at the turn
-        const w = Math.abs(Math.sin(wipers.phase)); if (rnd() < carry[i] * dt * (w < 0.35 && wipers.dir > 0 && wipers.phase > 1.5 ? 60 : 3)) { const b = BLADES[i], r = b.r0 + rnd() * (b.r1 - b.r0), a = a1 + wipers.dir * (0.006 + 0.005 * rnd()) / r; frontDrops.spawn(b.pivot[0] + Math.cos(a) * r, b.pivot[1] + Math.sin(a) * r, 2.0 + rnd() * 1.4, 0); }
+        const w = Math.abs(Math.sin(wipers.phase)); if (rnd() < carry[i] * dt * (w < 0.35 && wipers.dir > 0 && wipers.phase > 1.5 ? 60 : 3)) { const b = BLADES[i], [s0, s1] = bladeEnds(b, a1), p = bladePoint(b, s0 + rnd() * (s1 - s0), a1, wipers.dir * (0.006 + 0.005 * rnd())); frontDrops.spawn(p[0], p[1], 2.0 + rnd() * 1.4, 0); }
       }
     }
     uWiperFlex.value.set(wipers.prevFlex, wipers.flex);
@@ -139,7 +148,7 @@ export async function create(ctx) {
   ctx.bus.on('start', reset);
 
   const module = {
-    front, sides, frontDrops, sideDrops, wipers, shared, mats, simulate, reset,
+    group, front, sides, frontDrops, sideDrops, wipers, shared, mats, simulate, reset,
     /** 0..1 how much water is on the windshield (audio, UI) */
     get wetness() { return wetF; },
     update(simDt, realDt = 1 / 60) {
@@ -150,7 +159,7 @@ export async function create(ctx) {
       for (const { m, water } of mats) m.uniforms.tState.value = water.texture;
     },
     prewarm() { // compile the simulation shaders and allocate their targets behind the loading screen
-      frontDrops.spawn(0.7, 0.5, 3, 0); sideDrops.spawn(0.7, 0.3, 3, 0);
+      frontDrops.spawn(0.7, 0.4, 3, 0); sideDrops.spawn(0.5, 0.3, 3, 0);
       for (const [w, d] of [[front, frontDrops], [sides, sideDrops]]) { d.bead(0.5, 0.5, 1); d.step(1 / 60, { fill: 0, shares: [1, 1, 1], swept: null }); w.step(1 / 60, { impactsPerSecond: 600, moving: d.moving, extra: d.extra }); }
       reset();
     },

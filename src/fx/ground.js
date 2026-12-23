@@ -2,11 +2,13 @@
 // (rain) or streaming dust (gust front) that the wind drives along the surface.
 import * as THREE from 'three';
 import { LAYER } from '../core/pipeline.js';
+import { BODY } from '../core/dims.js';
+import { HOOD_GLSL } from '../core/body-lines.js';
 import { FX_LIB, FX_VERT_LIB, quadGeometry, randoms, fxMaterial, addMesh, PREMULTIPLIED, ORDER, mod, sstep } from './common.js';
 
 // ---------------------------------------------------------------- splashes
 const SPLASHES = 11000, HOOD_SPLASHES = 1100;
-const SPLASH_VERT = FX_VERT_LIB + /* glsl */`
+const SPLASH_VERT = FX_VERT_LIB + HOOD_GLSL + /* glsl */`
 attribute vec4 aSeed; uniform float uAmount; uniform mat4 uTruck;
 varying vec4 vCol; varying vec3 vQ; varying vec2 vId;
 void main(){
@@ -14,14 +16,14 @@ void main(){
   float rate = 7.0 + 4.0*aSeed.z, c = uTime*rate + aSeed.w*61.0, k = floor(c), t = c - k;
   vec2 r = hash22(aSeed.xy*517.0 + k*vec2(0.731, 1.379)); float big = aSeed.z*aSeed.z; vec3 P; bool hide = false;
 #ifdef HOOD
-  float zz = r.y; P = (uTruck*vec4((r.x*2.0 - 1.0)*0.76, mix(1.105, 1.03, zz), mix(-1.14, -2.5, zz), 1.0)).xyz;
+  vec3 h = vec3((r.x*2.0 - 1.0)*0.80, 0.0, mix(-1.22, -2.2, r.y)); h.y = hoodTop(h.xz) - 0.002; P = (uTruck*vec4(h, 1.0)).xyz;
   float size = 0.0025 + 0.0075*big;
 #else
   /* two thirds of them close by, where single splashes can be made out */
   float span = aSeed.w < 0.62 ? 16.0 : 46.0; vec3 fwd = -vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z);
   float ctr = uCamPos.z + sign(fwd.z)*span*0.44; float z = ctr + mod(r.y*span + uOrigin.w - ctr, span) - span*0.5;
   P = vec3(roadX(z) + (r.x*2.0 - 1.0)*5.4, 0.0, z); P.y = groundHeight(P.xz);
-  vec2 q = P.xz - uCarPos.xz; vec2 f = uCarFwd.xz; hide = abs(dot(q, f)) < 2.6 && abs(dot(q, vec2(-f.y, f.x))) < 0.95;
+  vec2 q = P.xz - uCarPos.xz, f = uCarFwd.xz; hide = abs(dot(q, f) + ${((BODY.nose + BODY.tail) / 2).toFixed(3)}) < ${((BODY.tail - BODY.nose) / 2 - 0.1).toFixed(2)} && abs(dot(q, vec2(-f.y, f.x))) < 0.95;
   float size = 0.010 + 0.020*big;
 #endif
   float dist = distance(P, uCamPos), px = pixelAt(dist); vec3 V = (P - uCamPos)/dist;

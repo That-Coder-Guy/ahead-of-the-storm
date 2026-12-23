@@ -180,14 +180,14 @@ void main(){
   /* the headlight beams: water or dust already in the air scatters them back. Sharp-edged, so sampled more finely */
   if (uHeadlight > 0.001 && a < 70.0) {
     float m = uAmount.y*0.0065 + uAmount.z*0.004 + w/max(b - a, 0.1)/len*0.6, dq = (b - a)/8.0; vec3 E = vec3(0.0), L0, L1;
-    /* above the cutoff of the low beam (0.052 is the highest it gets, see headlightAt) only the weak light around it is left, which is quick to work out */
+    /* above the cutoff of the low beam (0.07, about 4 degrees, see headlightAt) only the weak light around it is left, which is quick to work out */
     vec3 qa = uCam + d*a - uHeadPos[0], qb = uCam + d*b - uHeadPos[0];
-    if (uHeadlight <= 1.0 && dot(qa, vBeamUp - 0.052*uHeadDir) > 0.0 && dot(qb, vBeamUp - 0.052*uHeadDir) > 0.0) {
+    if (uHeadlight <= 1.0 && dot(qa, vBeamUp - 0.07*uHeadDir) > 0.0 && dot(qb, vBeamUp - 0.07*uHeadDir) > 0.0) {
       if (a < 15.0) for (int n = 0; n < 8; n++) {          /* beyond that not even at night does any of it show */
-        vec3 p = uCam + d*(a + (float(n) + j)*dq), p0 = p - uHeadPos[0], p1 = p - uHeadPos[1]; vec2 r2 = vec2(dot(p0, p0), dot(p1, p1)), z = vec2(dot(p0, uHeadDir), dot(p1, uHeadDir))*inversesqrt(r2);
-        float e = dot(z*z*smoothstep(0.02, 0.55, z)/(r2 + 1.0), vec2(0.010*85.0*uHeadlight)); E += e*e/(e + 0.25);
+        vec3 p = uCam + d*(a + (float(n) + j)*dq), p0 = p - uHeadPos[0], p1 = p - uHeadPos[1]; vec2 r2 = vec2(dot(p0, p0), dot(p1, p1)), n0 = inversesqrt(r2), z = vec2(dot(p0, uHeadDir), dot(p1, uHeadDir))*n0, y = (vec2(dot(p0, vBeamUp), dot(p1, vBeamUp))*n0 - uBeam[3].w)*uBeam[4].w;
+        float e = dot(exp(-(1.0 - z*z)*uBeam[2].w*uBeam[2].w - y*y)*smoothstep(0.02, 0.55, z)/(r2 + 1.0), vec2(uBeam[0].w*uLamp.r)); E += e*e/(e + 0.25);
       }
-      E *= vec3(1.0, 0.86, 0.66);
+      E *= uLamp.rgb/uLamp.r;
     } else for (int n = 0; n < 8; n++) { vec3 p = uCam + d*(a + (float(n) + j)*dq); vec3 e = headlightAt(p, 0, L0) + headlightAt(p, 1, L1); E += e*e.r/(e.r + 0.25); }   /* stray light outside the beam is too weak to matter */
     acc += E*dq*len*m*0.06;
   }
@@ -312,8 +312,7 @@ export function createVolume(ctx, noise3) {
       fogOff.value.set(mod(o.x - drift.x * 0.5, FOG_CELL), ctx.time * 0.15, mod(o.z - drift.z * 0.5, FOG_CELL));
       const moist = rain + fog > 0;
       main.mesh.visible = aim(main, camera, Math.tan(camera.fov * Math.PI / 360), camera.aspect, pipeline.width, moist);
-      const rc = pipeline.rearCam; // same pose the pipeline will give it this frame
-      rc.position.set(car.x - o.x, car.y + 1.62, car.z - o.z).addScaledVector(U.uCarFwd.value, -0.4); rc.rotation.set(-0.02 - car.pitch, car.yaw + Math.PI, 0, 'YXZ'); rc.updateMatrixWorld();
+      const rc = pipeline.poseRear();
       rear.mesh.visible = aim(rear, rc, Math.tan(rc.fov * Math.PI / 360), rc.aspect, U.tRear.value.image.width, moist);
     },
     prewarm() { const r = ctx.renderer; masking.render(r, mask); for (const v of [main, rear, whole]) { const was = v.count.value; v.count.value = SLICES; fill(v); v.count.value = 1; fill(v); v.count.value = was; } },

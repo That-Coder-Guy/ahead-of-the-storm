@@ -2,7 +2,7 @@
 //   r  dust film and specks (washed off by rain)   g  bug splats   b  haze left at the ends of the wiper arcs   a  dried water spots
 import { U } from '../core/uniforms.js';
 import { Pass, makeRT } from '../core/pass.js';
-import { BLADES } from './glass-wipers.js';
+import { BLADES, BLADE_ENDS_GLSL } from './glass-wipers.js';
 
 const v2 = p => `vec2(${p[0].toFixed(4)}, ${p[1].toFixed(4)})`;
 
@@ -17,13 +17,14 @@ export function bakeDirt(renderer, size, res) {
       vec2 c = floor(m/cell); vec4 a = h41(c + big*17.0); if (a.x > keep) return 0.0;
       vec2 p = (c + 0.2 + 0.6*a.yz)*cell; float r = mix(0.25, big, a.w*a.w); return (1.0 - smoothstep(r*0.5, r + 0.35, length(m - p)))*(0.4 + 0.6*fract(a.w*7.3));
     }
+    ${BLADE_ENDS_GLSL}
     void main(){
       vec2 size = ${v2(size)}, m = vUv*size, mm = m*1000.0;
       float cloudy = N(m*0.9).r*0.6 + N(m*3.3 + 0.4).r*0.4;
       float inArc = 0.0, arc = 0.0;
-      ${BLADES.map(b => `{ vec2 p = m - ${v2(b.pivot)}; float r = length(p), a = atan(p.y, p.x);
-        float in_ = smoothstep(${(b.r0 - 0.004).toFixed(4)}, ${(b.r0 + 0.004).toFixed(4)}, r)*(1.0 - smoothstep(${(b.r1 - 0.003).toFixed(4)}, ${(b.r1 + 0.002).toFixed(4)}, r))*smoothstep(${b.park.toFixed(3)}, ${(b.park + 0.01).toFixed(3)}, a)*(1.0 - smoothstep(${(b.park + b.sweep - 0.006).toFixed(3)}, ${(b.park + b.sweep + 0.004).toFixed(3)}, a));
-        inArc = max(inArc, in_); float e = max(exp(-pow((r - ${(b.r1 + 0.003).toFixed(4)})/0.004, 2.0))*step(${b.park.toFixed(3)}, a)*step(a, ${(b.park + b.sweep).toFixed(3)}), exp(-pow((a - ${(b.park + b.sweep + 0.008).toFixed(3)})*r/0.005, 2.0))*step(${b.r0.toFixed(3)}, r)*step(r, ${b.r1.toFixed(3)}));
+      ${BLADES.map((b, i) => `{ vec2 p = m - ${v2(b.pivot)}; float r = sqrt(max(dot(p, p) - ${(b.offset ** 2).toFixed(6)}, 1e-6)), a = atan(p.y, p.x) - atan(${b.offset.toFixed(4)}, r); vec2 e_ = bladeEnds(${i}, a);
+        float in_ = smoothstep(-0.004, 0.004, r - e_.x)*(1.0 - smoothstep(-0.003, 0.002, r - e_.y))*smoothstep(${b.park.toFixed(3)}, ${(b.park + 0.01).toFixed(3)}, a)*(1.0 - smoothstep(${(b.park + b.sweep - 0.006).toFixed(3)}, ${(b.park + b.sweep + 0.004).toFixed(3)}, a));
+        inArc = max(inArc, in_); float e = max(exp(-pow((r - e_.y - 0.003)/0.004, 2.0))*step(${b.park.toFixed(3)}, a)*step(a, ${(b.park + b.sweep).toFixed(3)}), exp(-pow((a - ${(b.park + b.sweep + 0.008).toFixed(3)})*r/0.005, 2.0))*step(e_.x, r)*step(r, e_.y));
         arc = max(arc, e*(0.35 + 0.65*N(vec2(a*0.8 + r*2.0, r)).r)); arc = max(arc, in_*0.10*smoothstep(0.56, 0.72, N(vec2(r*4.7, a*0.05 + ${(b.r1 * 3).toFixed(2)})).r)); }`).join('\n')}
       float dust = cloudy*cloudy*0.55 + 0.9*specks(mm, 5.0, 0.55, 0.55) + 0.8*specks(mm + 3.1, 13.0, 0.4, 0.9) + 0.25*N(m*40.0).a*cloudy;
       float corner = smoothstep(0.75, 1.0, abs(vUv.x*2.0 - 1.0)) + smoothstep(0.80, 1.0, vUv.y)*0.6 + smoothstep(0.10, 0.0, vUv.y);

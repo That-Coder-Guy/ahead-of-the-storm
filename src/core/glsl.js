@@ -1,6 +1,9 @@
 // Shared GLSL: uniform declarations, sky lookups, storm field, fog, shadows and the one surface-lighting model.
 import { WORLD_GLSL } from './world.js';
 import { PRECIP_NOISE_SCALE } from './storm-consts.js';
+import { ROOF, CAB, RAKE } from './dims.js';
+
+const f2 = x => x.toFixed(2);
 
 export const UNIFORMS_GLSL = /* glsl */`
 #define PI 3.14159265359
@@ -8,8 +11,8 @@ uniform float uTime; uniform vec3 uCamPos; uniform vec4 uOrigin; uniform vec2 uR
 uniform vec3 uSunDir, uMoonDir, uKeyDir, uKeyColor; uniform float uNight;
 uniform sampler2D tDome, tIrr, tSkyView, tCloudShadow, tNoise;
 uniform vec4 uCloudShadowRect; uniform vec3 uHaze;
-uniform vec4 uStorm, uWind; uniform vec3 uFlashPos[4]; uniform vec4 uFlashI;
-uniform vec3 uCarPos, uCarFwd, uHeadPos[2], uHeadDir; uniform float uHeadlight, uCabinLight;
+uniform vec4 uStorm, uWind; uniform vec3 uFlashPos[4]; uniform vec4 uFlashI, uFlashEye;
+uniform vec3 uCarPos, uCarFwd, uHeadPos[2], uHeadDir; uniform float uHeadlight, uCabinLight; uniform vec4 uBeam[5], uLamp;
 `;
 
 export const COMMON_GLSL = /* glsl */`
@@ -60,6 +63,7 @@ vec2 stormWind(vec2 p){            /* mean wind (x,z) m/s near the ground */
 
 /* ---- light helpers ---- */
 /* Lightning. Mostly directional: a close bolt is one hard source, the rest is what the cloud and the ground throw back. */
+vec3 flashSeen(float e){ e *= 5.0*uFlashEye.x; return e/(1.0 + uFlashEye.y*e)*vec3(0.74, 0.84, 1.0); }   /* the exposure follows the dark; without this a far strike would turn dusk into noon */
 vec3 flashIrradiance(vec3 P, vec3 N){
   if (uFlashI.x + uFlashI.y + uFlashI.z + uFlashI.w <= 0.0) return vec3(0.0);
   float e = 0.0;
@@ -69,8 +73,7 @@ vec3 flashIrradiance(vec3 P, vec3 N){
     vec3 d = uFlashPos[i] - P; float r2 = dot(d, d);
     e += I*(0.17 + 0.83*max(dot(N, d)*inversesqrt(r2), 0.0))/(1.0 + r2/6.0e6);
   }
-  e *= 5.0*mix(1.0, 0.30, uNight);           /* night exposure is ~20x more sensitive: keep strikes from whiting out */
-  return e*vec3(0.74, 0.84, 1.0);
+  return flashSeen(e);
 }
 float cloudShadow(vec3 P){
   /* project along the key light to the ground plane the map was built on (y = 0) */
@@ -78,17 +81,18 @@ float cloudShadow(vec3 P){
   vec2 uv = (q - uCloudShadowRect.xy)/uCloudShadowRect.z + 0.5;
   return textureLod(tCloudShadow, uv, 0.0).r;
 }
-/* irradiance (perpendicular) from the truck's headlights at P, direction to lamp in Lout */
+/* Irradiance (perpendicular) from the truck's headlights at P, direction to the lamp in Lout. One sealed beam a side, H6054: four soft lobes, wide and tall
+   as uBeam says (core/view.js, where the figures come from). h, v: sine of the angle right of and above the axis, which spares every arc tangent.
+   Low beam: the hot spot lies a little to the right and below the horizon, and the light to the left is held down for those who come the other way. */
 vec3 headlightAt(vec3 P, int i, out vec3 Lout){
-  vec3 d = P - uHeadPos[i]; float r2 = dot(d, d); float r = sqrt(r2); d /= r; Lout = -d;
+  vec3 d = P - uHeadPos[i]; float r2 = dot(d, d); d *= inversesqrt(r2); Lout = -d;
   if (uHeadlight <= 0.001) return vec3(0.0);
   vec3 f = uHeadDir; float z = dot(d, f); if (z <= 0.02) return vec3(0.0);
-  float k = inversesqrt(f.x*f.x + f.z*f.z)/z, h = atan((d.z*f.x - d.x*f.z)*k), v = atan((d.y - f.y*z)*k), below = min(v + 0.028, 0.0)*11.0;  /* angles right of and above the beam's axis */
-  float low = (exp(-h*h*14.0) + 0.35*exp(-h*h*3.0))*exp(-below*below)*(1.0 - smoothstep(-0.022, 0.004 + 0.03*max(h, 0.0), v));
-  float high = exp(-(h*h*40.0 + v*v*90.0))*1.7;
-  float I = low*min(uHeadlight, 1.0) + high*max(uHeadlight - 1.0, 0.0) + 0.010*z*z*min(uHeadlight, 1.0);
+  float h = d.z*f.x - d.x*f.z, v = d.y - f.y*z; vec4 a = (h - uBeam[1])*uBeam[2], b = (v - uBeam[3])*uBeam[4], e = uBeam[0]*exp(-a*a - b*b);
+  float left = 1.0 - uLamp.w*(1.0 - smoothstep(-0.0244, 0.0175, h))*smoothstep(-0.0209, -0.0079, v);
+  float I = dot(e.xyz, vec3(left))*(1.0 + 0.10*sin(h*92.0 + 2.2*sin(h*39.0) + float(i)*2.1)) + e.w;   /* the flutes of the lens leave streaks */
   I *= smoothstep(0.02, 0.55, z);            /* the lamp bowl hides the filament long before 90 degrees: no edge beside the truck */
-  return vec3(1.0, 0.86, 0.66)*I*85.0/(r2 + 1.0);
+  return uLamp.rgb*(I/(r2 + 1.0));
 }
 
 /* ---- fog ---- */
@@ -108,7 +112,7 @@ float precipTau(vec3 a, vec3 b){   /* optical depth of rain between two points n
 vec3 hazeColor(vec3 dir){ return domeRadiance(normalize(vec3(dir.x, max(dir.y, 0.018), dir.z)), 3.0); }
 vec3 fogged(vec3 col, vec3 P, float tau){   /* tau: optical depth of the rain */
   vec3 d = P - uCamPos; float L = length(d); vec3 dir = d/max(L, 1e-3);
-  vec3 fl = flashIrradiance(P, vec3(0.,1.,0.)); fl /= 1.0 + 4.0*uNight*fl.b;
+  vec3 fl = flashIrradiance(P, vec3(0.,1.,0.));
   vec3 T = exp(-uHaze*L);
   col = col*T + (hazeColor(dir) + fl*0.05)*(1.0 - T);
   if (tau > 0.001) { float Tp = exp(-tau); col = col*Tp + (precipColor(dir)*0.87 + fl*0.09)*(1.0 - Tp); }   /* 0.87: matches the rain curtain the sky draws */
@@ -132,7 +136,7 @@ float pcf(highp sampler2DShadow t, vec3 c, float r){
 float shadowMaps(vec3 P, vec3 N){
   if (uShadowOn < 0.5) return 1.0;
 #ifdef CABIN
-  vec4 c = uShadowM2*vec4(P + N*0.004, 1.0); return pcf(tShadow2, c.xyz, 2.0);
+  vec4 c = uShadowM2*vec4(P + N*0.006, 1.0); return pcf(tShadow2, c.xyz, 3.0);   /* as soft as the sun leaves the edge of a roof a metre away */
 #else
   vec4 c = uShadowM0*vec4(P + N*0.05, 1.0);
   if (all(greaterThan(c.xyz, vec3(0.02))) && all(lessThan(c.xyz, vec3(0.98)))) return pcf(tShadow0, c.xyz, 1.8);
@@ -169,21 +173,21 @@ vec3 directLight(Surface s, vec3 V, vec3 L, vec3 E){
   if (s.sss > 0.0) { float back = sat(-NoL)*0.6 + 0.25*pow(sat(dot(-V, L)), 4.0); c += diff*s.sss*back*vec3(1.15, 1.25, 0.6); }
   return c*E;
 }
-#ifdef CABIN
+#if defined(CABIN) && !defined(SKIN_OUTSIDE)
 /* Lightning reaches the cabin only through the glass: follow the ray to the cab wall and see whether it leaves above the sill. */
 vec3 flashInCab(vec3 P, vec3 N){
   if (uFlashI.x + uFlashI.y + uFlashI.z + uFlashI.w <= 0.0) return vec3(0.0);
-  vec3 q = P - uCarPos, rt = vec3(-uCarFwd.z, 0.0, uCarFwd.x); vec3 p = vec3(dot(q, rt), q.y, dot(q, uCarFwd));
-  float inside = step(abs(p.x), 0.82)*step(p.y, 1.84)*step(-0.95, p.z)*step(p.z, 1.03);
+  vec3 q = P - uCarPos, rt = vec3(-uCarFwd.z, 0.0, uCarFwd.x); vec3 p = vec3(dot(q, rt), q.y, dot(q, uCarFwd)); p.y += p.z*${RAKE};   /* the body leans forward */
+  float inside = step(abs(p.x), 0.89)*step(p.y, ${f2(ROOF.y)})*step(${f2(-CAB.backZ)}, p.z)*step(p.z, 1.12);
   float e = 0.0;
   for (int i = 0; i < 4; i++) {
     float I = i==0?uFlashI.x:i==1?uFlashI.y:i==2?uFlashI.z:uFlashI.w; if (I <= 0.0) continue;
     vec3 d = uFlashPos[i] - P; float r2 = dot(d, d); d *= inversesqrt(r2); vec2 h = vec2(dot(d, rt), dot(d, uCarFwd));
-    float t = min((h.x > 0.0 ? 0.84 - p.x : -0.84 - p.x)/(abs(h.x) < 1e-3 ? 1e-3 : h.x), (h.y > 0.0 ? 1.05 - p.z : -0.97 - p.z)/(abs(h.y) < 1e-3 ? 1e-3 : h.y));
-    float y = p.y + d.y*max(t, 0.0); float open = smoothstep(1.06, 1.20, y)*(1.0 - smoothstep(1.66, 1.82, y));
+    float t = min((h.x > 0.0 ? 0.87 - p.x : -0.87 - p.x)/(abs(h.x) < 1e-3 ? 1e-3 : h.x), (h.y > 0.0 ? 0.88 - p.z : ${f2(-CAB.backZ)} - p.z)/(abs(h.y) < 1e-3 ? 1e-3 : h.y));
+    float y = p.y + d.y*max(t, 0.0); float open = smoothstep(1.17, 1.29, y)*(1.0 - smoothstep(1.62, 1.74, y));
     e += I*(0.02 + 0.75*open*max(dot(N, d), 0.0))/(1.0 + r2/6.0e6);
   }
-  return mix(flashIrradiance(P, N), e*5.0*mix(1.0, 0.30, uNight)*vec3(0.74, 0.84, 1.0), inside);
+  return mix(flashIrradiance(P, N), flashSeen(e), inside);
 }
 #else
 #define flashInCab flashIrradiance

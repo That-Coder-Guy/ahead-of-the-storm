@@ -2,14 +2,15 @@
 // The rest is put in order: three bands (roof, middle, floor), each sorted by direction around the head and, within a direction, nearest first,
 // so that little is shaded twice. A band is one draw call that covers just the directions in view.
 import * as THREE from 'three';
-import { EYE } from '../core/dims.js';
+import { EYE, LEAN } from '../core/dims.js';
 
 const HEAD = [0.24, 0.19, 0.19];               // how far the eye strays from EYE on each axis (view.js)
+const EYES = [EYE, EYE.map((x, i) => x + LEAN[i])]; // ahead, and leaning over to look back; what neither sees is not seen on the way either
 const BINS = 32, BANDS = [0.55, -0.62], RUN = 48; // directions per turn; elevations between the bands, rad; triangles that stay together
 const TAU = Math.PI * 2;
 
 /** Leave out what faces away from every eye point. eyes: [[x, y, z]…] in the space of the geometry, each with the reach of the head around it. */
-export function facingOnly(g, eyes = [EYE], reach = HEAD) {
+export function facingOnly(g, eyes = EYES, reach = HEAD) {
   const p = g.attributes.position.array, ix = g.index.array, out = new Uint32Array(ix.length); let n = 0;
   for (let i = 0; i < ix.length; i += 3) {
     const a = ix[i] * 3, b = ix[i + 1] * 3, c = ix[i + 2] * 3, ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];

@@ -1,7 +1,7 @@
 // The driver's head: sits in the cab, leans with the truck, looks into corners.
 import * as THREE from 'three';
 import { U } from './uniforms.js';
-import { EYE, HEADLAMPS, RAKE } from './dims.js';
+import { EYE, LEAN, HEADLAMPS, RAKE } from './dims.js';
 import { SHIFT } from './vehicle.js';
 import { PERIOD, MILE } from './world.js';
 
@@ -42,8 +42,9 @@ export function createView(ctx) {
       }
       const reach = 0.07 + 0.11 * jolt; head.clampScalar(-reach, reach); joltT += dt; jolt *= Math.exp(-dt * 1.7);
       back += ((ctx.input.lookBack ? 1 : 0) - back) * (1 - Math.exp(-realDt * 9)); lead += (car.steer * 0.55 - lead) * (1 - Math.exp(-dt * 3));
-      const yaw = (p.yaw ?? 0) + ctx.input.lookX + lead + back * 2.75, pitch = (p.pitch ?? -0.035) + ctx.input.lookY; view.look[0] = yaw; view.look[1] = pitch;
-      v.set(EYE[0] + head.x + Math.sin(yaw) * -0.05, EYE[1] + head.y, EYE[2] + head.z).applyMatrix4(ctx.truck.matrixWorld); camera.position.copy(v);
+      const yaw = (p.yaw ?? 0) + ctx.input.lookX + lead - back * 2.85, pitch = (p.pitch ?? -0.035) + ctx.input.lookY - back * 0.065; view.look[0] = yaw; view.look[1] = pitch;
+      const s = Math.min(1, Math.max(0, (Math.abs(yaw) - 1.2) / 1.3)), lean = s * s * (3 - 2 * s); // over the shoulder the driver leans to the middle of the cab, or he would see nothing but his head restraint
+      v.set(EYE[0] + head.x + Math.sin(yaw) * -0.05 * (1 - lean) + LEAN[0] * lean, EYE[1] + head.y + LEAN[1] * lean, EYE[2] + head.z + LEAN[2] * lean).applyMatrix4(ctx.truck.matrixWorld); camera.position.copy(v);
       const jk = jolt * jolt * Math.exp(-joltT * 2.2); // the head whips and settles after a hard hit
       e.set(pitch + head.y * 0.15 - jk * 0.20 * Math.cos(joltT * 17), yaw + jk * 0.10 * Math.sin(joltT * 13), -head.x * 0.25 + jk * 0.13 * Math.sin(joltT * 19)); q.setFromEuler(e); camera.quaternion.copy(pose).multiply(q); // level along the road, not along the hood
       if (p.cam) { const c = p.cam; camera.position.copy(ctx.truck.position); camera.position.x += c[0]; camera.position.y += c[1]; camera.position.z += c[2]; camera.rotation.set(p.pitch ?? 0, p.yaw ?? 0, 0, 'YXZ'); }

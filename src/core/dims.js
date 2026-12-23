@@ -2,6 +2,7 @@
 // Truck space: origin on the centre line at road level, −Z forward, +X right, +Y up, metres, body level. The front axle is at z −1.550.
 // How the body sits on its springs (RAKE) is in the truck matrix, not in these numbers: see core/view.js.
 export const EYE = [-0.431, 1.470, 0.036];           // driver's eye point
+export const LEAN = [0.28, 0.03, -0.15];             // how far it moves when he looks back: clear of his own head restraint, over the middle of the bench
 export const WHEEL = { center: [-0.431, 1.227, -0.402], radius: 0.179, tilt: 0.44 }; // steering wheel: centre line of the rim, whose tube is 0.0295 thick; tilt = radians the top leans away from the driver
 export const DASH = { topY: 1.335, frontZ: -1.13, backZ: -0.66, halfWidth: 0.80 };   // topY = the rear edge ("brow"), the highest line; from there the pad falls forward to y 1.255 at the glass
 export const HOOD = { startZ: -1.213, endZ: -2.354, y: 1.253, noseY: 1.041, halfWidth: 0.80, halfWidthRear: 0.846 }; // noseY = front lip; the crest before it is at y 1.098, z −2.29

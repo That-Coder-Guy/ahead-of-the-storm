@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import { startServer } from './serve.mjs';
 import { launch, openGame, parseArgs } from './browser.mjs';
 
-/** Runs in the page. */
-async function look() {
+/** Runs in the page. back: from where the eye is when the driver leans over to look back; then only the holes behind him count. */
+async function look(back) {
   const mod = p => import(new URL(p, document.baseURI).href), car = n => mod(`src/car/cockpit-${n}.js`);
   const D = await mod('src/core/dims.js'), L = await mod('src/core/body-lines.js'), G = await car('geo'), { PAL } = await car('palette'), { MIRRORS } = await car('mirror'), W = await mod('src/car/glass-wipers.js'), glass = await mod('src/car/glass-geometry.js');
   const dash = await car('dash'), wheel = await car('wheel'), wheelM = G.at(...D.WHEEL.center, -D.WHEEL.tilt), panel = await car('panel-print'), three = await import('three');
@@ -16,7 +16,7 @@ async function look() {
   const tris = [], add = (part, build, M) => { const b = new G.Builder(); build(b); for (const [g, m] of b.parts) { const h = M ? g.clone().applyMatrix4(M) : g, p = h.attributes.position.array, ix = h.index.array, at = [names.get(m) || '-', part]; for (let i = 0; i < ix.length; i += 3) { const [a, c, d] = [ix[i] * 3, ix[i + 1] * 3, ix[i + 2] * 3]; tris.push([p[a], p[a + 1], p[a + 2], p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2], p[d] - p[a], p[d + 1] - p[a + 1], p[d + 2] - p[a + 2], at]); } } };
   add('dash', dash.buildDash); add('cab', (await car('cab')).buildCab); add('door', (await car('door')).buildDoors); add('seat', (await car('seat')).buildSeat); add('hood', (await car('hood')).buildHood); add('skin', (await car('exterior')).buildSkins);
   add('wheel', wheel.buildWheel, wheelM); add('column', wheel.buildColumn, wheelM); add('shifter', wheel.buildShifter, wheelM);
-  const E = D.EYE, RAD = Math.PI / 180, dir = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)], see = p => { const x = p[0] - E[0], y = p[1] - E[1], z = p[2] - E[2]; return [Math.atan2(x, -z) / RAD, Math.atan2(y, Math.hypot(x, z)) / RAD]; };
+  const E = back ? D.EYE.map((x, i) => x + D.LEAN[i]) : D.EYE, RAD = Math.PI / 180, dir = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)], see = p => { const x = p[0] - E[0], y = p[1] - E[1], z = p[2] - E[2]; return [Math.atan2(x, -z) / RAD, Math.atan2(y, Math.hypot(x, z)) / RAD]; };
   // a coarse map of directions says which triangles a ray can meet
   const STEP = 3, bins = new Map(), key = (a, e) => a * 1000 + e, wrap = a => ((a % 120) + 120) % 120;
   for (const t of tris) {
@@ -64,7 +64,8 @@ async function look() {
     const R = D.REAR_WINDOW; if (d[2] > 0) { t = 1; for (let i = 0; i < 20; i++) t = (R.z0 + (R.z1 - R.z0) * (E[1] + d[1] * t - R.y0) / (R.y1 - R.y0) - E[2]) / d[2]; const y = E[1] + d[1] * t, h = R.half0 + (R.half1 - R.half0) * (y - R.y0) / (R.y1 - R.y0); if (y > R.y0 - 0.01 && y < R.y1 + 0.01 && Math.abs(E[0] + d[0] * t) < h + 0.01) return true; }
     if (d[2] < 0) { const q = onGlass(Math.atan2(d[0], -d[2]) / RAD, Math.asin(d[1]) / RAD); return q[0] > -0.004 && q[0] < 1.004 && q[1] > -0.01 && q[1] < 1.01; } return false;
   };
-  const holes = []; let rays = 0; for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); }
+  const holes = []; let rays = 0; for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { if (back && Math.abs(a) < 80) continue; rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); }
+  if (back) return { holes, rays };
 
   // ---- the same surface in GLSL and in JS
   const { renderer: r } = window.__game, twin = (code, args, js, N = 128) => {
@@ -77,11 +78,11 @@ async function look() {
 }
 
 const args = parseArgs(), { server, port } = await startServer(0), b = await launch(), { page, errors } = await openGame(b, port, 'tod=14&storm=8&q=medium');
-const R = await page.evaluate(`(${look})()`), fmt = v => [v].flat().map(x => (x === null ? '-' : x.toFixed(1))).join(' / '), pad = (s, n) => String(s).padEnd(n); let bad = 0;
+const R = await page.evaluate(`(${look})()`), over = await page.evaluate(`(${look})(true)`), fmt = v => [v].flat().map(x => (x === null ? '-' : x.toFixed(1))).join(' / '), pad = (s, n) => String(s).padEnd(n); let bad = 0;
 console.log(pad('', 68) + pad('spec', 24) + pad('model', 24) + 'difference');
 for (const r of R.rows) { const s = [r.spec].flat(), m = [r.model].flat(), d = m.map((x, i) => (x === null ? NaN : x - s[i])), off = d.some(x => !(Math.abs(x) <= r.limit)); if (off) bad++; console.log(pad(r.what, 68) + pad(fmt(s), 24) + pad(fmt(m), 24) + pad(d.map(x => (x >= 0 ? '+' : '') + x.toFixed(2)).join(' / '), 26) + (off ? 'OFF  ' : '') + r.note); }
-console.log(`\nholes in the cab: ${R.holes.length} of ${R.rays} directions${R.holes.length ? ', e.g. ' + R.holes.filter((_, i) => i % Math.ceil(R.holes.length / 12) === 0).map(([a, e]) => `${a.toFixed(1)},${e.toFixed(1)}`).join('  ') : ''}`);
-console.log(`GLSL against JS, worst: windshield ${R.glsl.windshield.toFixed(4)} mm (limit 0.1), hood ${R.glsl.hood.toFixed(1)} mm (a fit; limit 15)`); if (R.holes.length || R.glsl.windshield > 0.1 || R.glsl.hood > 15) bad++;
+for (const [name, { holes, rays }] of [['\nholes in the cab', R], ['the same behind him, leaning over to look back', over]]) { console.log(`${name}: ${holes.length} of ${rays} directions${holes.length ? ', e.g. ' + holes.filter((_, i) => i % Math.ceil(holes.length / 12) === 0).map(([a, e]) => `${a.toFixed(1)},${e.toFixed(1)}`).join('  ') : ''}`); if (holes.length) bad++; }
+console.log(`GLSL against JS, worst: windshield ${R.glsl.windshield.toFixed(4)} mm (limit 0.1), hood ${R.glsl.hood.toFixed(1)} mm (a fit; limit 15)`); if (R.glsl.windshield > 0.1 || R.glsl.hood > 15) bad++;
 console.log('triangles: ' + Object.entries(R.count).map(([k, n]) => `${k} ${(n / 1000).toFixed(1)}k`).join(', '));
 if (errors.length) { console.log(errors.join('\n')); bad++; } if (args.json) fs.writeFileSync(args.json, JSON.stringify(R, null, 1));
 await b.close(); server.close(); process.exit(bad ? 1 : 0);

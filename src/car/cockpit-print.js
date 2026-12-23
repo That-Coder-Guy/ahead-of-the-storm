@@ -59,7 +59,7 @@ const letters = ({ g, X, Y, k }) => (s, x, y, h, { w, v = 0.225, t = 0.155, gap 
 
 // ---------------------------------------------------------------- the printed face
 /** Inks (cockpit-gauges.js reads them): red = white print the bulbs shine through, green = orange print, blue = white print they hardly reach */
-const LIT = '#f00', ORANGE = '#0f0', UNLIT = 'rgb(56,0,176)', FAINT = 'rgb(22,0,128)';
+const LIT = '#f00', ORANGE = '#0f0', UNLIT = 'rgb(30,0,190)', FAINT = 'rgb(10,0,135)';
 export function drawFace(renderer, metric, canvas) {
   const p = sheet(FACE.w, FACE.h, 2560, FACE.x, FACE.y), G = GAUGES, { g, X, Y, k } = p, put = letters(p), t = (s, x, y, mm, o = {}) => put(s, x * U, y * U, mm / 1000, { ...o, w: o.w && o.w / 1000 });
   const ticks = (q, n, f, major, mid) => { for (let i = 0; i <= n; i++) { const big = i % major === 0, m = !big && i % mid === 0; p.tick(q.x, q.y, f(i), q.R - (big ? 0.0069 : m ? 0.0048 : 0.0036), q.R, big ? 0.00145 : m ? 0.00100 : 0.00052); } };

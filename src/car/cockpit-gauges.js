@@ -25,9 +25,9 @@ export function gaugeMaterials() {
     vec2 q = vLocal.xy; float shade = 0.0;
     for (int i = 0; i < ${DIALS.length}; i++) { vec4 D = DIAL[i]; float big = step(0.04, D.z); vec2 d = q - D.xy - vec2(0.0009, -0.0022)*(0.7 + 0.3*big); float t = clamp(dot(d, uNeedle[i]), 0.0, D.z); shade = max(shade, max(0.75*(1.0 - smoothstep(-0.0004, 0.0016, length(d - uNeedle[i]*t) - mix(0.0020, 0.0006, t/D.z))), 0.8*(1.0 - smoothstep(-0.0015, 0.0045, length(d) - D.w)))); }
     s.albedo *= 1.0 - 0.72*shade; s.ao *= 1.0 - 0.5*shade;
-    if (uCabinLight > 0.0) s.emissive += (ink.r*${INST_LIGHT} + ink.g*vec3(1.0, 0.24, 0.03)*1.5)*bulbs(q)*instLevel()*uCabinLight*1.12;` });
+    if (uCabinLight > 0.0) s.emissive += (ink.r*${INST_LIGHT} + ink.g*vec3(1.0, 0.24, 0.03)*2.0)*bulbs(q)*instLevel()*uCabinLight*1.12;` });
   // lamps only add light to the plate: nothing shows of them while they are off. aCol = colour, aMat.w = number
-  const lampLevel = 'float lampLevel(){ float l = instLevel(); return l*(1.0 + 1.3*smoothstep(0.15, 0.6, l)); }'; // by day a lamp has the sky against it
+  const lampLevel = 'float lampLevel(){ float l = instLevel(); return l*(1.0 + 5.5*smoothstep(0.15, 0.6, l)); }'; // by day a lamp has the sky against it
   const add = m => { m.transparent = true; m.blending = THREE.CustomBlending; m.blendSrc = m.blendDst = THREE.OneFactor; m.depthWrite = false; return m; };
   const tell = add(createCabinMaterial({ uniforms: { tPrint: { value: null }, uTell: { value: new Float32Array(TELL.length) } }, fragmentPars: `uniform sampler2D tPrint; uniform float uTell[${TELL.length}]; ${lampLevel}`, surface: 'float k = texture2D(tPrint, vUv).r*uTell[int(vMat.w + 0.5)]; if (k < 0.004) discard; gSpec = 0.0;', afterLight: 'col = vCol.rgb*k*lampLevel()*3.0;' }));
   // counters: digits on drums of 17 mm, a little below the plate
@@ -36,7 +36,7 @@ export function gaugeMaterials() {
     float k = textureGrad(tPrint, vec2(cx, (uOdo[id] + 0.5 + roll)*0.1), vec2(dFdx(vUv.x), dFdx(roll)*0.1)*0.6, vec2(dFdy(vUv.x), dFdy(roll)*0.1)*0.6).r;
     bool tenths = id == ${ODO.count - 1} || id == ${DRUMS - 1}; float lo = tenths ? 1.0 - 0.94*k : k, edge = smoothstep(0.0, 0.05, cx)*smoothstep(1.0, 0.95, cx)*cos(turn*1.6)*(1.0 - 0.65*smoothstep(0.0012, 0.0031, y));
     s.albedo = mix(vec3(0.010), tenths ? vec3(0.60, 0.42, 0.20) : vec3(0.60, 0.60, 0.56), lo)*edge; s.roughness = 0.6; s.emissive = lo*edge*(tenths ? vec3(1.0, 0.50, 0.14) : ${INST_LIGHT}*0.55)*instLevel()*uCabinLight*0.30;` });
-  const needle = createCabinMaterial({ surface: `if (vCol.r > 0.2) { s.albedo *= vec3(1.55, 1.45, 0.6); s.emissive += vec3(1.0, 0.36, 0.012)*instLevel()*uCabinLight*mix(0.66, 1.0, step(0.43, vCol.g))*1.35; }` });
+  const needle = createCabinMaterial({ surface: `if (vCol.r > 0.2) { s.albedo *= vec3(1.55, 1.45, 0.6); s.emissive += vec3(1.0, 0.30, 0.010)*instLevel()*uCabinLight*mix(0.66, 1.0, step(0.43, vCol.g))*1.35; }` });
   const bar = add(createCabinMaterial({ fragmentPars: lampLevel, surface: 'gSpec = 0.0; vec2 b = abs(vUv - 0.5)*2.0; float core = 1.0 - max(b.x, b.y);', afterLight: 'col = vec3(1.0, 0.10 + 0.22*smoothstep(0.0, 0.8, core), 0.012)*smoothstep(0.0, 0.22, core)*lampLevel()*2.4;' }));
   const lens = add(createCabinMaterial({ surface: 's.albedo = vec3(0.0); s.roughness = 0.20; s.emissive = vec3(0.0); vec2 lq = vLocal.xy*31.0; float smear = texture2D(tNoise, lq*vec2(0.5, 0.9)).r; s.roughness += 0.10*smoothstep(0.3, 0.9, smear); s.albedo = vec3(0.013)*(0.6 + 0.8*smear); gSpec = 0.45;' }));
   return { face, tell, drums, needle, bar, lens, plain: createCabinMaterial() };

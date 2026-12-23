@@ -59,22 +59,22 @@ const letters = ({ g, X, Y, k }) => (s, x, y, h, { w, v = 0.225, t = 0.155, gap 
 
 // ---------------------------------------------------------------- the printed face
 /** Inks (cockpit-gauges.js reads them): red = white print the bulbs shine through, green = orange print, blue = white print they hardly reach */
-const LIT = '#f00', ORANGE = '#0f0', UNLIT = 'rgb(30,0,190)', FAINT = 'rgb(10,0,135)';
+const LIT = '#f00', ORANGE = '#0f0', DIM = 'rgb(125,0,130)', UNLIT = 'rgb(16,0,204)', FAINT = 'rgb(4,0,141)';
 export function drawFace(renderer, metric, canvas) {
   const p = sheet(FACE.w, FACE.h, 2560, FACE.x, FACE.y), G = GAUGES, { g, X, Y, k } = p, put = letters(p), t = (s, x, y, mm, o = {}) => put(s, x * U, y * U, mm / 1000, { ...o, w: o.w && o.w / 1000 });
   const ticks = (q, n, f, major, mid) => { for (let i = 0; i <= n; i++) { const big = i % major === 0, m = !big && i % mid === 0; p.tick(q.x, q.y, f(i), q.R - (big ? 0.0069 : m ? 0.0048 : 0.0036), q.R, big ? 0.00145 : m ? 0.00100 : 0.00052); } };
   // ---- speedometer. Outer ring in the player's unit, the other one inside, as on the Canadian face. The needle works in mph
   const s = G.speed, inner = { v: 0.20, t: 0.15, gap: 0.15 }, small = (deg, r, big) => p.tick(0, 0, deg, r * U - 0.00105, r * U + 0.00105, big ? 0.00090 : 0.00050); p.ink(LIT);
   if (!metric) {
-    ticks(s, 100, s.deg, 10, 5); [[-0.757, -0.261], [-0.791, -0.007], [-0.707, 0.268], [-0.550, 0.535], [-0.360, 0.723], [-0.026, 0.815], [0.286, 0.758], [0.553, 0.551], [0.690, 0.326], [0.759, 0.036], [0.683, -0.260]].forEach(([x, y], i) => t(String(i * 10), x, y, 6.6)); t('MPH', -0.742, -0.440, 5.2, { w: 20.4, gap: 0.16 });
+    ticks(s, 100, s.deg, 10, 5); [[-0.757, -0.261], [-0.791, -0.007], [-0.707, 0.268], [-0.550, 0.535], [-0.360, 0.723], [-0.026, 0.815], [0.286, 0.758], [0.553, 0.551], [0.690, 0.326], [0.759, 0.036], [0.683, -0.260]].forEach(([x, y], i) => t(String(i * 10), x, y, 6.6)); p.ink(DIM); t('MPH', -0.742, -0.440, 5.2, { w: 20.4, gap: 0.16 });
     [0.638, 0.6355, 0.637, 0.637, 0.637, 0.637, 0.667, 0.714, 0.668, 0.654, 0.636, 0.6365, 0.622, 0.6375, 0.635, 0.609].forEach((r, i) => small(KMH(i * 10 + 10), r, i & 1));
     [[20, -0.536, 0.040], [40, -0.465, 0.306], [60, -0.299, 0.486], [80, -0.019, 0.659], [100, 0.262, 0.539], [120, 0.447, 0.330], [140, 0.515, 0.092], [160, 0.470, -0.160]].forEach(([v, x, y]) => t(String(v), x, y, 3.4, inner)); t('km/h', -0.516, -0.187, 4.0, { w: 16.2, v: 0.165, t: 0.13, gap: 0.16 });
   } else {
-    ticks(s, 80, i => KMH(i * 2), 10, 5); [[0, -0.752, -0.261], [20, -0.700, 0.052], [40, -0.590, 0.450], [60, -0.325, 0.735], [80, -0.026, 0.815], [100, 0.335, 0.735], [120, 0.600, 0.470], [140, 0.700, 0.125], [160, 0.683, -0.260]].forEach(([v, x, y]) => t(String(v), x, y, 6.2, v > 99 ? { gap: 0.05 } : {})); t('km/h', -0.749, -0.440, 5.4, { w: 21.5, v: 0.19, t: 0.14, gap: 0.14 });
+    ticks(s, 80, i => KMH(i * 2), 10, 5); [[0, -0.752, -0.261], [20, -0.700, 0.052], [40, -0.590, 0.450], [60, -0.325, 0.735], [80, -0.026, 0.815], [100, 0.335, 0.735], [120, 0.600, 0.470], [140, 0.700, 0.125], [160, 0.683, -0.260]].forEach(([v, x, y]) => t(String(v), x, y, 6.2, v > 99 ? { gap: 0.05 } : {})); p.ink(DIM); t('km/h', -0.749, -0.440, 5.4, { w: 21.5, v: 0.19, t: 0.14, gap: 0.14 });
     for (let v = 0; v <= 100; v += 10) small(s.deg(v), v === 50 ? 0.690 : 0.632, v % 20 === 0); for (const [v, x, y] of [[20, -0.460, 0.190], [40, -0.225, 0.500], [60, 0.180, 0.520], [80, 0.460, 0.235], [100, 0.455, -0.170]]) t(String(v), x, y, 3.4, inner); t('MPH', -0.450, -0.170, 3.4, { ...inner, gap: 0.2 });
   }
   // ---- tachometer. An automatic has no red zone
-  ticks(G.tach, 60, i => G.tach.deg(i / 10), 10, 5); [[-2.077, -0.376], [-2.102, -0.156], [-2.062, 0.093], [-1.901, 0.306], [-1.686, 0.452], [-1.417, 0.477], [-1.172, 0.404]].forEach(([x, y], i) => t(String(i), x, y, 6.4));
+  p.ink(LIT); ticks(G.tach, 60, i => G.tach.deg(i / 10), 10, 5); [[-2.077, -0.376], [-2.102, -0.156], [-2.062, 0.093], [-1.901, 0.306], [-1.686, 0.452], [-1.417, 0.477], [-1.172, 0.404]].forEach(([x, y], i) => t(String(i), x, y, 6.4));
   t('RPM', -1.695, 0.110, 4.75, { w: 19.8, gap: 0.14 }); t('/', -1.500, 0.110, 4.75, { v: 0.15 }); t('1000', -1.294, 0.110, 4.75, { w: 20.0, gap: 0.09 });
   // ---- four small dials: 17 ticks each; the ends that mean trouble are orange, with a block beside them
   const dial = (q, orange, blocks, gone) => {
@@ -94,7 +94,7 @@ export function drawFace(renderer, metric, canvas) {
   p.ink(UNLIT); t('APPLY BRAKE TO SHIFT FROM PARK', 1.826, -0.6705, 3.35, { w: 87.3, v: 0.19, t: 0.155, gap: 0.12, space: 0.42 }); g.lineWidth = 0.00055 * k; g.beginPath(); g.roundRect(X(1.125 * U), Y(-0.614 * U), 1.405 * U * k, 0.112 * U * k, 0.0017 * k); g.stroke();
   // ---- gears and counters
   p.ink(LIT); PRNDL.marks.forEach((m, i) => t(m, PRNDL.x[i] / U, PRNDL.y / U, m === 'D' ? 3.3 : 5, m === 'D' ? { w: 3.2, v: 0.25, t: 0.22 } : { v: 0.215, t: 0.15 })); g.lineWidth = 0.00060 * k; g.beginPath(); g.roundRect(X(-0.00262), Y(PRNDL.y + 0.00275), 0.00524 * k, 0.0055 * k, 0.0014 * k); g.stroke();
-  t('TRIP', -1.962, -0.672, 3.8, { w: 14.7, v: 0.19, t: 0.15, gap: 0.12 });
+  p.ink(UNLIT); t('TRIP', -1.962, -0.672, 3.8, { w: 14.7, v: 0.19, t: 0.15, gap: 0.12 });
   if (canvas) { canvas.image = p.c; canvas.needsUpdate = true; return canvas; }
   return texture(p.c, renderer);
 }

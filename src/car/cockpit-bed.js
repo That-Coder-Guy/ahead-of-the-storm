@@ -85,14 +85,15 @@ function rails(sides) {
 
 /** The outline swings over from the wall, rolls down to the inner face, and is round in plan at both ends */
 function wheelHouse(sides) {
-  const path = curve(HOUSE.map(([z, y]) => [z, y, 0]), 36).map(p => [p[0], p[1] - F]), M = 14;
+  const path = curve(HOUSE.map(([z, y]) => [z, y, 0]), 144).filter((p, i) => i % 4 === 0 || i > 122).map(p => [p[0], p[1] - F]); // close together where the dents are
+  const DENTS = [0.028, 0.050, 0.072], across = [...[0, 0.014, ...DENTS.flatMap(d => [d - 0.008, d - 0.004, d, d + 0.004, d + 0.008])].map(o => [o, 0]), ...[0.3, 0.37, 0.44, 0.5, 0.58, 0.65, 0.72, 0.8, 0.9, 1].map(q => [0, q])], M = across.length - 1; // metres from the wall, then q as below
   const inner = z => { const d = Math.max(0, 0.090 - Math.min(z - 1.318, 2.212 - z)); return 0.0905 - Math.sqrt(Math.max(0, 0.0905 ** 2 - d * d)); };
-  const sec = (z, h, q) => { const lo = 0.624 + inner(z), r = Math.min(0.058, h * 0.92), lean = 0.014 * ss(0, 0.21, h); // q 0 wall .. 1 floor
-    if (q <= 0.3) { const k = q / 0.3; return [lerp(X + 0.004, lo + lean + r, k), F + h - 0.004 * k * k * Math.min(1, h * 10)]; }
+  const sec = (z, h, out, q) => { const lo = 0.624 + inner(z), r = Math.min(0.058, h * 0.92), lean = 0.014 * ss(0, 0.21, h); // q 0 wall .. 1 floor
+    if (q <= 0.3) { const k = q ? 1 : out / (X + 0.004 - lo - lean - r); return [lerp(X + 0.004, lo + lean + r, k), F + h - 0.004 * k * k * Math.min(1, h * 10)]; }
     if (q <= 0.8) { const a = (q - 0.3) / 0.5 * Math.PI / 2; return [lo + lean + r - Math.sin(a) * r, F + h - 0.004 * Math.min(1, h * 10) - r + Math.cos(a) * r]; }
     const k = (q - 0.8) / 0.2; return [lo + lean * (1 - k) ** 2, lerp(F + h - 0.004 * Math.min(1, h * 10) - r, F - 0.002, k)]; };
-  const dent = (x, y, z) => { const e = ss(2.135, 2.185, z) * ss(0.835, 0.79, y); let k = 0; for (const c of [0.664, 0.690, 0.716]) k = Math.max(k, Math.exp(-(((x - c) / 0.006) ** 2))); return 0.006 * k * e; }; // three small upright dents behind
-  const g = facing(grid(path.length - 1, M, (u, v, i, j) => { const [z, h] = path[i], [x, y] = sec(z, Math.max(h, 0.0005), j / M); return [x, y, z - dent(x, y, z)]; }), [0.3, 2.2, 1.765]); sides(g, PAL.bed);
+  const dent = (x, y, z) => { const e = ss(2.13, 2.15, z) * ss(0.805, 0.785, y); let k = 0; for (const c of DENTS) k = Math.max(k, 1 - Math.abs(X + 0.004 - c - x) / 0.008); return 0.008 * ss(0, 1, k) * e; }; // three small upright dents behind, next to the wall
+  const g = facing(grid(path.length - 1, M, (u, v, i, j) => { const [z, h] = path[i], [x, y] = sec(z, Math.max(h, 0.0005), ...across[j]); return [x, y - (i % (path.length - 1) ? 0 : 0.006), z - dent(x, y, z)]; }), [0.3, 2.2, 1.765]); /* both feet end under the floor */ sides(g, PAL.bed);
   // the welded seam that follows it on the wall
   const seam = [[-0.004, 0], [-0.004, -0.0035], [0.006, -0.0045], [0.012, -0.003], [0.014, 0.001]];
   sides(facing(grid(path.length - 1, 4, (u, v, i, j) => { const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]), [o, x] = seam[j]; return [X + x, Math.max(F - 0.002, F + path[i][1] + (b[0] - a[0]) / l * o), path[i][0] - (b[1] - a[1]) / l * o]; }), [0, 1.0, 1.765]), PAL.bed);
@@ -132,7 +133,7 @@ function cables(sides) {
 function floor(D) {
   // fifteen flat-topped beads, each with real flanks so that its edges stay straight; the outer two on each side make way for the wheel house
   const pitch = 0.1089, W = X + 0.013, rib = [-W, W]; for (let i = -7; i <= 7; i++) for (const o of [-0.0310, -0.0290, -0.0245, -0.0225, 0.0225, 0.0245, 0.0290, 0.0310]) { const x = i * pitch + o; if (Math.abs(x) < W) rib.push(x); } rib.sort((a, b) => a - b);
-  const stops = [Z0 + 0.012, 1.292, 2.236, 2.782, 2.862], vz = [Z0 - 0.012, 0.7, 0.95, 1.6, 1.9, 2.45, 2.62, Z1 + 0.012]; for (const e of stops) for (const k of [-0.012, -0.007, 0, 0.007, 0.012]) vz.push(e + k); vz.sort((a, b) => a - b);
+  const stops = [Z0 + 0.012, 1.292, 2.236, 2.782, 2.862], vz = [Z0 - 0.012, 0.7, 0.95, 1.6, 1.9, 2.45, 2.62, Z1 + 0.012, Z1 + 0.045]; for (const e of stops) for (const k of [-0.012, -0.007, 0, 0.007, 0.012]) vz.push(e + k); vz.sort((a, b) => a - b);
   const from = (z, a) => ss(a - 0.013, a + 0.013, z), height = (x, z) => { const i = Math.round(x / pitch), q = Math.abs(x - i * pitch), n = Math.abs(i); return 0.011 * (1 - ss(0.0215, 0.0315, q)) * (n < 6 ? from(z, stops[0]) * (1 - from(z, stops[4])) : from(z, stops[0]) * (1 - from(z, stops[1])) + from(z, stops[2]) * (1 - from(z, n === 7 ? stops[3] : stops[4]))); };
   D.add(facing(grid(rib.length - 1, vz.length - 1, (u, v, i, j) => [rib[i], F + height(rib[i], vz[j]), vz[j]]), [0, 5, 1.7]), PAL.bed);
 }

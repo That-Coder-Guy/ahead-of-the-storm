@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import { startServer } from './serve.mjs';
 import { launch, openGame, parseArgs } from './browser.mjs';
 
-/** Runs in the page. */
-async function look() {
+/** Runs in the page. back: from where the eye is when the driver leans over to look back; then only the holes behind him count. */
+async function look(back) {
   const mod = p => import(new URL(p, document.baseURI).href), car = n => mod(`src/car/cockpit-${n}.js`);
   const D = await mod('src/core/dims.js'), L = await mod('src/core/body-lines.js'), G = await car('geo'), { PAL } = await car('palette'), { MIRRORS } = await car('mirror'), W = await mod('src/car/glass-wipers.js'), glass = await mod('src/car/glass-geometry.js');
   const dash = await car('dash'), wheel = await car('wheel'), wheelM = G.at(...D.WHEEL.center, -D.WHEEL.tilt), panel = await car('panel-print'), three = await import('three');
@@ -16,15 +16,14 @@ async function look() {
   const tris = [], add = (part, build, M) => { const b = new G.Builder(); build(b); for (const [g, m] of b.parts) { const h = M ? g.clone().applyMatrix4(M) : g, p = h.attributes.position.array, ix = h.index.array, at = [names.get(m) || '-', part]; for (let i = 0; i < ix.length; i += 3) { const [a, c, d] = [ix[i] * 3, ix[i + 1] * 3, ix[i + 2] * 3]; tris.push([p[a], p[a + 1], p[a + 2], p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2], p[d] - p[a], p[d + 1] - p[a + 1], p[d + 2] - p[a + 2], at]); } } };
   add('dash', dash.buildDash); add('cab', (await car('cab')).buildCab); add('door', (await car('door')).buildDoors); add('seat', (await car('seat')).buildSeat); add('hood', (await car('hood')).buildHood); add('skin', (await car('exterior')).buildSkins);
   add('wheel', wheel.buildWheel, wheelM); add('column', wheel.buildColumn, wheelM); add('shifter', wheel.buildShifter, wheelM);
-  const E = [...D.EYE], RAD = Math.PI / 180, dir = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)], see = p => { const x = p[0] - E[0], y = p[1] - E[1], z = p[2] - E[2]; return [Math.atan2(x, -z) / RAD, Math.atan2(y, Math.hypot(x, z)) / RAD]; };
+  const E = back ? D.EYE.map((x, i) => x + D.LEAN[i]) : D.EYE, RAD = Math.PI / 180, dir = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)], see = p => { const x = p[0] - E[0], y = p[1] - E[1], z = p[2] - E[2]; return [Math.atan2(x, -z) / RAD, Math.atan2(y, Math.hypot(x, z)) / RAD]; };
   // a coarse map of directions says which triangles a ray can meet
   const STEP = 3, bins = new Map(), key = (a, e) => a * 1000 + e, wrap = a => ((a % 120) + 120) % 120;
-  const sort = () => { bins.clear();
   for (const t of tris) {
     const c = [0, 1, 2].map(k => see([t[0] + (k === 1 ? t[3] : k === 2 ? t[6] : 0), t[1] + (k === 1 ? t[4] : k === 2 ? t[7] : 0), t[2] + (k === 1 ? t[5] : k === 2 ? t[8] : 0)])), az = c.map(x => x[0]), el = c.map(x => x[1]); for (let i = 1; i < 3; i++) { if (az[i] - az[0] > 180) az[i] -= 360; if (az[i] - az[0] < -180) az[i] += 360; }
     const steep = Math.max(...el.map(Math.abs)) > 60, a0 = steep ? 0 : Math.floor((Math.min(...az) - 1) / STEP), a1 = steep ? 119 : Math.floor((Math.max(...az) + 1) / STEP), e0 = Math.floor((Math.min(...el) - 2) / STEP), e1 = Math.floor((Math.max(...el) + 2) / STEP);
     for (let a = a0; a <= a1; a++) for (let e = e0; e <= e1; e++) { const k = key(wrap(a), e + 40); let l = bins.get(k); if (!l) bins.set(k, l = []); l.push(t); }
-  } }; sort();
+  }
   /** nearest part in a direction → { at: [material, builder], t } or null. want(at) picks the parts that count; front: only faces turned to the eye, as the game draws them. */
   const hit = (az, el, want, front) => {
     const d = dir(az, el); let best = null, bt = 1e9; for (const t of bins.get(key(wrap(Math.floor(az / STEP)), Math.floor(el / STEP) + 40)) || []) {
@@ -65,7 +64,8 @@ async function look() {
     const R = D.REAR_WINDOW; if (d[2] > 0) { t = 1; for (let i = 0; i < 20; i++) t = (R.z0 + (R.z1 - R.z0) * (E[1] + d[1] * t - R.y0) / (R.y1 - R.y0) - E[2]) / d[2]; const y = E[1] + d[1] * t, h = R.half0 + (R.half1 - R.half0) * (y - R.y0) / (R.y1 - R.y0); if (y > R.y0 - 0.01 && y < R.y1 + 0.01 && Math.abs(E[0] + d[0] * t) < h + 0.01) return true; }
     if (d[2] < 0) { const q = onGlass(Math.atan2(d[0], -d[2]) / RAD, Math.asin(d[1]) / RAD); return q[0] > -0.004 && q[0] < 1.004 && q[1] > -0.01 && q[1] < 1.01; } return false;
   };
-  const holes = [], back = [-0.151, 1.500, -0.114]; let rays = 0; for (const eye of [D.EYE, back]) { E.splice(0, 3, ...eye); sort(); for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); } } // from where he sits, and from where he leans to look over his right shoulder
+  const holes = []; let rays = 0; for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { if (back && Math.abs(a) < 80) continue; rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); }
+  if (back) return { holes, rays };
 
   // ---- nothing of the cab may stand out through its skin; what is out by less than 35 mm cockpit-shell.js pushes back
   const { cabin } = await car('shell'); let out = [-1]; for (const t of tris) { if (!['cab', 'door', 'seat', 'dash'].includes(t[9][1]) || t[1] < 1.16 || t[2] < -0.3) continue; const d = cabin(t[0], t[1], t[2]); if (d > out[0]) out = [d, t[9].join(' of '), t[0], t[1], t[2]]; }
@@ -81,12 +81,12 @@ async function look() {
 }
 
 const args = parseArgs(), { server, port } = await startServer(0), b = await launch(), { page, errors } = await openGame(b, port, 'tod=14&storm=8&q=medium');
-const R = await page.evaluate(`(${look})()`), fmt = v => [v].flat().map(x => (x === null ? '-' : x.toFixed(1))).join(' / '), pad = (s, n) => String(s).padEnd(n); let bad = 0;
+const R = await page.evaluate(`(${look})()`), over = await page.evaluate(`(${look})(true)`), fmt = v => [v].flat().map(x => (x === null ? '-' : x.toFixed(1))).join(' / '), pad = (s, n) => String(s).padEnd(n); let bad = 0;
 console.log(pad('', 68) + pad('spec', 24) + pad('model', 24) + 'difference');
 for (const r of R.rows) { const s = [r.spec].flat(), m = [r.model].flat(), d = m.map((x, i) => (x === null ? NaN : x - s[i])), off = d.some(x => !(Math.abs(x) <= r.limit)); if (off) bad++; console.log(pad(r.what, 68) + pad(fmt(s), 24) + pad(fmt(m), 24) + pad(d.map(x => (x >= 0 ? '+' : '') + x.toFixed(2)).join(' / '), 26) + (off ? 'OFF  ' : '') + r.note); }
-console.log(`\nholes in the cab: ${R.holes.length} of ${R.rays} directions${R.holes.length ? ', e.g. ' + R.holes.filter((_, i) => i % Math.ceil(R.holes.length / 12) === 0).map(([a, e]) => `${a.toFixed(1)},${e.toFixed(1)}`).join('  ') : ''}`);
+for (const [name, { holes, rays }] of [['\nholes in the cab', R], ['the same behind him, leaning over to look back', over]]) { console.log(`${name}: ${holes.length} of ${rays} directions${holes.length ? ', e.g. ' + holes.filter((_, i) => i % Math.ceil(holes.length / 12) === 0).map(([a, e]) => `${a.toFixed(1)},${e.toFixed(1)}`).join('  ') : ''}`); if (holes.length) bad++; }
 console.log(`farthest out of the cab's skin: ${(R.out[0] * 1000).toFixed(1)} mm (limit 34), ${R.out[1]} at ${R.out.slice(2).map(x => x.toFixed(3)).join(', ')}`); if (!(R.out[0] < 0.034)) bad++;
-console.log(`GLSL against JS, worst: windshield ${R.glsl.windshield.toFixed(4)} mm (limit 0.1), hood ${R.glsl.hood.toFixed(1)} mm (a fit; limit 15)`); if (R.holes.length || R.glsl.windshield > 0.1 || R.glsl.hood > 15) bad++;
+console.log(`GLSL against JS, worst: windshield ${R.glsl.windshield.toFixed(4)} mm (limit 0.1), hood ${R.glsl.hood.toFixed(1)} mm (a fit; limit 15)`); if (R.glsl.windshield > 0.1 || R.glsl.hood > 15) bad++;
 console.log('triangles: ' + Object.entries(R.count).map(([k, n]) => `${k} ${(n / 1000).toFixed(1)}k`).join(', '));
 if (errors.length) { console.log(errors.join('\n')); bad++; } if (args.json) fs.writeFileSync(args.json, JSON.stringify(R, null, 1));
 await b.close(); server.close(); process.exit(bad ? 1 : 0);

@@ -2,10 +2,10 @@
 
 /** maxPixels caps the rendered image whatever the window and the screen's pixel ratio are. */
 export const QUALITY = {
-  low:    { name: 'low',    dpr: 1,    msaa: 0, shadowRes: 1024, mirror: 0, grass: 0.35, clouds: 0.35, props: 0.6, rain: 0.5,  maxPixels: 1.0e6 },
-  medium: { name: 'medium', dpr: 1,    msaa: 2, shadowRes: 2048, mirror: 0, grass: 0.6,  clouds: 0.6,  props: 0.8, rain: 0.75, maxPixels: 1.7e6 },
-  high:   { name: 'high',   dpr: 1.25, msaa: 4, shadowRes: 2048, mirror: 1, grass: 1.0,  clouds: 1.0,  props: 1.0, rain: 1.0,  maxPixels: 2.4e6 },
-  ultra:  { name: 'ultra',  dpr: 2,    msaa: 4, shadowRes: 4096, mirror: 1, grass: 1.6,  clouds: 1.5,  props: 1.0, rain: 1.3,  maxPixels: 8.3e6 },
+  low:    { name: 'low',    dpr: 1,    msaa: 0, shadowRes: 1024, mirror: 0, grass: 0.35, clouds: 0.35, props: 0.6, rain: 0.5, detail: 0.5,  maxPixels: 1.0e6 },
+  medium: { name: 'medium', dpr: 1,    msaa: 2, shadowRes: 2048, mirror: 0, grass: 0.6,  clouds: 0.6,  props: 0.8, rain: 0.75, detail: 0.7, maxPixels: 1.7e6 },
+  high:   { name: 'high',   dpr: 1.25, msaa: 4, shadowRes: 2048, mirror: 1, grass: 1.0,  clouds: 1.0,  props: 1.0, rain: 1.0, detail: 1,  maxPixels: 2.4e6 },
+  ultra:  { name: 'ultra',  dpr: 2,    msaa: 4, shadowRes: 4096, mirror: 1, grass: 1.6,  clouds: 1.5,  props: 1.0, rain: 1.3, detail: 1,  maxPixels: 8.3e6 },
 };
 
 export function gpuName(gl) {

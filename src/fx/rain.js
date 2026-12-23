@@ -1,6 +1,7 @@
 // Falling rain: motion-blurred streaks in three nested boxes that travel with the camera. The boxes wrap, so drops
 // stay fixed in the air mass while the truck drives through them.
 import * as THREE from 'three';
+import { TAIL_LAMP } from '../core/dims.js';
 import { FX_VERT_LIB, TRUCK_GLSL, quadGeometry, randoms, fxMaterial, addMesh, PREMULTIPLIED, ORDER, mod } from './common.js';
 
 // size of the box, share of the drops, terminal speed (m/s), drop diameter (m)
@@ -13,7 +14,7 @@ const COUNT = 24000;
 
 const VERT = FX_VERT_LIB + TRUCK_GLSL + /* glsl */`
 attribute vec4 aSeed; attribute float aLayer;
-uniform vec3 uBox[3], uOff[3], uVel[3]; uniform float uDia[3], uExposure, uSlant; uniform vec3 uCamVel;
+uniform vec3 uBox[3], uOff[3], uVel[3]; uniform float uDia[3], uExposure, uSlant; uniform vec3 uCamVel, uTailLight;
 varying vec4 vCol; varying vec2 vQ;
 void main(){
   int L = int(aLayer + 0.5); vec3 box = uBox[L];
@@ -51,6 +52,11 @@ void main(){
   light += flashIrradiance(P, vec3(0.,1.,0.))*0.32;
   light += uKeyColor*cloudShadow(P)*0.035*min(lobe(dot(V, uKeyDir), 0.75), 14.0);
   if (uHeadlight > 0.001) { vec3 L0, L1; vec3 E = headlightAt(P, 0, L0) + headlightAt(P, 1, L1); light += E*(0.40/(1.0 + 0.45*E.r))*E.r/(E.r + 0.10); }
+  if (max(uTailLight.x, max(uTailLight.y, uTailLight.z)) > 0.0) {   /* our tail lamps, from behind the lens: no light ahead of them */
+    vec3 q = P - uCarPos + uCarFwd*${TAIL_LAMP[2]}, E = vec3(0.0); q.y -= ${TAIL_LAMP[1]}; float b = max(-dot(q, uCarFwd), 0.0), x = dot(q, vec3(-uCarFwd.z, 0.0, uCarFwd.x)), r2 = dot(q, q) - x*x + 0.02;
+    for (int i = 0; i < 2; i++) { float d = x + (i == 0 ? ${TAIL_LAMP[0]} : -${TAIL_LAMP[0]}), k = r2 + d*d; E += (vec3(1.0, 0.020, 0.008)*(i == 0 ? uTailLight.x : uTailLight.y) + vec3(1.0, 0.78, 0.54)*uTailLight.z)*(b*b/(k*k)); }
+    light += E*((uMirror > 0.5 ? 0.05 : 0.30)/(1.0 + 0.5*E.r));       /* in the coarse picture of the mirrors a lit drop would be a red stick */
+  }
   a = min(a, 0.55); vCol = vec4(light*a, a); vQ = q;
 }`;
 // Blending into a multisampled picture is cheap for pixels covered whole and dear for the rest, and a streak is only a pixel or

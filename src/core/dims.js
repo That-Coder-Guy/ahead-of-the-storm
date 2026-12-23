@@ -2,12 +2,14 @@
 // Truck space: origin on the centre line at road level, −Z forward, +X right, +Y up, metres, body level. The front axle is at z −1.550.
 // How the body sits on its springs (RAKE) is in the truck matrix, not in these numbers: see core/view.js.
 export const EYE = [-0.431, 1.470, 0.036];           // driver's eye point
+export const LEAN = [0.28, 0.03, -0.15];             // how far it moves when he looks back: clear of his own head restraint, over the middle of the bench
 export const WHEEL = { center: [-0.431, 1.227, -0.402], radius: 0.179, tilt: 0.44 }; // steering wheel: centre line of the rim, whose tube is 0.0295 thick; tilt = radians the top leans away from the driver
 export const DASH = { topY: 1.335, frontZ: -1.13, backZ: -0.66, halfWidth: 0.80 };   // topY = the rear edge ("brow"), the highest line; from there the pad falls forward to y 1.255 at the glass
 export const HOOD = { startZ: -1.213, endZ: -2.354, y: 1.253, noseY: 1.041, halfWidth: 0.80, halfWidthRear: 0.846 }; // noseY = front lip; the crest before it is at y 1.098, z −2.29
 export const ROOF = { y: 1.787, frontZ: -0.56, backZ: 0.31, halfWidth: 0.682, liner: 1.752 };   // outer skin; liner = headliner over the seat
 export const MIRROR = { center: [0, 1.590, -0.585], w: 0.232, h: 0.055, look: [0, -0.0523, 0.9986] }; // interior mirror, the glass. look = what the driver sees in its middle: straight back, 3° down
 export const SIDE_MIRROR = { x: 1.090, y: 1.220, z: -0.70, w: 0.190, h: 0.125 };     // ±x, the glass. The housing spans x .970..1.197, y 1.145..1.297 and is .13 deep
+export const TAIL_LAMP = [0.86, 0.995, 2.97];         // ± x: middle of the lens
 export const HEADLAMPS = [[-0.715, 0.897, -2.25], [0.715, 0.897, -2.25]];
 
 export const AXLES = { front: -1.550, rear: 1.790 };

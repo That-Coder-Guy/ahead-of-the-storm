@@ -97,6 +97,7 @@ export const U = {
   uHeadlight: u(0),                  // 0 off, 1 low beam, 2 high beam instead (smoothed); 0.15 daytime running lamps after dark
   uBeam: u([V4(), V4(), V4(), V4(), V4()]), // shape of the beam that burns now, four lobes: strength (1 = hot spot of the low beam), middle to the right, 1/width, middle up, 1/height, as sines
   uLamp: u(V4(1, 0.68, 0.42, 0)),    // rgb: irradiance at 1 m where the strength is 1; w: how far the light to the left is held down
+  uTailLight: u(V3()),               // tail lamps, irradiance at 1 m straight behind each (only the rain shows it: the ground they light is out of sight of the seat): red of the left one, red of the right one, white of each when reversing
   uCabinLight: u(0),                 // instrument lighting 0..1
   // ---- screen inputs for the cockpit pass
   tExterior: u(BLACK),               // the finished HDR view outside the truck, mipmapped; uv = gl_FragCoord.xy/uRes

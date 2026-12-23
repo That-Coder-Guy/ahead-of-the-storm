@@ -10,9 +10,9 @@ import { MIRRORS, mirrorOutline } from './cockpit-mirror.js';
     dent of a thumb and fades out before the nose. */
 const crease = z => lerp(0.49, 0.53, clamp((z + 2.23) / 0.96));
 export function hoodSkin(x, z) {
-  const a = Math.abs(x) - crease(z), b = -1.262 - z; if (a <= 0 || b <= 0) return hoodY(x, z);
+  const top = hoodY(x, z) + 0.0055 * Math.exp(-Math.hypot(x, 0.012) / 0.11) * ss(-2.34, -2.15, z), a = Math.abs(x) - crease(z), b = -1.262 - z; if (a <= 0 || b <= 0) return top; // a soft ridge runs down the middle
   const R = 0.055, d = R - Math.hypot(Math.max(R - a, 0), Math.max(R - b, 0)), wide = lerp(0.13, 0.31, ss(0, 0.45, b)); // metres inside the lower field, whose rear corner is round
-  return hoodY(x, z) - 0.0095 * ss(-0.004, 0.034, d) * ss(-2.25, -2.02, z) * (1 - ss(0.02, wide, a));
+  return top - 0.0095 * ss(-0.004, 0.034, d) * ss(-2.25, -2.02, z) * (1 - ss(0.02, wide, a));
 }
 
 export function buildHood(X) {
@@ -21,7 +21,7 @@ export function buildHood(X) {
 
 function hood(X) {
   // the rim rolls under on all four sides so the shut lines read as real gaps; rows crowd together where the nose turns down
-  const e = 4, half = [...Array.from({ length: 14 }, (_, i) => i / 14 * 0.60), 0.605, 0.612, 0.618, 0.624, 0.630, 0.637, 0.645, 0.655, 0.668, 0.69, 0.72, 0.76, 0.80, 0.84, 0.88, 0.91, 0.94, 0.965, 0.985, 1]; // columns crowd where the crease runs, at .61 to .63 of the width
+  const e = 4, half = [0, 0.010, 0.022, 0.040, ...Array.from({ length: 12 }, (_, i) => 0.07 + i / 12 * 0.53), 0.605, 0.612, 0.618, 0.624, 0.630, 0.637, 0.645, 0.655, 0.668, 0.69, 0.72, 0.76, 0.80, 0.84, 0.88, 0.91, 0.94, 0.965, 0.985, 1]; // columns crowd where the crease runs, at .61 to .63 of the width
   const ks = [...half.slice(1).reverse().map(k => -k), ...half], nx = ks.length - 1 + 2 * e, vs = [0, 0.003, 0.007, 0.012, 0.03, 0.06, ...Array.from({ length: 26 }, (_, i) => 0.10 + i * 0.030), 0.875, 0.90, 0.92, 0.94, 0.955, 0.967, 0.978, 0.986, 0.992, 0.997, 1], nz = vs.length - 1;
   const q = s => [Math.sin(s * Math.PI / 2), 1 - Math.cos(s * Math.PI / 2)];
   X.add(facing(grid(nx, nz + 2 * e, (u, v, i, j) => {
@@ -70,10 +70,10 @@ function sideMirrors(X) {
   // the front of the block is a dome: round toward the outer end, boxy above, below and beside the truck. n = how square, by direction; q = distance from the middle, 1 at the edge
   const Q = [1, 0.996, 0.985, 0.965, 0.935, 0.89, 0.82, 0.72, 0.58, 0.40, 0.18, 0.002], DEEP = 0.118;
   for (const m of MIRRORS.slice(0, 2)) {
-    const s = Math.sign(m.c[0]), ring = (e, z) => mirrorOutline(m, e, 56).map(([x, y]) => [x, y, z]);
+    const s = Math.sign(m.c[0]), ring = (e, z) => mirrorOutline(m, e).map(([x, y]) => [x, y, z]);
     // bezel: a lip round the sunk glass, a fine groove where it meets the block
     const rim = [[-0.0015, -0.0015], [0.0006, 0.0005], [0.0022, 0.0062], [0.0050, 0.0082], [0.0095, 0.0080], [0.0126, 0.0056], [0.0140, 0.0010], [0.0140, -0.0040], [0.0130, -0.0048], [0.0130, -0.0064], [0.0148, -0.0074]].map(([e, z]) => ring(e, z));
-    const edge = mirrorOutline(m, 0.0155, 56), mid = [s * -0.020, 0.002];
+    const edge = mirrorOutline(m, 0.0155), mid = [s * -0.020, 0.002];
     const dome = Q.map(q => edge.map(([x, y]) => {
       const dx = x - mid[0], dy = y - mid[1], c = Math.atan2(Math.abs(dy) / 0.078, dx * s / 0.10), n = lerp(3.0, 9, ss(0.5, 1.5, c)) + 14 * ss(1.9, 2.6, c); // c: 0 at the outer end, half a turn beside the truck
       return [mid[0] + dx * q, mid[1] + dy * q * (1 - 0.05 * ss(1, 0.7, q)), -0.0090 - DEEP * Math.pow(1 - Math.pow(q, n), 0.62)];
@@ -85,7 +85,7 @@ function sideMirrors(X) {
       const t = i / N * 2 * Math.PI, dz = Math.cos(t), dy = Math.sin(t); let k = 0; for (let j = 0; j < o.length; j++) { const [az, ay] = o[j], [bz, by] = o[(j + 1) % o.length], ez = bz - az, ey = by - ay, D = dz * ey - dy * ez; if (Math.abs(D) < 1e-9) continue; const r = ((az - cz) * ey - (ay - cy) * ez) / D, q = ((az - cz) * dy - (ay - cy) * dz) / D; if (r > 0 && q >= -1e-6 && q <= 1 + 1e-6) k = Math.max(k, r); }
       const y = cy + dy * k; return [s * (x < 0 ? sideSkinX(y) - x - 1 : x), y, cz + dz * k]; });
     const tri = e => fillet([[-0.903 + e * 1.6, 1.145 + e, 0.012], [-0.778 - e, 1.145 + e, 0.012], [-0.778 - e, 1.314 - e * 2, 0.012], [-0.832 + e * 1.2, 1.247 - e, 0.05]], { seg: 6 }), sec = ([x, z, y, l, h, r]) => around(roundRect(l, h, r, z, y, 6), x, z, y), mz = lerp(-0.806, p.z, 0.5);
-    X.add(loft([around(tri(0), -1.004 + 0.012, -0.822, 1.200), around(tri(0.001), -1.004, -0.822, 1.200), around(tri(0.005), -1.008, -0.822, 1.200),
+    X.add(loft([around(tri(0), -0.955, -0.822, 1.200), around(tri(0), -1.004 + 0.012, -0.822, 1.200), around(tri(0.001), -1.004, -0.822, 1.200), around(tri(0.005), -1.008, -0.822, 1.200),
       ...[[0.916, -0.822, 1.206, 0.104, 0.112, 0.036], [0.927, -0.812, 1.210, 0.091, 0.105, 0.032], [0.944, mz, 1.210, 0.088, 0.103, 0.028], [0.9455, mz, 1.210, 0.083, 0.098, 0.027], [0.9485, mz, 1.210, 0.083, 0.098, 0.027], [0.950, mz, 1.210, 0.088, 0.104, 0.028], [end, p.z, p.y, 0.092, 0.110, 0.026]].map(sec)]), PAL.mirrorShell);
   }
 }

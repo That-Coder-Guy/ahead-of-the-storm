@@ -24,10 +24,10 @@ export const MIRRORS = [
 
 /** Outline of the glass, e metres outside its edge: N points [x, y] in mirror space, always the same ones, so that rings can be joined. The door mirrors are
     landscape blocks, wide round corners away from the truck, tight ones beside it, and the edge beside it slants in toward the top. */
-export function mirrorOutline(m, e = 0, N = 64) {
+export function mirrorOutline(m, e = 0, N = 88) {
   const w = m.w / 2, h = m.h / 2, s = m.id === 1 ? -1 : 1;
   const o = m.id === 2 ? roundRect(m.w, m.h, 0.0268, 0, 0, 9) : fillet([[w * 0.88, -h, 0.022], [0, -h - 0.0015, 0.5], [-w * 0.94, -h * 0.94, 0.034], [-w - 0.001, 0, 0.3], [-w * 0.95, h * 0.90, 0.052], [0, h + 0.002, 0.5], [w, h * 0.97, 0.016]].reverse(), { seg: 8 });
-  const L = [0], n = o.length; for (let i = 0; i < n; i++) { const a = o[i], b = o[(i + 1) % n]; L.push(L[i] + Math.hypot(a[0] - b[0], a[1] - b[1])); }
+  const L = [0], n = o.length, dir = i => { const a = o[i % n], b = o[(i + 1) % n]; return Math.atan2(b[1] - a[1], b[0] - a[0]); }; for (let i = 0; i < n; i++) { const a = o[i], b = o[(i + 1) % n], t = dir(i + 1) - dir(i + n - 1); L.push(L[i] + Math.hypot(a[0] - b[0], a[1] - b[1]) + 0.022 * Math.abs(Math.atan2(Math.sin(t), Math.cos(t)))); } // more points where it turns
   const P = []; let j = 0; for (let i = 0; i < N; i++) { const q = i / N * L[n]; while (L[j + 1] < q) j++; const f = (q - L[j]) / Math.max(1e-6, L[j + 1] - L[j]), a = o[j], b = o[(j + 1) % n]; P.push([lerp(a[0], b[0], f), lerp(a[1], b[1], f)]); }
   return P.map((p, i) => { const a = P[(i + N - 1) % N], b = P[(i + 1) % N], l = Math.hypot(b[0] - a[0], b[1] - a[1]), nx = (b[1] - a[1]) / l, ny = (a[0] - b[0]) / l; return [s * (p[0] + nx * e), p[1] + ny * e, s * nx, ny]; });
 }
@@ -85,14 +85,14 @@ bool flank(vec3 p, vec3 r, out vec3 h, out vec4 k){
 }
 /* the rear wheel arch: flat-topped; < 0 inside the opening, metres */
 float arch(vec2 p){ float d = abs(p.x - 1.775)/0.491; return p.y < 0.38 && d < 1.0 ? -1.0 : max(p.y - (0.843 - 0.463*d*d*d*d*d), (d - 1.0)*0.491); }
-vec3 flankColour(vec3 h, vec4 k, vec3 r){
-  float sx = sign(h.x), fz = max(fwidth(h.z), 1e-4), fy = max(fwidth(h.y), 1e-4); if (fz > 0.5) fz = 0.02; if (fy > 0.2) fy = 0.004;
+vec3 flankColour(vec3 h, vec4 k, vec3 r, float spread){ /* spread: angle of a pixel; differences of h itself would jump where the flank ends */
+  float sx = sign(h.x);
   float bed = step(${f((CAB.backZ + BED.outerFront) / 2)}, h.z), rear = smoothstep(2.05, 2.45, h.z)*(1.0 - smoothstep(2.6, 2.85, h.z)), A = bed > 0.5 ? arch(h.zy) : 1.0, lip = 1.0 - smoothstep(0.0, 0.07, abs(A - 0.02));
   vec3 bn = normalize(vec3(sx, -k.g + 0.12*lip*bed, bed*(0.06*rear + smoothstep(2.885, 2.965, h.z)*1.6))); mat3 out3 = transpose(mat3(uTruckInv)); vec3 wn = out3*bn, wr = normalize(out3*reflect(r, bn));
-  vec3 l = mat3(uTruckInv)*uKeyDir; float sun = max(dot(bn, l), 0.0), nv = abs(dot(r, bn));
+  vec3 l = mat3(uTruckInv)*uKeyDir; float sun = max(dot(bn, l), 0.0), nv = abs(dot(r, bn)), fz = max(spread*distance(h, vT)/max(nv, 0.03), 1e-4);
   vec3 E = ambient(wn) + uKeyColor/PI*sun*cloudShadow(uCarPos), paint = vec3(${PAL.paint.c.join(', ')}); float dirt = smoothstep(0.95, 0.45, h.y); paint = mix(paint, vec3(0.20, 0.17, 0.13), dirt*0.30*(1.0 - 0.6*uWetBody));
   /* the coat mirrors the plains: sky above, grass and road below, and only what is left of it after so many summers */
-  float F = min(0.04 + 0.5*pow(1.0 - nv, 5.0), mix(0.17, 0.36, uWetBody))*(1.0 - 0.4*dirt); wr.y = max(wr.y, -0.25); vec3 env = wr.y < 0.02 ? ambient(vec3(0.0, 1.0, 0.0))*vec3(0.10, 0.11, 0.07) + domeRadiance(normalize(vec3(wr.x, 0.02, wr.z)), 4.0)*0.12 : domeRadiance(wr, 2.5);
+  float F = min(0.04 + 0.5*pow(1.0 - nv, 5.0), mix(0.12, 0.34, uWetBody))*(1.0 - 0.4*dirt); float down = smoothstep(0.08, -0.12, wr.y); wr.y = max(wr.y, 0.02); vec3 env = mix(domeRadiance(normalize(wr), 2.5), ambient(vec3(0.0, -1.0, 0.0)), down);
   vec3 c = paint*E*(1.0 - F) + env*F; float dark = k.b;
   if (bed < 0.5) {
     float cut = 1.0 - smoothstep(0.5, 1.0, abs(h.z - 0.244)/max(fz, 0.0035)); dark = max(dark, cut*sat(0.007/fz)*step(h.y, 1.70));
@@ -103,7 +103,7 @@ vec3 flankColour(vec3 h, vec4 k, vec3 r){
     if (h.z > 2.846 && h.y > 0.816 && h.y < 1.171) { c = vec3(${PAL.tailLamp.c.join(', ')})*E*1.2 + env*(0.05 + 0.5*pow(1.0 - nv, 5.0)); dark = 1.0 - smoothstep(0.002, 0.008, min(h.z - 2.846, min(h.y - 0.816, 1.171 - h.y))); }
     if (sx < 0.0) { float q = abs(length(h.zy - vec2(0.792, 0.799)) - 0.082); dark = max(dark, 0.7*(1.0 - smoothstep(0.002, 0.005 + fz*0.5, q))*sat(0.012/fz)); }                                                              /* fuel door */
   }
-  dark = max(dark, 1.0 - smoothstep(0.012, 0.018 + fz*0.5, abs(h.z - ${f((CAB.backZ + BED.outerFront) / 2)})));                                             /* between cab and bed */
+  dark = max(dark, sat(0.030/fz)*(1.0 - smoothstep(0.012, 0.018 + fz*0.5, abs(h.z - ${f((CAB.backZ + BED.outerFront) / 2)}))));                                            /* between cab and bed */
   return c*(1.0 - 0.92*dark);
 }
 /* the truck's own shadow beside it: where the way to the sun goes through bed or cab */
@@ -155,7 +155,7 @@ export function createMirrors(ctx) {
           /* our own flank, else the road from where this glass sees it */
           vec3 h, c; vec4 k; bool own = flank(vT, r, h, k); float T; vec3 to = follow(vT, r, T); vec3 l = mat3(uTruckInv)*uKeyDir; c = rearView(clearOfBed(to));
           float shade = T < 14.0 && r.y < 0.0 ? bodyShade(to, l) : 0.0; if (shade > 0.0) { vec3 A = ambient(vec3(0.0, 1.0, 0.0)), K = uKeyColor/PI*max(uKeyDir.y, 0.0)*cloudShadow(uCarPos); c *= mix(vec3(1.0), A/(A + K), shade); }
-          vec3 body = flankColour(h, k, r); if (own) c = body;
+          vec3 body = flankColour(h, k, r, max(length(dFdx(r)), length(dFdy(r)))); if (own) c = body;
         #endif
         #ifdef WORDS
           float ink = texture2D(tWords, (vUv - vec2(0.004, -0.0415))/vec2(0.128, 0.016) + 0.5).r*step(abs(vUv.x - 0.004), 0.064)*step(abs(vUv.y + 0.0415), 0.008); c = mix(c, c*0.35 + ambient(transpose(mat3(uTruckInv))*uN)*0.05, ink*0.85);

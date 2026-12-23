@@ -235,7 +235,7 @@ ${BED_WEAR}
       if (paint > 0.5 && vMat.y < 0.5) { float nv = max(abs(dot(s.normal, V)), 1e-3), e = envBRDF(vec3(0.04), s.roughness, nv).x; gCoat = min(coatMirror(nv, s.roughness, uWetBody)/max(e, 1e-4), 1.0); }
       /* the cowl lies in a trough between hood and glass and sees half the sky */
       float well = step(-1.225 + 0.21*vT.x*vT.x, vT.z)*step(abs(vT.x), 0.85)*(1.0 - smoothstep(1.222, 1.240, vT.y + 0.075*vT.x*vT.x))*step(vT.z, -0.94)*step(1.12, vT.y); s.ao = 1.0 - 0.55*well; s.specular = 1.0 - 0.8*well;
-      if (inBed > 0.5) { gBed = 1.0; s.ao = bedSky(vT, tn); gSun = bedSun(vT, normalize(mat3(uTruckInv)*uKeyDir)); gCoat *= s.ao*s.ao*0.6; }
+      if (inBed > 0.5) { gBed = 1.0; s.ao = bedSky(vT, tn); gSun = bedSun(vT, normalize(mat3(uTruckInv)*uKeyDir)); gCoat *= mix(s.ao*(0.25 + 0.75*s.ao), 0.35 + 0.65*s.ao, uWetBody); }
       ${extra.surface || ''}`,
   });
 }

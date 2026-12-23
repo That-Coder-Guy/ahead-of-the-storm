@@ -31,7 +31,7 @@ const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), ENDS = [15 * RAD, -47 * 
 /** thickness of the rim: hollows for the fingers on its inside and back, fading where the spokes come in */
 function tubeAt(a, b) {
   const m = a > Math.PI / 2 ? Math.PI - a : a < -Math.PI / 2 ? -Math.PI - a : a, near = Math.max(...ENDS.map(e => Math.exp(-((Math.abs(wrap(m - e)) / 0.30) ** 4)))), back = near > 0.999 ? 0 : ss(-0.10, 0.75, -0.80 * Math.cos(b) - 0.60 * Math.sin(b));
-  return back === 0 ? RIM.r : RIM.r - 0.0016 * back * (1 - near) * Math.pow(0.5 - 0.5 * Math.cos(a * WAVES), 0.7);
+  return back === 0 ? RIM.r : RIM.r - 0.0013 * back * (1 - near) * Math.pow(0.5 - 0.5 * Math.cos(a * WAVES), 0.7);
 }
 const rimField = (x, y, z) => { const R = far(x, y); return far(R - RIM.R, z) - tubeAt(Math.atan2(y, x), Math.atan2(z, R - RIM.R)); };
 function spokeField(k, x, y, z) { // half: only x > 0

@@ -16,14 +16,15 @@ async function look() {
   const tris = [], add = (part, build, M) => { const b = new G.Builder(); build(b); for (const [g, m] of b.parts) { const h = M ? g.clone().applyMatrix4(M) : g, p = h.attributes.position.array, ix = h.index.array, at = [names.get(m) || '-', part]; for (let i = 0; i < ix.length; i += 3) { const [a, c, d] = [ix[i] * 3, ix[i + 1] * 3, ix[i + 2] * 3]; tris.push([p[a], p[a + 1], p[a + 2], p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2], p[d] - p[a], p[d + 1] - p[a + 1], p[d + 2] - p[a + 2], at]); } } };
   add('dash', dash.buildDash); add('cab', (await car('cab')).buildCab); add('door', (await car('door')).buildDoors); add('seat', (await car('seat')).buildSeat); add('hood', (await car('hood')).buildHood); add('skin', (await car('exterior')).buildSkins);
   add('wheel', wheel.buildWheel, wheelM); add('column', wheel.buildColumn, wheelM); add('shifter', wheel.buildShifter, wheelM);
-  const E = D.EYE, RAD = Math.PI / 180, dir = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)], see = p => { const x = p[0] - E[0], y = p[1] - E[1], z = p[2] - E[2]; return [Math.atan2(x, -z) / RAD, Math.atan2(y, Math.hypot(x, z)) / RAD]; };
+  const E = [...D.EYE], RAD = Math.PI / 180, dir = (az, el) => [Math.sin(az * RAD) * Math.cos(el * RAD), Math.sin(el * RAD), -Math.cos(az * RAD) * Math.cos(el * RAD)], see = p => { const x = p[0] - E[0], y = p[1] - E[1], z = p[2] - E[2]; return [Math.atan2(x, -z) / RAD, Math.atan2(y, Math.hypot(x, z)) / RAD]; };
   // a coarse map of directions says which triangles a ray can meet
   const STEP = 3, bins = new Map(), key = (a, e) => a * 1000 + e, wrap = a => ((a % 120) + 120) % 120;
+  const sort = () => { bins.clear();
   for (const t of tris) {
     const c = [0, 1, 2].map(k => see([t[0] + (k === 1 ? t[3] : k === 2 ? t[6] : 0), t[1] + (k === 1 ? t[4] : k === 2 ? t[7] : 0), t[2] + (k === 1 ? t[5] : k === 2 ? t[8] : 0)])), az = c.map(x => x[0]), el = c.map(x => x[1]); for (let i = 1; i < 3; i++) { if (az[i] - az[0] > 180) az[i] -= 360; if (az[i] - az[0] < -180) az[i] += 360; }
     const steep = Math.max(...el.map(Math.abs)) > 60, a0 = steep ? 0 : Math.floor((Math.min(...az) - 1) / STEP), a1 = steep ? 119 : Math.floor((Math.max(...az) + 1) / STEP), e0 = Math.floor((Math.min(...el) - 2) / STEP), e1 = Math.floor((Math.max(...el) + 2) / STEP);
     for (let a = a0; a <= a1; a++) for (let e = e0; e <= e1; e++) { const k = key(wrap(a), e + 40); let l = bins.get(k); if (!l) bins.set(k, l = []); l.push(t); }
-  }
+  } }; sort();
   /** nearest part in a direction → { at: [material, builder], t } or null. want(at) picks the parts that count; front: only faces turned to the eye, as the game draws them. */
   const hit = (az, el, want, front) => {
     const d = dir(az, el); let best = null, bt = 1e9; for (const t of bins.get(key(wrap(Math.floor(az / STEP)), Math.floor(el / STEP) + 40)) || []) {
@@ -64,7 +65,7 @@ async function look() {
     const R = D.REAR_WINDOW; if (d[2] > 0) { t = 1; for (let i = 0; i < 20; i++) t = (R.z0 + (R.z1 - R.z0) * (E[1] + d[1] * t - R.y0) / (R.y1 - R.y0) - E[2]) / d[2]; const y = E[1] + d[1] * t, h = R.half0 + (R.half1 - R.half0) * (y - R.y0) / (R.y1 - R.y0); if (y > R.y0 - 0.01 && y < R.y1 + 0.01 && Math.abs(E[0] + d[0] * t) < h + 0.01) return true; }
     if (d[2] < 0) { const q = onGlass(Math.atan2(d[0], -d[2]) / RAD, Math.asin(d[1]) / RAD); return q[0] > -0.004 && q[0] < 1.004 && q[1] > -0.01 && q[1] < 1.01; } return false;
   };
-  const holes = []; let rays = 0; for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); }
+  const holes = [], back = [-0.151, 1.500, -0.114]; let rays = 0; for (const eye of [D.EYE, back]) { E.splice(0, 3, ...eye); sort(); for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); } } // from where he sits, and from where he leans to look over his right shoulder
 
   // ---- the same surface in GLSL and in JS
   const { renderer: r } = window.__game, twin = (code, args, js, N = 128) => {

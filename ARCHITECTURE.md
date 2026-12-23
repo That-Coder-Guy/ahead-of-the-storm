@@ -56,6 +56,8 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 - Seen from almost edge-on (the pad, the door sill) loose sheets a millimetre apart flicker: close them to a solid.
 - A limit in a shader (`inBed` in cockpit-mat.js) must lie clear of every face; on a face exactly at the limit, rounding decides triangle by triangle.
 - Light worked out per vertex is `centroid varying`, or triangles thinner than a pixel leave white specks.
+- The fraction of a detail layer (`l` in PAL) picks a way to shade it (`LAYER_SKIN`, `HOLES`). Keep it well away from the limits the shader compares it with: a value on the limit differs from pixel to pixel.
+- The sun is kept out of closed joints by whatever lies behind them: `casts` in cockpit.js says which parts throw a shadow in the cab. Rubber and dark backing count only when they are long. Two parts that should leave no light between them must overlap.
 
 | area | files |
 |---|---|
@@ -110,10 +112,11 @@ All tools use a real GPU, one at a time (a lock file keeps them apart). `--gpu i
 - `node tools/profile.mjs --quality high` GPU and CPU time of every pass; `--draws exterior` of every draw.
 - `node tools/compare.mjs --base <worktree of an older commit>` 18 scenes, old and new and their difference side by side, with figures for tone, detail and flicker. A flagged scene needs a look, it is not always a fault. `python tools/crop.py` enlarges parts.
 - `node tools/load.mjs` first and repeat visit; `node tools/live.mjs` and `node tools/smoke.mjs` the real game.
+- `node tools/flash-check.mjs` the standing truck at night on an Intel card: no frame may have green patches.
 - Compare two versions of a shader in separate browsers: on Intel the one compiled later in the same process is slower.
 
 ## Shader rules (ANGLE/D3D)
-Use `textureLod`/`texelFetch` inside loops and branches, never implicit-derivative `texture2D` there. Keep loops bounded by constants. No `inverse()`-heavy per-pixel work. Zero console errors or warnings that you cause. No Math.random at runtime for placement: use `hash()`.
+Use `textureLod`/`texelFetch` inside loops and branches, never implicit-derivative `texture2D` there. Keep loops bounded by constants. No `inverse()`-heavy per-pixel work. Zero console errors or warnings that you cause. No Math.random at runtime for placement: use `hash()`. Pack varyings: with two more than the cabin material has now, Intel's driver sometimes hands on wrong values, seen as green flashes on the dash.
 
 ## Budget
 At 1600×900, GPU time per frame on 2026-12-22: RTX 4070 Ti 'high' 2.3–2.9 ms; Intel UHD 770 'low' 14–19, 'medium' 24–33, 'high' 35–50 ms. Do not make these worse. Many players have a quarter of that GPU, so scale well with `ctx.quality`. CPU per module update ≤ 0.5 ms average, no per-frame allocation storms, no hitches when new tiles stream in (spread work over frames).

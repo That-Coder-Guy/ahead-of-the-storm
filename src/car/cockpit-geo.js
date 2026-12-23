@@ -184,7 +184,7 @@ const _m = new THREE.Matrix4(), _e = new THREE.Euler(), _q = new THREE.Quaternio
 export const at = (x, y, z, rx = 0, ry = 0, rz = 0, s = 1) => new THREE.Matrix4().compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz, 'YXZ')), Array.isArray(s) ? _s.set(...s) : _s.set(s, s, s));
 
 /** Detail-texture layers (see cockpit-mat.js). */
-export const LAYER_VINYL = 0, LAYER_PLASTIC = 1, LAYER_CLOTH = 2, LAYER_FELT = 3, LAYER_SMOOTH = 4, LAYER_SKIN = 0.3; // skin: the vinyl grain, half as large
+export const LAYER_VINYL = 0, LAYER_PLASTIC = 1, LAYER_CLOTH = 2, LAYER_FELT = 3, LAYER_SMOOTH = 4, LAYER_SKIN = 0.45; // skin: the vinyl grain, half as large. Other fractions: 0.1 to 0.3 cockpit-touch.js, 0.35 holes of the headliner
 
 /** Collects parts: add(geometry, material, matrix?). material = { c:[r,g,b] linear, r: roughness, m: metalness, l: detail layer, s: detail strength, d: dust 0..1, k: specular } */
 export class Builder {

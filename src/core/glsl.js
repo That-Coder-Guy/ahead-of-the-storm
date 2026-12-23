@@ -173,7 +173,7 @@ vec3 directLight(Surface s, vec3 V, vec3 L, vec3 E){
   if (s.sss > 0.0) { float back = sat(-NoL)*0.6 + 0.25*pow(sat(dot(-V, L)), 4.0); c += diff*s.sss*back*vec3(1.15, 1.25, 0.6); }
   return c*E;
 }
-#ifdef CABIN
+#if defined(CABIN) && !defined(SKIN_OUTSIDE)
 /* Lightning reaches the cabin only through the glass: follow the ray to the cab wall and see whether it leaves above the sill. */
 vec3 flashInCab(vec3 P, vec3 N){
   if (uFlashI.x + uFlashI.y + uFlashI.z + uFlashI.w <= 0.0) return vec3(0.0);

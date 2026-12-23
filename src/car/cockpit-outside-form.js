@@ -21,7 +21,7 @@ export function front(detail) {
   buildHood(hood); hood.parts = hood.parts.filter(p => p[1] === PAL.paintTop); // the hood itself is the one the driver sees
   for (const [g] of hood.parts) { const b = g.clone().translate(0, -0.006, 0), n = b.attributes.normal, i = b.index.array; for (let k = 0; k < i.length; k += 3) [i[k + 1], i[k + 2]] = [i[k + 2], i[k + 1]]; for (let k = 0; k < n.count; k++) n.setXYZ(k, -n.getX(k), -n.getY(k), -n.getZ(k)); all.add(b, PAL.gap); } // its underside, or one could look through between lip and grille
   for (const p of [...all.parts, ...hood.parts]) (p[1] === PAL.paint || p[1] === PAL.paintTop ? painted : body).parts.push(p);
-  const road = facing(grid(1, 1, (u, v) => [lerp(-1.9, 1.9, u), 0.004, lerp(-3.4, 4.1, v)]), [0, 9, 0]);
+  const road = facing(grid(10, 20, (u, v) => [lerp(-1.9, 1.9, u), 0.004, lerp(-3.4, 4.1, v)]), [0, 9, 0]);
   return { ...flat({ painted, body, road, windshield: paneGeometry(windshieldPoint, 24, 14) }), lamps: lamps.map(([g, name]) => [apiece(g), name]), panes: PANES.map(p => apiece(paneGeometry(p.point, 24, 14, p.span))) };
 }
 

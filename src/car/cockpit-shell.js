@@ -2,7 +2,7 @@
 // for a camera outside (cam=). The front face is in cockpit-face.js, what is behind the cab in cockpit-tail.js.
 // The skin of the cab is one body, a function that knows its distance from any point (cabin()); the panels are cut out of it, so they fit by themselves.
 import * as THREE from 'three';
-import { SIDE_SKIN, SIDE_WINDOW, REAR_WINDOW, SIDE_GLASS_Z, CAB, DOOR, sideGlassX, windshieldPoint, table } from '../core/dims.js';
+import { RAKE, SIDE_SKIN, SIDE_WINDOW, REAR_WINDOW, SIDE_GLASS_Z, CAB, DOOR, sideGlassX, windshieldPoint, table } from '../core/dims.js';
 import { HOOD_GAP, ROOF_PROFILE, ROOF_CROWN, CAB_BACK, ARCH_FRONT, gapX } from '../core/body-lines.js';
 import { Builder, grid, facing, fillet, roundRect, plate, roundBox, lathe, tube, at, lerp, clamp, ss, warp } from './cockpit-geo.js';
 import { fit, even, inside, near, roundCut, leave, gradient, skin, lines } from './cockpit-skin.js';
@@ -127,6 +127,8 @@ export function buildFender(X) {
   const f = skin(fenderSkin, us, vs, { cut: fenderCut, out: [4, 2, -1.6], hem: 0.003, depth: 0.020 }); X.both(f, PAL.paint);
   // the edge along the hood rolls down into the gap
   X.both(facing(grid(us.length - 1, 4, (u, w, i, j) => { const a = Math.max(us[i], NOSE - 0.0995), p = fenderSkin(a, NECK + 1), q = j / 3 * Math.PI / 2; return j < 4 ? [p[0] - 0.003 * Math.sin(q), p[1] - 0.003 * (1 - Math.cos(q)), p[2]] : [p[0] - 0.003, p[1] - 0.022, p[2]]; }), [0, 3, -1.6]), PAL.paint);
+  X.both(facing(grid(24, 1, (u, w) => { const z = lerp(-2.195, -1.0, u); return [gapX(z) - 0.022, lerp(0.92, gapTop(z) - 0.014, w), z]; }), [0, 1, -1.6]), PAL.gap); // inner side, seen between hood and grille
+  X.add(facing(grid(1, 1, (u, w) => [lerp(-0.80, 0.80, u), lerp(0.44, 1.19, w), -1.16]), [0, 1, -3]), PAL.gap); // firewall
   // the well: a dark liner over the wheel, its inner wall, and the panel that closes the space ahead of the door
   const L = ARCH.map(([z, y], i) => { const a = ARCH[Math.max(0, i - 1)], b = ARCH[Math.min(ARCH.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [z - (b[1] - a[1]) / l * 0.018, y + (b[0] - a[0]) / l * 0.018]; });
   X.both(facing(grid(L.length - 1, 6, (u, w, i, j) => { const [z, y] = L[i], x = lerp(fenderSkin(clamp(z, -2.09, -0.95), clamp(y, 0.39, 1.0))[0] - 0.014, 0.50, w), k = Math.sin(w * Math.PI) * 0.03; return [x, y + k, z]; }), [0.7, 0.5, -1.55]), PAL.well);
@@ -134,15 +136,16 @@ export function buildFender(X) {
   X.both(facing(grid(1, 6, (u, w) => { const y = lerp(0.47, 0.99, w); return [lerp(0.50, fenderSkin(-2.02, y)[0] - 0.012, u), y, -2.020]; }), [0.7, 0.6, -3]), PAL.gap);
 }
 
-/** "1500" beside a small bowtie, low on the front of the door. It reads from the left on both sides of the truck */
+/** Low on the front of the door: a small bowtie and "1500" in thin pale lines, on black that shows as an edge all round. It reads from the left on both sides of the truck */
 function badge(X) {
-  const box = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]], ring = (x, w, h) => [fillet([[x - w / 2, -h / 2, 0.007], [x + w / 2, -h / 2, 0.007], [x + w / 2, h / 2, 0.007], [x - w / 2, h / 2, 0.007]], { seg: 3 }), [fillet([[x - w / 2 + 0.006, -h / 2 + 0.005, 0.003], [x + w / 2 - 0.006, -h / 2 + 0.005, 0.003], [x + w / 2 - 0.006, h / 2 - 0.005, 0.003], [x - w / 2 + 0.006, h / 2 - 0.005, 0.003]], { seg: 2 })]];
-  const h = 0.026, five = x => [[x - 0.019, -h / 2], [x + 0.012, -h / 2], [x + 0.019, -h / 2 + 0.006], [x + 0.019, 0.0005], [x + 0.013, 0.0045], [x - 0.0125, 0.0045], [x - 0.0125, h / 2 - 0.005], [x + 0.018, h / 2 - 0.005], [x + 0.018, h / 2], [x - 0.0185, h / 2], [x - 0.0185, -0.0005], [x + 0.010, -0.0005], [x + 0.0125, -0.003], [x + 0.0125, -h / 2 + 0.007], [x + 0.010, -h / 2 + 0.005], [x - 0.019, -h / 2 + 0.005]];
-  const glyphs = [[box(-0.030, -h / 2, -0.0235, h / 2), []], [five(0.001), []], ring(0.047, 0.040, h), ring(0.093, 0.040, h)];
+  const h = 0.0285, box = (a, b, c, d, r = 0.0008) => fillet([[a, b, r], [c, b, r], [c, d, r], [a, d, r]], { seg: 2 }), ring = x => [box(x - 0.025, -h / 2, x + 0.025, h / 2, 0.006), [box(x - 0.0200, -h / 2 + 0.0048, x + 0.0200, h / 2 - 0.0048, 0.0025)]], L = 0.0046;
+  const five = x => fillet([[x - 0.024, -h / 2, 0.0008], [x + 0.024, -h / 2, 0.006], [x + 0.024, 0.0030, 0.006], [x - 0.0190, 0.0030, 0.0008], [x - 0.0190, h / 2 - L, 0.0008], [x + 0.023, h / 2 - L, 0.0008], [x + 0.023, h / 2, 0.0008], [x - 0.024, h / 2, 0.004], [x - 0.024, 0.0030 - L, 0.004], [x + 0.0190, 0.0030 - L, 0.002], [x + 0.0190, -h / 2 + L, 0.002], [x - 0.024, -h / 2 + L, 0.0008]], { seg: 2 });
+  const tie = g => bowtie(0.066, 0.0285).map(([x, y]) => [x + Math.sign(x) * g, y + Math.sign(y) * g]), flat = (o, holes, d, b = 0.0006) => plate(o, holes, { depth: d, bevel: b, seg: 1, max: 0.05 });
   for (const s of [-1, 1]) {
-    const z = -0.715, y = 0.673, M = at(s * (sideX(0.676, z) + 0.0012), y, z, 0, s * Math.PI / 2, 0);
-    for (const [o, holes] of glyphs) X.add(plate(o, holes, { depth: 0.002, bevel: 0.0007, seg: 1, max: 0.05 }), PAL.badge, M);
-    X.add(plate(bowtie(0.074, 0.028), [], { depth: 0.002, bevel: 0.0007, seg: 1, max: 0.05 }), PAL.gold, M.clone().multiply(at(-0.079, 0, 0)));
+    const z = -0.715, y = 0.6735, tilt = Math.atan2(sideX(0.664, z) - sideX(0.684, z), 0.02), put = (g, m, x, d) => X.add(g, m, at(s * (sideX(0.676, z) + 0.0010), y, z, 0, s * Math.PI / 2, 0).multiply(at(x, 0, d, -tilt * 0.5)));
+    put(flat(box(-0.0535, -h / 2 - 0.003, 0.1265, h / 2 + 0.003, 0.004), [], 0.003), PAL.badge, 0, 0.0008); put(flat(tie(0.003), [], 0.003), PAL.badge, -0.089, 0.0008);
+    for (const [o, holes] of [[box(-0.0490, -h / 2, -0.0440, h / 2), []], [five(-0.013), []], ring(0.042), ring(0.098)]) put(flat(o, holes, 0.0015), PAL.badgeLine, 0, 0.0020);
+    put(flat(tie(0), [], 0.0015), PAL.emblem, -0.089, 0.0022);
   }
 }
 /** The outline of the emblem, w wide and h high */
@@ -158,10 +161,12 @@ function tuck(g) {
 export function createShell(ctx) {
   const M = createShellMaterials(ctx), group = new THREE.Group(), body = new Builder(), painted = new Builder(), lamps = [];
   const hood = new Builder(); buildHood(hood); hood.parts = hood.parts.filter(p => p[1] === PAL.paintTop); // the hood itself is the one the driver sees
-  const all = new Builder(); buildCabShell(all); buildFender(all); badge(all); buildFace(all, lamps); all.parts.push(...hood.parts);
+  const all = new Builder(); buildCabShell(all); buildFender(all); badge(all); buildFace(all, lamps); for (const [g] of hood.parts) { const b = g.clone().translate(0, -0.006, 0), n = b.attributes.normal, i = b.index.array; for (let k = 0; k < i.length; k += 3) [i[k + 1], i[k + 2]] = [i[k + 2], i[k + 1]]; for (let k = 0; k < n.count; k++) n.setXYZ(k, -n.getX(k), -n.getY(k), -n.getZ(k)); all.add(b, PAL.gap); } // its underside, or one could look through between lip and grille
+  all.parts.push(...hood.parts);
   for (const p of all.parts) (p[1] === PAL.paint || p[1] === PAL.paintTop ? painted : body).parts.push(p);
   for (const [b, m] of [[painted, M.paint], [body, M.body]]) { const o = new THREE.Mesh(b.build(), m); o.frustumCulled = false; group.add(o); }
   for (const [g, name] of lamps) { const o = new THREE.Mesh(g, M[name]); o.frustumCulled = false; group.add(o); }
   for (const p of [{ point: windshieldPoint }, ...PANES]) { const o = new THREE.Mesh(paneGeometry(p.point, 24, 14, p.span), M.glass); o.frustumCulled = false; o.renderOrder = 22; group.add(o); } // what the glass mirrors on its outer side
+  const road = new THREE.Mesh(facing(grid(1, 1, (u, v) => [lerp(-1.9, 1.9, u), 0.004, lerp(-3.4, 4.1, v)]), [0, 9, 0]), M.ground); road.rotation.x = RAKE; road.frustumCulled = false; road.renderOrder = -30; group.add(road);
   return { group, tuck, dress: M.dress, update: M.update };
 }

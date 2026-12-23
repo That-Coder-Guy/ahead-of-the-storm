@@ -38,6 +38,8 @@ export const PAL = {
   lampGlass: { c: [0.8, 0.8, 0.8], r: 0.05, l: S, s: 0, d: 0 },
   handle: { c: [0.012, 0.012, 0.013], r: 0.48, l: P, s: 0.6, d: 0.3 },            // of the doors
   badge: { c: [0.014, 0.014, 0.015], r: 0.35, l: S, s: 0, d: 0.2 },
+  badgeLine: { c: [0.560, 0.540, 0.470], r: 0.32, l: S, s: 0, d: 0.2 },
+  emblem: { c: [0.580, 0.455, 0.215], r: 0.24, l: S, s: 0, d: 0.2 },              // the bowtie on the grille, paler than the one on the wheel
   under: { c: [0.013, 0.012, 0.012], r: 0.85, l: P, s: 0.8, d: 0.9 },             // frame, floor from below
   mirrorShell: { c: [0.005, 0.005, 0.006], r: 0.40, l: P, s: 0.5, d: 0.3 },
   cowl: { c: [0.019, 0.021, 0.024], r: 0.72, l: P, s: 1.0, d: 0.8 },

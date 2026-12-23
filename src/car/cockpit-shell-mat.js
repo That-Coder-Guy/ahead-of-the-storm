@@ -5,6 +5,7 @@ import { U } from '../core/uniforms.js';
 import { createWorldMaterial } from '../core/material.js';
 import { createBodyMaterial, BODY_AMBIENT, C } from './cockpit-mat.js';
 import { beforeCockpit } from './cockpit-view.js';
+import { WHEELS, AXLES } from '../core/dims.js';
 
 const SIZE = 512;
 const AROUND = /* glsl */`
@@ -19,10 +20,10 @@ vec3 around(vec3 P, vec3 R, float rough){
 /** Paint, plastic and chrome: the material of the hood, with the surroundings in it. Faded paint keeps a thin, still glossy coat over the dull red */
 const REFLECT = BODY_AMBIENT.replace(/vec3 ambientSpecular[^\n]*\n/, AROUND + /* glsl */`
 float gGloss = -1.0;                                              /* share of a sharp reflection over the blurred one; -1: worked out from the roughness */
-vec3 ambientSpecular(vec3 P, vec3 R, float rough){ vec3 c = around(P, R, rough); if (gGloss < 0.0) gGloss = 0.55*smoothstep(0.50, 0.42, rough); if (gGloss > 0.0) c = mix(c, around(P, R, 0.13), gGloss); return c*gCoat; }
+vec3 ambientSpecular(vec3 P, vec3 R, float rough){ vec3 c = around(P, R, rough); if (gGloss < 0.0) gGloss = 0.80*smoothstep(0.50, 0.42, rough); if (gGloss > 0.0) c = mix(c, around(P, R, 0.13), gGloss); return c*gCoat; }
 `);
 const FINISH = /* glsl */`
-      if (paint > 0.5 && vMat.y < 0.5 && inBed < 0.5) { gCoat = 1.0; gGloss = 0.55*(1.0 - 0.75*sat(no.y))*(1.0 - 0.6*uWetBody) + 0.6*uWetBody; float in_ = smoothstep(35.0, 100.0, vUv.x); gSun *= 1.0 - in_; s.ao *= 1.0 - 0.93*in_; gCoat = 1.0 - 0.95*in_; }   /* little light gets into the shut lines */
+      if (paint > 0.5 && vMat.y < 0.5 && inBed < 0.5) { s.albedo = mix(s.albedo, vCol.rgb*(1.0 - 0.18*uWetBody), 0.6*(1.0 - sat(no.y*1.6))); gCoat = 1.0; gGloss = 0.80*(1.0 - 0.75*sat(no.y))*(1.0 - 0.6*uWetBody) + 0.6*uWetBody; float in_ = smoothstep(35.0, 100.0, vUv.x); gSun *= 1.0 - in_; s.ao *= 1.0 - 0.93*in_; gCoat = 1.0 - 0.95*in_; }   /* little light gets into the shut lines */
       s.ao *= mix(0.45, 1.0, smoothstep(0.28, 0.62, vT.y + 0.25*sat(-no.y)));     /* close over the road little sky is left */
 `;
 
@@ -85,7 +86,20 @@ export function createShellMaterials(ctx) {
       float sun = dot(n, uKeyDir) > 0.0 ? cloudShadow(P)*shadowMaps(P, n) : 0.0; s.normal = n; alpha = f2 + (1.0 - f2)*0.30;
       s.emissive = (around(P, reflect(-V, n), 0.05)*f2 + (ambient(n) + uKeyColor*sun*max(dot(n, uKeyDir), 0.0)/PI)*vec3(0.012, 0.015, 0.014) + uKeyColor*sun*F*D_GGX(sat(dot(n, normalize(V + uKeyDir))), 0.012)*0.25)/alpha;`,
   }); glass.depthWrite = false;
-  return { paint, body, beam, lens, glass, update() {},
+  // under the truck the sky is hidden from the road. Where the sun reaches nothing is taken off, its shadow is drawn by the maps
+  const G = { x: 0.90, z0: -2.35, z1: 3.02, h: 0.34 };
+  const ground = createWorldMaterial({
+    name: 'ground-under-truck', cabin: false, fog: false, unlit: true, transparent: true, vertexWorld: '#ifndef DEPTH_ONLY\nvRoad = position;\n#endif', vertexPars: '#ifndef DEPTH_ONLY\nvarying vec3 vRoad;\n#endif',
+    fragmentPars: /* glsl */`#ifndef DEPTH_ONLY
+varying vec3 vRoad;
+float quarter(vec2 q){ float a = sqrt(1.0 + q.x*q.x), b = sqrt(1.0 + q.y*q.y); return (q.x/a*atan(q.y/a) + q.y/b*atan(q.x/b))/6.2831853; }   /* how much of the sky a rectangle overhead covers, corner by corner */
+float tyre(vec2 p, vec2 c){ vec2 d = max(abs(p - c) - vec2(0.085, 0.075), 0.0); float l = length(d); return 0.92*exp(-l*l*420.0) + 0.45*exp(-l*9.0)*step(0.0001, l) + 0.45*step(l, 0.0001); }
+#endif`,
+    surface: /* glsl */`vec2 p = vRoad.xz; vec2 a = (vec2(-${G.x.toFixed(2)}, ${G.z0.toFixed(2)}) - p)/${G.h.toFixed(2)}, b = (vec2(${G.x.toFixed(2)}, ${G.z1.toFixed(2)}) - p)/${G.h.toFixed(2)};
+      float roof = quarter(b) - quarter(vec2(a.x, b.y)) - quarter(vec2(b.x, a.y)) + quarter(a), t = 1.0; vec2 q = vec2(abs(p.x), p.y); t *= 1.0 - min(tyre(q, vec2(${WHEELS.trackF.toFixed(3)}, ${AXLES.front.toFixed(3)})), 0.97); t *= 1.0 - min(tyre(q, vec2(${WHEELS.trackR.toFixed(3)}, ${AXLES.rear.toFixed(3)})), 0.97);
+      vec3 n = normalize(vNor); float sky = lum(ambient(n)), sun = lum(uKeyColor)*max(dot(n, uKeyDir), 0.0)/PI*cloudShadow(P)*shadowMaps(P, n); s.normal = n; s.emissive = vec3(0.0); alpha = (1.0 - (1.0 - 0.93*roof)*t)*sky/max(sky + sun, 1e-6);`,
+  }); ground.depthWrite = false;
+  return { paint, body, beam, lens, glass, ground, update() {},
     /** Gives parts made elsewhere the same reflections: those with a material of their own keep it (keep: true), the others get the one of the shell */
     dress(o, keep = false) { o.traverse(m => { if (!m.isMesh || m.material?.name !== 'truck-body') return; if (keep) lend(m.material, own); else if (!m.material.transparent) m.material = 'PAINT_ONLY' in m.material.defines ? paint : body; }); return o; } };
 }

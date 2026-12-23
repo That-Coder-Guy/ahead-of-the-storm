@@ -39,9 +39,9 @@ export const gradient = (F, h = 6e-4) => p => { const [x, y, z] = p, a = F(x + h
 
 /**
  * us, vs: the lines of the grid, closer together where the shape needs it. cut(p, u, v): metres to the edge of the panel, positive on it.
- * out: a point on the side the panel faces, or normal(p). hem: radius of the rolled edge, depth: how far it is turned in (0: no edge). uv: metres; u counts to 100 round the rolled edge, by which the paint knows how deep in a gap it is.
+ * out: a point on the side the panel faces, or normal(p). hem: radius of the rolled edge, depth: how far it is turned in (0: no edge), level: straight in, whichever way the panel leans. uv: metres; u counts to 100 round the rolled edge, by which the paint knows how deep in a gap it is.
  */
-export function skin(f, us, vs, { cut, out, normal, hem = 0.002, depth = 0.012, seg = 3, eps = 7e-4, back = 0 } = {}) {
+export function skin(f, us, vs, { cut, out, normal, hem = 0.002, depth = 0.012, seg = 3, eps = 7e-4, back = 0, level = false } = {}) {
   const pos = [], nor = [], uv = [], D = [], idx = [], nu = us.length, nv = vs.length, sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = Math.hypot(...a) || 1; return a.map(x => x / l); };
   const steep = (u, v) => unit(cross(sub(f(u + eps, v), f(u - eps, v)), sub(f(u, v + eps), f(u, v - eps))));
   let turn = 1; if (!normal && out) { let s = 0; for (const i of [0.2, 0.5, 0.8]) for (const j of [0.2, 0.5, 0.8]) { const u = us[Math.round(i * (nu - 1))], v = vs[Math.round(j * (nv - 1))], n = steep(u, v), q = sub(out, f(u, v)); s += n[0] * q[0] + n[1] * q[1] + n[2] * q[2]; } turn = s < 0 ? -1 : 1; }
@@ -78,7 +78,7 @@ export function skin(f, us, vs, { cut, out, normal, hem = 0.002, depth = 0.012, 
     for (const [a, b] of rim) { const t = sub(P(b), P(a)); for (const i of [a, b]) { const o = cross(t, N(i)), q = away.get(i) || [0, 0, 0]; away.set(i, [q[0] + o[0], q[1] + o[1], q[2] + o[2]]); } }
     const rings = new Map(); for (const [i, w] of away) {
       const n = N(i), k = w[0] * n[0] + w[1] * n[1] + w[2] * n[2], o = unit([w[0] - n[0] * k, w[1] - n[1] * k, w[2] - n[2] * k]), p = P(i), r = [i];
-      for (let q = 1; q <= seg + 1; q++) { const a = Math.min(q / seg, 1) * Math.PI / 2, c = Math.cos(a), t = Math.sin(a), in_ = q > seg ? depth : hem * (1 - c); pos.push(p[0] + o[0] * hem * t - n[0] * in_, p[1] + o[1] * hem * t - n[1] * in_, p[2] + o[2] * hem * t - n[2] * in_); nor.push(n[0] * c + o[0] * t, n[1] * c + o[1] * t, n[2] * c + o[2] * t); uv.push(100 * Math.min(q / seg, 1), uv[i * 2 + 1]); r.push(pos.length / 3 - 1); }
+      for (let q = 1; q <= seg + 1; q++) { const a = Math.min(q / seg, 1) * Math.PI / 2, c = Math.cos(a), t = Math.sin(a), in_ = hem * (1 - c), far = q > seg ? depth - hem : 0; pos.push(p[0] + o[0] * hem * t - n[0] * (in_ + far), p[1] + o[1] * hem * t - n[1] * (in_ + (level ? 0 : far)), p[2] + o[2] * hem * t - n[2] * (in_ + far)); nor.push(n[0] * c + o[0] * t, n[1] * c + o[1] * t, n[2] * c + o[2] * t); uv.push(100 * Math.min(q / seg, 1), uv[i * 2 + 1]); r.push(pos.length / 3 - 1); }
       rings.set(i, r);
     }
     for (const [a, b] of rim) { const A = rings.get(a), B = rings.get(b); for (let q = 0; q <= seg; q++) idx.push(A[q], A[q + 1], B[q + 1], A[q], B[q + 1], B[q]); }

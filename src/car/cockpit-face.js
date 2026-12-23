@@ -10,9 +10,9 @@ import { PAL } from './cockpit-palette.js';
 const FACE = -2.366, XA = 0.790, RC = 0.112;              // foremost line of the moulding; where its corner begins; radius of that
 const vee = fit(HOOD_LIP.map(([x, z]) => [x, z - HOOD_LIP[0][1], x ? 1 : 40]), 3), T0 = Math.atan((vee(XA) - vee(XA - 0.002)) / 0.002);
 const bow = fit([[0.697, -0.013], [0.732, -0.009], [0.779, -0.005], [0.831, -0.002], [0.883, 0], [0.921, 0], [0.996, -0.004], [1.026, -0.009]], 3);
-/** Plan of the moulding: [x, z, outward normal x, z] */
+/** Plan of the moulding: [x, z, outward normal x, z]. On the centre line it looks straight ahead, so that both halves meet there */
 function planAt(u) {
-  if (u < XA) { const x = Math.max(u, 0), k = (vee(x + 1e-3) - vee(Math.max(x - 1e-3, 0))) / (x > 1e-3 ? 2e-3 : x + 1e-3), l = Math.hypot(1, k); return [u, FACE + vee(x) + Math.min(u, 0) * 0, k / l, -1 / l]; }
+  if (u < XA) { const x = Math.max(u, 0), k = (vee(x + 1e-3) - vee(Math.max(x - 1e-3, 0))) / (x > 1e-3 ? 2e-3 : x + 1e-3) * Math.min(1, x / 0.012), l = Math.hypot(1, k); return [u, FACE + vee(x), k / l, -1 / l]; }
   const t = T0 + (u - XA) / RC; return [XA + RC * (Math.sin(t) - Math.sin(T0)), FACE + vee(XA) + RC * (Math.cos(T0) - Math.cos(t)), Math.sin(t), -Math.cos(t)];
 }
 const uAt = x => (x < XA ? x : XA + RC * (Math.asin(Math.min(1, Math.sin(T0) + (x - XA) / RC)) - T0)), END = XA + RC * (1.52 - T0), EDGE_X = XA + RC * (Math.sin(1.52) - Math.sin(T0));
@@ -37,7 +37,7 @@ export function buildFace(X, lamps) {
   const holes = [...ROWS.map(([a, b]) => inside(rect(-GRILLE, GRILLE, a, b, 0.018))), inside(box(LAMP, 0, 0.012)), inside(box(AMBER)), inside(box(PARK)), ...SLOTS.map(([a, b]) => inside(rect(a, b, 0.640, 0.668, 0.010)))];
   const us = [0, 0.0005, ...lines(0.012, 0.485, 0.03, SLOTS.flat()), ...lines(0.497, 0.60, 0.008), ...lines(0.615, 0.77, 0.03), ...lines(0.785, END, 0.0085)], vs = [...lines(0.622, 0.662, 0.013), ...lines(0.666, 0.73, 0.0055), ...lines(0.74, 0.785, 0.015), ...lines(0.790, 0.8125, 0.0032), ...lines(0.8175, 0.900, 0.0062), ...lines(0.915, 0.965, 0.0166), ...lines(0.972, 1.022, 0.005)];
   // the emblem's place, the openings, and the outer edges
-  X.both(skin(face, us, vs, { cut: (p, u, y) => Math.min(1.019 - y, END - 0.004 - u, ...holes.map(h => -h(u, y) - 0.006)), out: [0, 0.9, -9], hem: 0.006, depth: 0.045, seg: 4 }), PAL.grille);
+  X.both(skin(face, us, vs, { cut: (p, u, y) => Math.min(1.019 - y, END - 0.004 - u, ...holes.map(h => -h(u, y) - 0.006)), out: [0, 0.9, -9], hem: 0.006, depth: 0.045, seg: 4, level: true }), PAL.grille);
   const row = (n, f, m) => X.both(facing(f, [0, 0.9, -9]), m), blade = (y, a, b, h, d, back) => {
     const strip = q => grid(18, q.length - 1, (u, v, i, j) => flat(lerp(a, b, u), y + q[j][1], q[j][0] - back)); row(0, strip([[-0.002, -h], [0, -h * 0.4], [0, h * 0.4], [-0.002, h]]), PAL.grilleEdge);
     X.both(facing(strip([[-0.002, h], [-d, h]]), [0, 9, -2.3]), PAL.radiator); X.both(facing(strip([[-d, -h], [-0.002, -h]]), [0, -9, -2.3]), PAL.radiator);
@@ -53,7 +53,7 @@ export function buildFace(X, lamps) {
   }
   // dark space behind, with the tubes of the radiator just visible
   X.both(facing(grid(8, 1, (u, v) => { const p = flat(lerp(0, 0.60, u), 0.9, -0.105); return [p[0], lerp(0.60, 1.02, v), p[2]]; }), [0, 0.9, -9]), PAL.gap);
-  for (let i = 0; i < 17; i++) X.both(facing(grid(2, 2, (u, v, a, j) => { const p = flat(lerp(0, 0.45, u), 0.9, -0.085 - [0.004, 0, 0.004][j]); return [p[0], 0.70 + i * 0.0175 + lerp(-0.0035, 0.0035, v), p[2]]; }), [0, 0.9, -9]), PAL.radiator);
+  for (let i = 0; i < 17; i++) X.both(facing(grid(2, 2, (u, v, a, j) => { const p = flat(lerp(0, 0.575, u), 0.9, -0.085 - [0.004, 0, 0.004][j]); return [p[0], 0.70 + i * 0.0175 + lerp(-0.0035, 0.0035, v), p[2]]; }), [0, 0.9, -9]), PAL.radiator);
   X.both(facing(grid(10, 1, (u, v) => { const p = flat(lerp(0, uAt(0.80), u), 1.01, -0.030 - 0.30 * v); return [p[0] * (1 - 0.02 * v), 1.0125, p[2]]; }), [0, 9, -3]), PAL.gap); // closes the gap under the hood's lip
   X.both(facing(grid(10, 1, (u, v) => flat(lerp(0.54, END - 0.01, u), lerp(0.62, 1.012, v), -0.075)), [0, 0.9, -9]), PAL.gap);
   for (const [a, b] of SLOTS) X.both(facing(grid(10, 1, (u, v) => flat(lerp(a - 0.004, b + 0.004, u), lerp(0.636, 0.672, v), -0.0345)), [0, 0.9, -9]), PAL.gap); // black depth close behind the slots
@@ -65,7 +65,7 @@ export function buildFace(X, lamps) {
 
 function emblem(X) {
   const lay = (g, d, k = 0) => X.add(warp(g, (x, y, z) => { const p = planAt(Math.abs(x)); return [x, y + 0.8535, FACE + (p[1] - FACE) * 0.6 - d - z - k * (1 - Math.min(1, Math.abs(x) / 0.1))]; }), PAL_OF.shift());
-  const PAL_OF = [PAL.grille, PAL.gap, PAL.gold], out = (w, h) => bowtie(w, h).map(([x, y]) => [-x, y]), grow = (d) => out(0.198, 0.068).map(([x, y]) => [x + Math.sign(x) * d, y + Math.sign(y) * d]);
+  const PAL_OF = [PAL.grille, PAL.gap, PAL.emblem], out = (w, h) => bowtie(w, h).map(([x, y]) => [-x, y]), grow = (d) => out(0.198, 0.068).map(([x, y]) => [x + Math.sign(x) * d, y + Math.sign(y) * d]);
   const flipX = g => { const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } return g; };
   lay(flipX(plate(grow(0.0045).map(([x, y]) => [x, y, 0.004]).reduce((l, p) => (l.push(p), l), []), [], { depth: 0.034, bevel: 0.003, seg: 3, max: 0.03 })), 0.010);
   lay(flipX(plate(grow(0.0012), [], { depth: 0.010, bevel: 0.0005, seg: 1, max: 0.03 })), 0.0106);

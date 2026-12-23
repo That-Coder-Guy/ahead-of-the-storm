@@ -65,6 +65,7 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 | D greenhouse and doors | cockpit-cab.js (pillars, seals, headliner, visors, rear panel, shell of the interior mirror), cockpit-door.js |
 | E front, mirrors, bed | cockpit-hood.js (hood, fenders, cowl, door mirrors, antenna), cockpit-mirror.js (the mirror glass), cockpit-bed.js (bed and its light) |
 | F outside | cockpit-exterior.js (roof and door skins, the body that casts the truck's shadow) |
+| F2 only with `cam=` | cockpit-shell.js (cab, doors, fenders, sills), cockpit-face.js (grille, lamps, front bumper), cockpit-shell-mat.js (a cube of the surroundings that paint, chrome and lamps mirror; lamp glass; the sky's shadow on the road), cockpit-skin.js (panels cut from a smooth surface, with rolled edges). `showOutside()` in cockpit.js fetches them and puts them in the cockpit's scene in place of the driver's painted skins; in the game nothing of it is loaded |
 | G glass | glass*.js |
 | H drive | src/core/vehicle.js, src/audio, headlamps in src/core/glsl.js |
 | shared | dims.js, body-lines.js, view.js, cockpit.js, -geo, -palette, -mat (light), -windows, -bake, -view, -detail, -relief, -sheet (canvas prints), -instrument (materials and knobs of A and B): agree before changing |

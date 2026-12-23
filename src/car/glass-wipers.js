@@ -5,16 +5,19 @@ import { WIPERS, GLASS_SIZE } from '../core/dims.js';
 import { createWorldMaterial } from '../core/material.js';
 import { WINDSHIELD_GLSL } from './glass-geometry.js';
 
-/** WIPERS[].length is the blade; it starts this far from the pivot */
-const BLADE_START = 0.17;
 const CYCLES = { 0.5: 0.72, 1: 0.75, 2: 1.12 };       // sweeps up-and-back per second
 const PAUSE = 4.2;                                    // seconds between strokes when intermittent
 
-export const BLADES = WIPERS.map(w => ({ pivot: [w.pivot[0] * GLASS_SIZE[0], w.pivot[1] * GLASS_SIZE[1]], r0: BLADE_START, r1: BLADE_START + w.length, park: w.park, sweep: w.sweep }));
+/** As WIPERS, with the pivot in metres. The blade is no spoke of the pivot: its line passes at `offset`, because it sits askew on the arm. */
+export const BLADES = WIPERS.map(w => ({ ...w, pivot: [w.pivot[0] * GLASS_SIZE[0], w.pivot[1] * GLASS_SIZE[1]] }));
+/** The point `s` along the blade when it stands at angle t, `ahead` metres in front of the rubber */
+export const bladePoint = (b, s, t, ahead = 0) => { const c = Math.cos(t), n = Math.sin(t), o = b.offset + ahead; return [b.pivot[0] + c * s - n * o, b.pivot[1] + n * s + c * o]; };
+/** The other way round: which part of the blade passes over a point of the glass, and at what angle → [s, t] */
+export const bladeAt = (b, x, y) => { const dx = x - b.pivot[0], dy = y - b.pivot[1], s = Math.sqrt(Math.max(dx * dx + dy * dy - b.offset * b.offset, 1e-6)); return [s, Math.atan2(dy, dx) - Math.atan2(b.offset, s)]; };
 
-/** Model in blade space: x along the arm from the pivot, y across it in the glass plane, z = height above the glass. */
+/** Model in blade space: x along the blade, y across it in the glass plane with the pivot at y 0 and the rubber at `offset`, z = height above the glass. */
 function wiperGeometry(b) {
-  const pos = [], nor = [], uv = [], idx = [];
+  const pos = [], nor = [], uv = [], idx = [], o = b.offset;
   /** swept box: stations [x, y, z, halfWidth, halfHeight], part = 1 flexes with the rubber */
   const strip = (st, part) => {
     for (let i = 0; i < st.length - 1; i++) {
@@ -25,13 +28,13 @@ function wiperGeometry(b) {
   };
   const along = (x0, x1, n, f) => Array.from({ length: n + 1 }, (_, i) => { const t = i / n; return [x0 + (x1 - x0) * t, ...f(t)]; });
   const L = b.r1 - b.r0, mid = b.r0 + L / 2;
-  strip(along(b.r0, b.r1, 24, () => [0, 0.0042, 0.0014, 0.0042]), 1);                             // rubber squeegee
-  strip(along(b.r0 + 0.004, b.r1 - 0.004, 24, () => [0, 0.0092, 0.0038, 0.0012]), 1);             // steel backing it rides in
-  for (const s of [-1, 1]) strip(along(mid + s * L * 0.42, mid + s * L * 0.14, 10, t => [0, 0.0115 + 0.0060 * Math.sin(t * Math.PI), 0.0036, 0.0016]), 1); // claws
-  strip(along(mid - L * 0.28, mid + L * 0.28, 16, t => [0, 0.0165 + 0.0085 * Math.sin(t * Math.PI), 0.0046 + 0.0014 * Math.sin(t * Math.PI), 0.0020]), 0.5); // main bridge
-  strip([[mid - 0.016, 0, 0.026, 0.0058, 0.0045], [mid + 0.016, 0, 0.026, 0.0058, 0.0045]], 0.5);  // clip
-  strip(along(0.075, mid - 0.004, 14, t => [0.0015, 0.018 + 0.016 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.8), 0.0066 - 0.0030 * t, 0.0022]), 0);   // spring arm
-  strip([[-0.018, 0, 0.016, 0.0125, 0.009], [0.02, 0, 0.016, 0.0125, 0.009], [0.085, 0.0008, 0.018, 0.0085, 0.006]], 0); // knuckle over the pivot
+  strip(along(b.r0, b.r1, 24, () => [o, 0.0042, 0.0014, 0.0042]), 1);                             // rubber squeegee
+  strip(along(b.r0 + 0.004, b.r1 - 0.004, 24, () => [o, 0.0092, 0.0038, 0.0012]), 1);             // steel backing it rides in
+  for (const s of [-1, 1]) strip(along(mid + s * L * 0.42, mid + s * L * 0.14, 10, t => [o, 0.0115 + 0.0060 * Math.sin(t * Math.PI), 0.0036, 0.0016]), 1); // claws
+  strip(along(mid - L * 0.28, mid + L * 0.28, 16, t => [o, 0.0165 + 0.0085 * Math.sin(t * Math.PI), 0.0046 + 0.0014 * Math.sin(t * Math.PI), 0.0020]), 0.5); // main bridge
+  strip([[mid - 0.016, o, 0.026, 0.0058, 0.0045], [mid + 0.016, o, 0.026, 0.0058, 0.0045]], 0.5);  // clip
+  strip(along(0.075, mid - 0.004, 14, t => [o * (0.075 + t * (mid - 0.079)) / mid, 0.018 + 0.016 * Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.8), 0.0115 - 0.0060 * t, 0.0022]), 0);   // spring arm, straight from the pivot to the clip
+  strip([[-0.018, 0, 0.016, 0.0125, 0.009], [0.02, o * 0.02 / mid, 0.016, 0.0125, 0.009], [0.085, o * 0.085 / mid, 0.018, 0.0085, 0.006]], 0); // knuckle over the pivot
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
   return g;
 }

@@ -21,7 +21,7 @@ export function bakeDirt(renderer, size, res) {
       vec2 size = ${v2(size)}, m = vUv*size, mm = m*1000.0;
       float cloudy = N(m*0.9).r*0.6 + N(m*3.3 + 0.4).r*0.4;
       float inArc = 0.0, arc = 0.0;
-      ${BLADES.map(b => `{ vec2 p = m - ${v2(b.pivot)}; float r = length(p), a = atan(p.y, p.x);
+      ${BLADES.map(b => `{ vec2 p = m - ${v2(b.pivot)}; float r = sqrt(max(dot(p, p) - ${(b.offset ** 2).toFixed(6)}, 1e-6)), a = atan(p.y, p.x) - atan(${b.offset.toFixed(4)}, r);
         float in_ = smoothstep(${(b.r0 - 0.004).toFixed(4)}, ${(b.r0 + 0.004).toFixed(4)}, r)*(1.0 - smoothstep(${(b.r1 - 0.003).toFixed(4)}, ${(b.r1 + 0.002).toFixed(4)}, r))*smoothstep(${b.park.toFixed(3)}, ${(b.park + 0.01).toFixed(3)}, a)*(1.0 - smoothstep(${(b.park + b.sweep - 0.006).toFixed(3)}, ${(b.park + b.sweep + 0.004).toFixed(3)}, a));
         inArc = max(inArc, in_); float e = max(exp(-pow((r - ${(b.r1 + 0.003).toFixed(4)})/0.004, 2.0))*step(${b.park.toFixed(3)}, a)*step(a, ${(b.park + b.sweep).toFixed(3)}), exp(-pow((a - ${(b.park + b.sweep + 0.008).toFixed(3)})*r/0.005, 2.0))*step(${b.r0.toFixed(3)}, r)*step(r, ${b.r1.toFixed(3)}));
         arc = max(arc, e*(0.35 + 0.65*N(vec2(a*0.8 + r*2.0, r)).r)); arc = max(arc, in_*0.10*smoothstep(0.56, 0.72, N(vec2(r*4.7, a*0.05 + ${(b.r1 * 3).toFixed(2)})).r)); }`).join('\n')}

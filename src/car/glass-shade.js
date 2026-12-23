@@ -2,11 +2,14 @@
 import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
 import { WORLD_LIB, SKY_LIB } from '../core/glsl.js';
-import { DASH, HOOD } from '../core/dims.js';
-import { C, COAT_GLSL, BED } from './cockpit-mat.js';
+import { DASH, HOOD, BED, MAP, padY } from '../core/dims.js';
+import { HOOD_GLSL } from '../core/body-lines.js';
+import { WINDOW_GLSL } from './glass-geometry.js';
+import { BLADES } from './glass-wipers.js';
+import { C, COAT_GLSL } from './cockpit-mat.js';
 import { PAL } from './cockpit-palette.js';
 
-const f = x => x.toFixed(4);
+const f = x => x.toFixed(4), rgb = c => `vec3(${c.map(f).join(', ')})`;
 
 /* Light that is the same (or changes slowly) over a whole pane is worked out at its corners, not at every pixel. */
 const LIGHT = ['vec3 vAmb', 'vec3 vUp', 'vec3 vFlash', 'vec3 vFlashUp', 'vec3 vHood', 'float vSun'].map(v => `varying ${v};`).join(' ') + ` /*
@@ -19,34 +22,36 @@ void main(){
   gl_Position = projectionMatrix*(modelViewMatrix*vec4(position, 1.0));
   vec3 up = vec3(0.0, 1.0, 0.0), d = normalize(vPos - uCamPos); vUp = ambient(up); vAmb = (ambient(-d) + vUp)*0.5; vSun = cloudShadow(uCamPos)*step(0.0, uKeyDir.y); vFlash = flashIrradiance(vPos, normalize(vN)); vFlashUp = flashIrradiance(uCamPos, up);
   vHood = vUp + flashIrradiance(uCamPos, up)/PI; ${windshield
-    ? `vHood = (vHood + uKeyColor*cloudShadow(uCarPos)*max(uKeyDir.y, 0.0)/PI)*vec3(${PAL.paint.c.map(f).join(', ')})*(1.0 - 0.18*uWetBody);`
-    : 'vHood *= vec3(0.052, 0.018, 0.014);'}
+    ? `vHood = (vHood + uKeyColor*cloudShadow(uCarPos)*max(uKeyDir.y, 0.0)/PI)*${rgb(PAL.paintTop.c)}*(1.0 - 0.18*uWetBody);`
+    : `vHood *= ${rgb(PAL.bed.c.map(x => x * 0.6))};`}
 }`;
 
-/** black ceramic border, 1 = solid */
-const FRIT = /* glsl */`float frit(vec2 uv){ vec2 e = vec2(min(uv.x, 1.0 - uv.x)*1470.0, (1.0 - uv.y)*890.0); return smoothstep(20.0, 12.0, min(e.x, e.y)); }`;
+/** Black ceramic border, 1 = solid: a thin line on top, 20 mm at the sides, 30 at the bottom, lower corners rounded, the edge fading out in dots */
+const FRIT = /* glsl */`float frit(vec2 uv){
+  vec2 e = vec2((1.0 - abs(uv.x*2.0 - 1.0))*(984.0 - 235.0*uv.y) - 20.0, uv.y*705.0 - 30.0), q = min(e - 115.0, 0.0);   /* mm inside the border */
+  float d = min(q.x < 0.0 && q.y < 0.0 ? 115.0 - length(q) : min(e.x, e.y), (1.0 - uv.y)*705.0 - 8.0); return smoothstep(5.0, -1.0, d); }`;
 
-/** What laminated glass lets through: a breath of green, darker at grazing angles, blue-green shade band on top, green edge, ceramic border.
+/** What laminated glass lets through: a breath of green, darker at grazing angles, blue shade band on top (paler in red light: pink morning
+    clouds would turn leaf green behind it, which no eye used to that light sees), ceramic border.
     Needs frit() and vPos, vN, vUv. Everything outside the pane is seen through this, the water and dirt included. */
 const TINT_FN = windshield => /* glsl */`
 vec3 glassTint(){
   float c = abs(dot(normalize(vPos - uCamPos), normalize(vN))), path = 1.0/sqrt(1.0 - (1.0 - c*c)*0.43), x = 1.0 - c;
-  vec3 t = pow(vec3(0.930, 0.968, 0.938), vec3(path))*(1.0 - 1.0*x*x*x*x*x);
-${windshield ? /* glsl */`  t *= mix(vec3(1.0), vec3(0.36, 0.52, 0.54), smoothstep(0.86, 1.0, vUv.y));
-  vec2 e = vec2(min(vUv.x, 1.0 - vUv.x)*1470.0, (1.0 - vUv.y)*890.0); float m = min(e.x, e.y);                           /* mm from the edge */
-  t *= mix(vec3(1.0), vec3(0.62, 0.90, 0.74), smoothstep(34.0, 14.0, m)*0.5)*mix(1.0, 0.012, frit(vUv));` : ''}
+  vec3 t = pow(vec3(0.80, 0.88, 0.84), vec3(path))*(1.0 - 1.0*x*x*x*x*x);
+${windshield ? /* glsl */`  /* the blue band at the top. Three numbers measured under a blue sky turn the orange clouds of an evening neon green; the dye lets through more red than that sky contained to show it */
+  t *= mix(vec3(1.0), mix(vec3(0.005, 0.156, 0.283), vec3(0.066, 0.108, 0.205), smoothstep(0.20, 0.75, 1.0 - uKeyColor.b/max(uKeyColor.r, 1e-4))), smoothstep(0.82, 0.90, vUv.y))*mix(1.0, 0.012, frit(vUv));` : ''}
   return t;
 }`;
 
 const HOOD_MASK = /* glsl */`/* The truck's own hood is not in the exterior frame. Where a ray from o along d (truck space) meets it: distance past the nose, distance from the middle, 1 if it does */
+${HOOD_GLSL}
 vec3 hoodHit(vec3 d, vec3 o){
 #ifdef WINDSHIELD
-  if (d.y > -0.02) return vec3(0.0); vec3 h = o + d*((1.08 - o.y)/d.y); float t = sat((h.z - ${f(HOOD.startZ)})/${f(HOOD.endZ - HOOD.startZ)});
-  h = o + d*((mix(${f(HOOD.y)}, ${f(HOOD.noseY)}, 0.25*t + 0.75*t*t) - 0.018 - 0.05*smoothstep(0.76, 0.86, abs(h.x)) - o.y)/d.y);                /* it slopes and rounds off toward the nose */
-  return vec3(h.z - ${f(HOOD.endZ)} + 0.02 - 0.13*pow(abs(h.x)/0.97, 2.4), abs(h.x), step(h.y, o.y));
+  if (d.y > -0.02) return vec3(0.0); vec3 h = o + d*((1.18 - o.y)/d.y); for (int i = 0; i < 2; i++) h = o + d*((hoodTop(h.xz) - o.y)/d.y);                /* it slopes toward the nose: close in on the place */
+  return vec3(h.z - ${f(HOOD.endZ + 0.07)} - abs(h.x)*(0.1 + 0.115*abs(h.x)), abs(h.x), step(h.y, o.y));
 #else
-  if (o.z < 0.6 || d.y > -0.02 || d.z < 0.05) return vec3(0.0); vec3 h = o + d*((${f(BED.rim)} - o.y)/d.y);                /* rear window: the load bed */
-  return vec3(${f(BED.z1 + 0.04)} - h.z, abs(h.x), step(${f(BED.rim - 0.2)}, o.y)*0.98);
+  if (o.z < 0.25 || d.y > -0.02 || d.z < 0.05) return vec3(0.0); vec3 h = o + d*((${f(BED.rim)} - o.y)/d.y);                /* rear window: the load bed */
+  return vec3(${f(BED.outerRear)} - h.z, abs(h.x), step(${f(BED.rim - 0.2)}, o.y)*0.98);
 #endif
 }
 /* how much of it a hit shows; grow > 0 includes a margin around it */
@@ -128,6 +133,7 @@ uniform float uWetBody;
 ${COAT_GLSL}
 ${LENS(taps)}
 ${FRIT}
+${windshield ? '' : WINDOW_GLSL}
 ${TINT_FN(windshield)}
 uniform float uFog, uDirt, uWet, uWater;${windshield ? ' uniform sampler2D tGlare;' : ''}
 void main(){
@@ -142,9 +148,8 @@ void main(){
     /* ---- water: a few looks per pixel, spread over the blur circle of an eye focused on the road */
     vec3 dq = toTruck*d; gD = d; gT = T; gB = B; gN = N; gIn = refract(d, -N, 1.0/1.33); gTruck = mat3(modelMatrix); vec3 hood = hoodHit(dq, vTruck); gClear = 1.0 - hoodMask(hood, 0.06);
     vec4 w = water(uv, gx*uRect.zw, gy*uRect.zw);
-${windshield ? '' : /* glsl */`    if (vUv.y < 2.0 && abs(vTruck.z) < 0.55 + 0.27 && abs(N.y) < 0.5 && abs(dot(toTruck*N, vec3(1.0, 0.0, 0.0))) > 0.5) { /* near its edges the door glass has the outer half of the frame behind it */
-      vec3 q = vTruck + dq*(0.022/max(abs(dq.x), 0.05)); float y_ = (q.y - 1.100)/0.572;
-      w.rgb *= mix(0.05, 1.0, smoothstep(-0.006, 0.003, min(q.z - mix(-0.798, -0.312, y_), min(mix(0.430, 0.355, y_) - q.z, 1.672 - q.y)))); }
+${windshield ? '' : /* glsl */`    if (vTruck.z < 0.25) { /* near its edges the door glass has the outer half of the frame behind it */
+      vec3 q = vTruck + dq*(0.022/max(abs(dq.x), 0.05)); w.rgb *= mix(0.05, 1.0, smoothstep(-0.006, 0.003, inWindow(q.zy))); }
 `}    vec4 st = textureLod(tState, uv, 0.0); smear = st.g; float spray = min(st.b, 1.2); o = w;
     if (smear > 0.0 || spray > 0.0) {
       vec3 beyond = textureLod(tExterior, gl_FragCoord.xy/uRes, 4.5).rgb; beyond = mix(beyond, amb*0.10, hoodMask(hood, 0.0));   /* nothing bright shines through the hood */
@@ -167,14 +172,14 @@ ${windshield ? /* glsl */`
   o.rgb += textureLod(tGlare, gl_FragCoord.xy/uRes, 0.0).rgb*0.0035*(0.35 + smear + dirt.b*1.5);
   /* ---- the dash top mirrored in the inside of the glass */
   vec3 dt = toTruck*d, nt = toTruck*N, rt = reflect(dt, nt);
-  if (rt.y < -0.03) {
-    float t = (${f(DASH.topY)} - vTruck.y)/rt.y; vec3 q = vTruck + rt*t; float in_ = smoothstep(${f(DASH.frontZ)} - 0.02, ${f(DASH.frontZ)} + 0.05, q.z)*(1.0 - smoothstep(${f(DASH.backZ)} - 0.05, ${f(DASH.backZ)} + 0.03, q.z))*step(0.0, t);
+  float fall = rt.y - 0.17*rt.z; if (fall < -0.03) {   /* the pad slopes down to the glass */
+    float t = (${f(padY(0))} + 0.17*vTruck.z - vTruck.y)/fall; vec3 q = vTruck + rt*t; float in_ = smoothstep(${f(DASH.frontZ)} - 0.02, ${f(DASH.frontZ)} + 0.05, q.z)*(1.0 - smoothstep(${f(DASH.backZ)} - 0.05, ${f(DASH.backZ)} + 0.03, q.z))*step(0.0, t);
     float cosi = abs(dot(dt, nt)), x5 = pow(1.0 - cosi, 5.0), F = 2.0*(0.043 + 0.957*x5);
     vec3 up = normalize(mat3(modelMatrix)*vec3(0.0, 1.0, 0.0)), P = (modelMatrix*vec4(q, 1.0)).xyz;
-    float grain = 0.85 + 0.3*textureLod(tNoise, q.xz*3.0, 1.0).r, vent = 1.0 - 0.6*smoothstep(0.012, 0.004, abs(q.z + 0.90))*smoothstep(0.62, 0.58, abs(q.x));
+    float grain = 0.85 + 0.3*textureLod(tNoise, q.xz*3.0, 1.0).r, vent = 1.0 - 0.6*smoothstep(0.024, 0.018, abs(q.z + 0.874))*smoothstep(0.392, 0.385, abs(q.x));   /* defroster */
     float sky = max(dot(up, uKeyDir), 0.0)*vSun, lit_ = in_*sky > 0.0 ? shadowMaps(P, up)*sky : 0.0;
-    vec2 mp = mat2(0.976, 0.218, -0.218, 0.976)*(q.xz - vec2(0.37, -0.775)); mp = abs(mp) - vec2(0.1125, 0.0525); float map = smoothstep(0.004, -0.002, max(mp.x, mp.y));   /* the folded road map lying on the dash */
-    vec3 dash = mix(vec3(0.060, 0.058, 0.055)*grain*vent, vec3(0.44, 0.43, 0.38)*(0.7 + 0.6*textureLod(tNoise, q.xz*vec2(2.0, 9.0), 1.0).g), map)*(vUp*0.75 + uKeyColor*lit_/PI + vFlashUp*0.2);
+    vec2 mp = mat2(${f(Math.cos(MAP.turn))}, ${f(Math.sin(MAP.turn))}, ${f(-Math.sin(MAP.turn))}, ${f(Math.cos(MAP.turn))})*(q.xz - vec2(${f(MAP.x)}, ${f(MAP.z)})); mp = abs(mp) - vec2(${f(MAP.w / 2)}, ${f(MAP.h / 2)}); float map = smoothstep(0.004, -0.002, max(mp.x, mp.y));   /* the folded road map lying on the dash */
+    vec3 dash = mix(${rgb(PAL.trim.c)}*grain*vent, vec3(0.44, 0.43, 0.38)*(0.7 + 0.6*textureLod(tNoise, q.xz*vec2(2.0, 9.0), 1.0).g), map)*(vUp*0.75 + uKeyColor*lit_/PI + vFlashUp*0.2);
     o.rgb += (dash*in_ + amb*0.006)*F;
   }` : /* glsl */`
   o.rgb += amb*0.004;`}
@@ -201,7 +206,7 @@ ${HOOD_MASK}
 void main(){
   vec2 mm = vUv*uRect.zw*uSize*1000.0, dx = dFdx(vUv)*uRect.zw, dy = dFdy(vUv)*uRect.zw, suv = gl_FragCoord.xy*2.0/uFull;
   vec3 d = normalize(vPos - uCamPos), beyond = mix(textureLod(tExterior, suv, 4.5).rgb, vAmb*0.10, hoodMask(hoodHit(transpose(mat3(modelMatrix))*d, vTruck), 0.0)), g = vec3(0.0);
-  vec2 gd = normalize(mm - vec2(mm.x < 764.0 ? 147.0 : 764.0, -40.0)), px = normalize(vec2(dot(gd, vec2(dx.x, dy.x)), dot(gd, vec2(dx.y, dy.y))) + 1e-9);
+  vec2 gd = normalize(mm - (mm.x < ${f(BLADES[1].pivot[0] * 1000)} ? vec2(${BLADES[0].pivot.map(x => f(x * 1000))}) : vec2(${BLADES[1].pivot.map(x => f(x * 1000))}))), px = normalize(vec2(dot(gd, vec2(dx.x, dy.x)), dot(gd, vec2(dx.y, dy.y))) + 1e-9);
   float asp = uFull.y/uFull.x, jit = ign(gl_FragCoord.xy) - 0.5;
   for (int i = 0; i < 14; i++) { /* spacing grows with distance and the mip level follows it, so the bar has no beads */
     float k_ = float(i < 7 ? i : i - 7) + 1.0 + jit*0.4, r = 0.0021*k_*k_ + 0.001; vec2 at = suv + px*(i < 7 ? r : -r)*vec2(asp, 1.0);

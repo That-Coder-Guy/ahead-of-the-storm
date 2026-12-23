@@ -78,7 +78,7 @@ function armParts(put, len) {
   add(beam([[0.0535, 0.0262, 0.0104, 0.0270], [0.060, 0.0268, 0.0112, 0.0286], [0.100, 0.0254, 0.0172, 0.0336], [0.150, 0.0232, 0.0230, 0.0374], [0.200, 0.0208, 0.0266, 0.0392], [0.250, 0.0182, 0.0282, 0.0394], [0.292, 0.0162, 0.0286, 0.0386], [0.298, 0.0146, 0.0292, 0.0380]], 0.0026), BLACK);
   for (const s of [-1, 1]) add(lathe([[0, 0.0012], [0.0024, 0.0010], [0.0032, 0]], 10).applyMatrix4(at(0.0600, s * 0.0134, 0.0188, -s * Math.PI / 2)), BLACK);        // hinge pin
   add(beam([[0.280, 0.0092, 0.0318, 0.0354], [0.300, 0.0092, 0.0320, 0.0354], [0.315, 0.0092, 0.0318, 0.0352], [0.330, 0.0092, 0.0314, 0.0348], [0.390, 0.0090, 0.0280, 0.0312], [0.440, 0.0088, 0.0232, 0.0268], [len - 0.012, 0.0088, 0.0216, 0.0264], [len + 0.010, 0.0088, 0.0216, 0.0264]], 0.0010), BLACK);
-  add(lathe([[0.0030, -0.014], [0.0030, 0.002], [0, 0.0026]], 10).applyMatrix4(at(len, 0, 0.0240, -Math.PI / 2)), BLACK);            // the pin that goes through both cheeks
+  add(lathe([[0.0030, -0.014], [0.0030, 0.002], [0, 0.0026]], 10).applyMatrix4(at(len, 0, 0.0240, Math.PI / 2)), BLACK);            // the pin that goes through both cheeks
 }
 function wiperGeometry(b) {
   const pos = [], nor = [], uv = [], idx = [], part = k => (g, m) => { const o = pos.length / 3, n = g.attributes.position.count; pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); for (let i = 0; i < n; i++) uv.push(k, m); for (const i of g.index.array) idx.push(o + i); };

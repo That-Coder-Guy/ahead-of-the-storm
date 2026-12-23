@@ -5,12 +5,12 @@ import { PAL } from './cockpit-palette.js';
 
 const f = x => x.toFixed(4), rgb = c => `vec3(${c.map(f).join(', ')})`;
 
-/** Black ceramic border, 1 = solid, px = millimetres per pixel: a thin line on top, 20 mm at the sides, 30 at the bottom, the lower corners a wide
-    sweep, the upper ones tight. Along the foot it ends in a screen of dots that shrink to nothing. */
+/** Black ceramic border, 1 = solid, px = millimetres per pixel. What the covers of the pillars and the headliner leave of it to be seen from inside: a line on
+    top, a little more at the sides, 30 mm at the foot with wide sweeps into the corners. Along the foot it ends in a screen of dots that shrink to nothing. */
 export const FRIT_GLSL = /* glsl */`float frit(vec2 uv, float px){
-  vec2 e = vec2((1.0 - abs(uv.x*2.0 - 1.0))*(984.0 - 235.0*uv.y), uv.y*705.0); if (min(e.x - 45.0, min(e.y - 160.0, 660.0 - e.y)) > 0.0) return 0.0;
-  vec2 q = min(e - vec2(20.0, 30.0) - 115.0, 0.0), t = min(vec2(e.x - 20.0, 697.0 - e.y) - 24.0, 0.0);      /* mm inside the border, from the centres of the corner rounds */
-  float d = min(q.x < 0.0 && q.y < 0.0 ? 115.0 - length(q) : min(e.x - 20.0, e.y - 30.0), t.x < 0.0 && t.y < 0.0 ? 24.0 - length(t) : 697.0 - e.y);
+  vec2 e = vec2((1.0 - abs(uv.x*2.0 - 1.0))*(984.0 - 235.0*uv.y), uv.y*705.0); if (min(e.x - 45.0, min(e.y - 175.0, 660.0 - e.y)) > 0.0) return 0.0;
+  vec2 q = min(e - vec2(9.0, 30.0) - 130.0, 0.0), t = min(vec2(e.x - 9.0, 702.0 - e.y) - 14.0, 0.0);      /* mm inside the border, from the centres of the corner rounds */
+  float d = min(q.x < 0.0 && q.y < 0.0 ? 130.0 - length(q) : min(e.x - 9.0, e.y - 30.0), t.x < 0.0 && t.y < 0.0 ? 14.0 - length(t) : 702.0 - e.y);
   float a = max(px, 0.3), solid = smoothstep(0.6*a, -0.6*a, d), fade = 1.0 - d/mix(2.5, 16.0, smoothstep(190.0, 70.0, e.y)); if (solid >= 1.0 || fade <= 0.0) return solid;
   float ink = 0.72*fade, r = 2.4; if (e.y > 190.0) return max(solid, ink); vec2 c = fract(mat2(0.7071, 0.7071, -0.7071, 0.7071)*uv*vec2(1570.0, 705.0)/r) - 0.5;
   float dots = smoothstep(0.5*a/r, -0.5*a/r, length(c) - 0.5642*sqrt(ink)); return max(solid, mix(dots, ink, smoothstep(0.25, 0.60, a/r))); }`;

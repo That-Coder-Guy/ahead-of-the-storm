@@ -5,6 +5,7 @@
 //   glass-wipers.js    wiper motor and model
 //   glass-dirt.js      baked dust, bugs, wiper haze
 //   glass-shade.js     refraction, glints, light on dust and spray
+//   glass-marks.js     what the glass maker printed in the corners
 //   glass-pane.js      border, tint, blue band, the dash mirrored in the glass
 import * as THREE from 'three';
 import { makeRT } from '../core/pass.js';
@@ -14,6 +15,7 @@ import { Runners } from './glass-runners.js';
 import { createWipers, BLADES, bladePoint, bladeAt, bladeEnds } from './glass-wipers.js';
 import { bakeDirt } from './glass-dirt.js';
 import { createGlassMaterials } from './glass-shade.js';
+import { glassMarks } from './glass-marks.js';
 import { beforeCockpit } from './cockpit-view.js';
 
 const LEVELS = { // mm per texel, looks per pixel, running drops, side pane rate
@@ -72,6 +74,7 @@ export async function create(ctx) {
     return { geo, m };
   };
   const ws = addPane('windshield', paneGeometry(WINDSHIELD.point, 40, 24), front, { windshield: true, rect: [0, 0, GW, GH] });
+  group.add(glassMarks());
   for (const p of PANES) addPane('glass-' + p.name, paneGeometry(p.point, 16, 12, p.span), sides, { windshield: false, taps: Math.min(Q.taps, 4), rect: p.rect });
 
   // light smeared across the windshield: a pass of its own at half the resolution, between the outside picture and the cockpit

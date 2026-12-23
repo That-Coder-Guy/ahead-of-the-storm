@@ -107,7 +107,7 @@ function buildBumper(B, L) {
 function buildLamps(B, L) {
   for (const s of [-1, 1]) { B.add(cornerPatch(s, 0.0035, 0.0010), PAL.seal); L.add(cornerPatch(s, 0, 0.0034), { ...PAL.tailLamp, s: s < 0 ? 1 : 2 }); }
   // on the back edge of the roof: the high stop lamp with a cargo lamp either side
-  const M = at(0, 1.7475, cabBackZ(1.7475) + 0.004, -0.16); B.add(plate(roundRect(0.332, 0.058, 0.014), [roundRect(0.310, 0.038, 0.006)], { depth: 0.034, bevel: 0.006 }), PAL.recess, M.clone().multiply(at(0, 0, 0.018)));
+  const M = at(0, 1.7475, cabBackZ(1.7475) + 0.004, -0.16); B.add(plate(roundRect(0.332, 0.058, 0.014), [roundRect(0.310, 0.038, 0.006)], { depth: 0.034, bevel: 0.004 }), PAL.recess, M.clone().multiply(at(0, 0, 0.018)));
   for (const [w, x, s, c] of [[0.166, 0, 3, PAL.tailLamp], [0.069, -0.1195, 4, PAL.parkLens], [0.069, 0.1195, 4, PAL.parkLens]]) L.add(roundBox(w, 0.0375, 0.012, 0.0035, { n: [4, 2, 1] }), { ...c, s }, M.clone().multiply(at(x, 0, 0.0085)));
 }
 /** Fuel door, on the left alone: a flush disc in a thin dark gap, a finger notch in its rear edge */

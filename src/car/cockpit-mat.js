@@ -182,7 +182,7 @@ vec3 noLamp(out vec3 L){ L = vec3(0.0); return vec3(0.0); }
 #define headlightAt(P, i, L) noLamp(L)
 `;
 /** Light reaching the inside of the bed is worked out from its box shape: sky left over between the walls, and the walls' own shade. */
-const BODY_AMBIENT = /* glsl */`
+export const BODY_AMBIENT = /* glsl */`
 float gCoat = 1.0, gBed = 0.0, gSun = 1.0;                        /* share of the mirrored sky kept, inside the bed, sun past the bed walls; set in the surface hook */
 vec3 ambientDiffuse(vec3 P, vec3 N){ return gBed > 0.5 ? ambient(normalize(N + vec3(0.0, 0.9, 0.0))) : ambient(N); }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){ R.y = max(R.y, 0.0); vec3 c = domeRadiance(normalize(R), 0.5 + rough*7.5); return mix(vec3(lum(c)), c, 0.60 + 0.40*gCoat)*gCoat; }
@@ -192,7 +192,7 @@ ${NEEDLESS}#define cloudShadow(P) (cloudShadow(P)*gSun)
     paintOnly: for parts of smooth paint, which then need not pay for the texture lookups of the others (a pixel pays for both sides of a branch). */
 export function createBodyMaterial(extra = {}) {
   return createWorldMaterial({
-    name: 'truck-body', cabin: extra.cabin ?? true, fog: false, defines: extra.paintOnly ? { PAINT_ONLY: '' } : {}, uniforms: { ...C, ...(extra.uniforms || {}) }, vertexLocal: extra.vertexLocal, ambient: BODY_AMBIENT, transparent: extra.transparent,
+    name: 'truck-body', cabin: extra.cabin ?? true, fog: false, defines: extra.paintOnly ? { PAINT_ONLY: '' } : {}, uniforms: { ...C, ...(extra.uniforms || {}) }, vertexLocal: extra.vertexLocal, ambient: extra.ambient || BODY_AMBIENT, transparent: extra.transparent,
     vertexPars: (extra.vertexPars || '') + 'attribute vec4 aCol, aMat;\n#ifndef DEPTH_ONLY\nvarying vec4 vCol, vMat; varying vec3 vT; centroid varying vec3 vNc; uniform mat4 uTruckInv;\n#endif',
     vertexWorld: '#ifndef DEPTH_ONLY\n vCol = aCol; vMat = aMat; vT = (uTruckInv*wp).xyz; vNc = wn;\n#endif',
     fragmentPars: '#ifndef DEPTH_ONLY\n' + CABIN_FRAG + COAT_GLSL + BED_LIGHT + (extra.fragmentPars || '') + /* glsl */`

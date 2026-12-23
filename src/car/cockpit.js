@@ -46,6 +46,12 @@ export function begin(ctx) {
   return { plain: [...cast, antenna, ...Object.values(M.gauges), ...Object.values(M.radio), ...M.mirrors.meshes.map(m => m.material), ...cast.map(m => m.userData.depth), ...M.bake] };
 }
 
+async function showOutside(ctx, { hidden, behind, extra }) {
+  const { truck, truckExterior } = ctx, [shell, tail] = await Promise.all([import('./cockpit-shell.js'), import('./cockpit-tail.js').catch(() => null)]), before = new Set(truckExterior.children), S = shell.createShell(ctx), T = await tail?.createTail(ctx);
+  for (const o of hidden) { ctx.shadows.remove(o); o.removeFromParent(); } const parts = [S.group, ...behind, ...truckExterior.children.filter(o => !before.has(o)), T?.isObject3D ? T : T?.group].filter(Boolean);
+  for (const o of parts) { truck.add(o); ctx.shadows.add(o, { near: false, far: false, cabin: true }); } for (const o of [...parts, ...extra]) S.dress(o); return S;
+}
+
 export async function create(ctx) {
   if (!M) begin(ctx);
   const { truck, truckExterior, renderer, car } = ctx, targets = [], casters = [], { cabin: cabinMat, body: bodyMat, paint: paintMat, outside: outMat, mirrors } = M; beforeCockpit(ctx, createCabLight());
@@ -85,6 +91,8 @@ export async function create(ctx) {
   // ---- outside: shadow body (seen by the shadow maps only) and the bed (in the mirrors, and past the rear window when he looks over his shoulder; ahead it is culled)
   const shadowBody = make(buildShadowBody, outMat, truckExterior); shadowBody.layers.set(31); ctx.shadows.add(shadowBody, { near: true, far: true });
   const bed = make(b => BEHIND.forEach(f => f(b)), outMat, truckExterior); bed.geometry.computeBoundingSphere(); bed.frustumCulled = true; ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
+  // seen from outside (cam=): the whole truck, which the driver never sees and never pays for. It stands in the cockpit's scene, drawn over the other one, where doors and bed cover the seats behind them
+  if (ctx.params.cam) await showOutside(ctx, { hidden: [bodies[0], ...views[1].meshes], behind: [bed], extra: [...views[2].meshes] });
 
   // ---------------------------------------------------------------- per frame
   const q = new THREE.Matrix4(), q3 = new THREE.Matrix3(), sun = new THREE.Vector3(), whip = { x: 0, z: 0, vx: 0, vz: 0 }; let shift = 0, wet = -1, vib = 0, jump = ctx.state.skyJump, stormWet = 0, rainy = false;

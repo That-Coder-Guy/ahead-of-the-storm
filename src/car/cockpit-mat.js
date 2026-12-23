@@ -112,7 +112,14 @@ float detailNormal(vec3 p, inout vec3 n, float layer, float amount, inout float 
   r4 = sat(r4 + var*0.7);
   n = normalize(n - g*amount); return dot(w, vec3(a.w, b.w, c.w));
 }
-${SPEC_AA}`;
+${SPEC_AA}
+/* holes of 2 mm in the headliner, in staggered rows that are not quite even. Each is a soft spot as wide as the pixel needs; where the rows come
+   closer than the pixels only their mean stays, so nothing shimmers */
+float holes(vec2 p){
+  vec2 q = p/vec2(0.0088, 0.0076), a = dFdx(p), b = dFdy(p); float row = floor(q.y); q.x += 0.5*mod(row, 2.0); vec2 id = vec2(floor(q.x), row), d = (fract(q) - 0.5 - (hash22(id + 91.0) - 0.5)*vec2(0.16, 0.12))*vec2(0.0088, 0.0076);
+  float xx = 2.6e-7 + 0.22*(a.x*a.x + b.x*b.x), yy = 2.6e-7 + 0.22*(a.y*a.y + b.y*b.y), xy = 0.22*(a.x*a.y + b.x*b.y), det = xx*yy - xy*xy;
+  float spot = 2.6e-7*1.35*inversesqrt(det)*exp(-0.5*(yy*d.x*d.x - 2.0*xy*d.x*d.y + xx*d.y*d.y)/det); return mix(spot, 0.033, smoothstep(1.6e-6, 5.5e-6, max(xx, yy)));
+}`;
 // Glow from the instrument panel and the radio on whatever faces them, and another driver's headlights sweeping through the windows.
 const SPILL = /* glsl */`
 /* how much of the reflections a hemisphere this closed leaves */
@@ -151,6 +158,7 @@ const CABIN_SURFACE = /* glsl */`
   if (layer < 3.5) { cav = detailNormal(lp, no, layer, vMat.w, r4); }
   s.normal = mat3(modelMatrix)*no;
   if (layer > 0.4 && layer < 0.5) { big = mix(0.5, big, 0.15); cav = mix(0.65, cav, 0.45); }   /* the moulded skin of the dash and doors is one even tone, its grain hardly shaded */
+  if (layer > 0.3 && layer < 0.4) cav -= 3.0*holes(lp.xz);
   s.albedo = vCol.rgb*mix(0.78, 1.06, cav)*(0.94 + 0.12*big); s.metalness = vMat.y;
   s.roughness = steadyRough4(normalize(vNor), min(r4*pow4(0.90 + 0.22*big), 1.0));
   /* dust settles on upward faces and survives in the relief */

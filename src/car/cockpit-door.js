@@ -1,37 +1,66 @@
 // Inner door panels: one moulding with armrest, latch, window crank, speaker, map pocket and reflector. The right door mirrors the left.
-import { grid, facing, fillet, roundRect, plate, roundBox, tube, lathe, loft, at, lerp, clamp, ss, circle } from './cockpit-geo.js';
-import { BELT } from '../core/dims.js';
+import { grid, facing, fillet, roundRect, plate, roundBox, sweep, curve, tube, lathe, loft, at, lerp, clamp, ss, circle, warp } from './cockpit-geo.js';
+import { BELT, table } from '../core/dims.js';
 import { PAL } from './cockpit-palette.js';
 
-const Z0 = -0.965, Z1 = 0.222, sill = z => lerp(BELT.y0, BELT.y1, (z - BELT.z0) / (BELT.z1 - BELT.z0));
-/** Face of the panel, |x| by height */
-const PROFILE = fillet([[0.874, 1.150], [0.852, 1.156, 0.004], [0.832, 1.148, 0.014], [0.824, 1.00], [0.830, 0.76, 0.05], [0.826, 0.47]], { closed: false, seg: 6, step: 0.03 });
-const faceX = y => { for (let i = 1; i < PROFILE.length; i++) if (PROFILE[i][1] <= y && i > 8) { const [a, b] = [PROFILE[i - 1], PROFILE[i]]; return lerp(a[0], b[0], clamp((y - a[1]) / (b[1] - a[1]))); } return 0.826; };
-const lip = z => lerp(0.640, 0.740, ss(-0.55, -0.98, z)) + 0.02 * ss(-0.24, -0.60, z); // edge of the map pocket, rising to the front
+const Z0 = -0.965, Z1 = 0.222, sill = z => lerp(BELT.y0, BELT.y1, (z - BELT.z0) / (BELT.z1 - BELT.z0)), hump = (x, w) => Math.exp(-(x / w) * (x / w));
+/** Face of the panel, |x| by height: a broad roll under the window, from there almost upright */
+const PROFILE = fillet([[0.874, 1.150], [0.856, 1.157, 0.005], [0.829, 1.146, 0.026], [0.823, 1.070, 0.10], [0.831, 0.900, 0.20], [0.827, 0.640], [0.826, 0.470]], { closed: false, seg: 6, step: 0.028 });
+const PLAIN = table(PROFILE.slice(PROFILE.findIndex(([, y]) => y < 1.14)).map(([x, y]) => [y, x]).reverse());
+/** Rear edge of the panel by height: it draws in below the armrest and ends in a wide curve */
+const REAR = table([[0.470, 0.060], [0.485, 0.095], [0.520, 0.124], [0.580, 0.146], [0.680, 0.160], [0.800, 0.184], [0.900, 0.208], [1.000, 0.220], [1.150, Z1]]);
+const ARM = { z0: -0.402, z1: 0.140, y: 0.983 }, LATCH = { z: -0.594, y: 0.991 };
+/** How far the moulding stands out from the plain face: it swells into the armrest, hollows for the hand and behind the latch, and carries a soft ridge in front of the armrest */
+const relief = (z, y) => {
+  const along = ss(ARM.z0 - 0.02, ARM.z0 + 0.14, z) * ss(ARM.z1 + 0.045, ARM.z1 - 0.10, z), d = y - ARM.y;
+  return along * (d > 0 ? 0.020 * hump(d, 0.055) : 0.020 * hump(d, 0.018)) - 0.018 * hump(z + 0.335, 0.045) * hump(y - 1.018, 0.017)
+    + 0.007 * hump(z + 0.462 + 0.25 * (y - 0.9), 0.040) * ss(1.04, 0.93, y) * ss(0.66, 0.78, y) - 0.005 * hump(y - 1.085, 0.030) * ss(-0.93, -0.80, z)
+    - 0.025 * ss(1.0, 0.72, Math.hypot((z + 0.580) / 0.112, (y - 0.995) / 0.055));
+};
+const faceX = (z, y) => PLAIN(y) - relief(z, y), lip = table([[-1.01, 0.742], [-0.94, 0.738], [-0.86, 0.722], [-0.76, 0.690], [-0.68, 0.666], [-0.62, 0.652], [-0.50, 0.643], [-0.22, 0.640]]);
 
 export function buildDoors(B) {
-  const both = (g, m) => { B.add(g, m); B.add(g, m, at(0, 0, 0, 0, 0, 0, [-1, 1, 1])); };
-  // parts are drawn as on paper: x forward along the door, y up, z out of the panel toward the driver
-  const L = (z, y, out, rx = 0, rz = 0) => at(-faceX(y) + out, y, z, rx, Math.PI / 2, rz), put = (g, m, ...p) => { const M = L(...p); B.add(g, m, M); B.add(g, m, at(0, 0, 0, 0, 0, 0, [-1, 1, 1]).multiply(M)); };
-  both(facing(grid(48, PROFILE.length - 1, (u, v, i, j) => { const z = lerp(Z0, Z1, u), [x, y] = PROFILE[j], e = 0.012 * (ss(0.985, 1, u) + 1 - ss(0, 0.015, u)); return [x + e, y - e * 0.5, z]; }), [0, 1.3, 0]), PAL.trim);
-  both(facing(grid(30, 1, (u, v) => { const z = lerp(-0.94, Z1 - 0.004, u); return [lerp(0.850, 0.886, v), lerp(1.1555, Math.max(1.1575, sill(z) + 0.006), v), z]; }), [0, 3, 0]), PAL.seal); // felt wipe along the glass: it rises to the seal, or daylight shows between the two
-  // armrest: one long sausage, thick at the back, with a pull hollow behind its front end
-  put(loft(Array.from({ length: 25 }, (_, i) => { const t = i / 24, x = lerp(-0.13, 0.40, t), k = Math.pow(Math.sin(Math.PI * clamp(0.04 + t * 0.92)), 0.38), y = 0.012 * t; return circle(1, 20).map(([a, b]) => { const w = Math.sign(a) * Math.pow(Math.abs(a), 0.8), h = Math.sign(b) * Math.pow(Math.abs(b), 0.8); return [x, y + h * 0.045 * k, w * 0.064 * k * (1 - 0.25 * t)]; }); }), { caps: true }), PAL.trim, 0, 0.978, 0);
-  // latch: a leaning egg-shaped bezel round a hollow, black handle standing in it
-  const egg = (w, h) => Array.from({ length: 40 }, (_, i) => { const a = i / 40 * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); return [Math.sign(c) * Math.pow(Math.abs(c), 0.8) * w, Math.sign(s) * Math.pow(Math.abs(s), 0.85) * h * (1 + 0.12 * c)]; });
-  put(plate(egg(0.105, 0.063), [egg(0.078, 0.043)], { depth: 0.012, bevel: 0.007, seg: 4, max: 0.04 }), PAL.trim, -0.60, 0.992, 0.010, 0, 0.12);
-  put(plate(egg(0.080, 0.045), [], { depth: 0.002, bevel: 0.0005, seg: 1, max: 0.03 }), PAL.trim, -0.60, 0.992, 0.0015, 0, 0.12);
-  put(tube([[0, -0.036, 0], [0, -0.028, 0.012], [0, 0.0, 0.018], [0, 0.028, 0.012], [0, 0.036, 0]], 0.0075, { n: 16, m: 10 }), PAL.charcoal, -0.605, 0.992, 0.002);
-  put(roundBox(0.018, 0.030, 0.010, 0.003, { n: 2 }), PAL.charcoal, -0.650, 0.996, 0.004); put(roundBox(0.012, 0.007, 0.010, 0.002, { n: 1 }), PAL.warning, -0.650, 1.006, 0.0055);
-  // window crank, all charcoal
-  put(lathe([[0, -0.004], [0.0235, -0.004], [0.0235, 0.004], [0.019, 0.012], [0, 0.014]], 26), PAL.charcoal, -0.750, 0.838, 0);
-  put(loft([[-0.004, 0.014, 0.011, 0.007], [0.03, 0.020, 0.010, 0.006], [0.085, 0.030, 0.009, 0.005], [0.110, 0.034, 0.010, 0.005]].map(([x, z, w, t]) => circle(1, 12).map(([a, b]) => [x, a * w, z + b * t])), { caps: true }), PAL.charcoal, -0.750, 0.838, 0, 0, 1.15);
-  put(lathe([[0, 0.030], [0.009, 0.030], [0.0095, 0.036], [0.012, 0.044], [0.0125, 0.056], [0.009, 0.063], [0, 0.0645]], 20), PAL.charcoal, -0.750 - 0.045, 0.838 + 0.100, 0);
-  // map pocket: a second shell in front of the lower half, open at the top
-  both(facing(grid(40, 12, (u, v, i, j) => { const z = lerp(-0.985, -0.232, u), end = Math.pow(clamp((u - 0.93) / 0.07), 2) + 0.35 * Math.pow(clamp((0.05 - u) / 0.05), 2), y = lerp(0.47, lip(z), Math.min(1, j / 9)), x = lerp(0.778, 0.832, end); return j <= 9 ? [x + 0.012 * (1 - Math.min(1, j / 9)), y, z] : [x + (j - 9) * 0.0045, y + [0, 0.004, 0.003, -0.030][j - 9], z]; }), [0, 1.1, -0.4]), PAL.trim);
-  // speaker behind fine black mesh
-  put(plate(circle(0.076, 40), [], { depth: 0.004, bevel: 0.003, max: 0.03 }), PAL.recess, -0.895, 0.607, 0.050);
-  // reflector and louvres
-  put(plate(roundRect(0.130, 0.020, 0.009), [], { depth: 0.006, bevel: 0.003, max: 0.03 }), PAL.reflector, -0.010, 0.695, 0.004);
-  for (let i = 0; i < 8; i++) put(roundBox(0.250 - i * 0.004, 0.009, 0.010, 0.004, { n: [4, 1, 1] }), PAL.trim, -0.083, 0.652 - i * 0.020, 0.001, 0, -0.06);
+  const mir = at(0, 0, 0, 0, 0, 0, [-1, 1, 1]), both = (g, m) => { B.add(g, m); B.add(g, m, mir); };
+  // parts are drawn as on paper: x forward along the door, y up, z out of the panel toward the driver; the left door, seen from its seat
+  const put = (g, m, z, y, out, rx = 0, rz = 0, x = PLAIN(y)) => { const M = at(-x + out, y, z, rx, Math.PI / 2, rz); B.add(g, m, M); B.add(g, m, mir.clone().multiply(M)); };
+  both(facing(grid(76, PROFILE.length - 1, (u, v, i, j) => { const [x, y] = PROFILE[j], z = lerp(Z0, REAR(y), u), e = 0.013 * (Math.pow(ss(0.978, 1, u), 2) + Math.pow(ss(0.012, 0, u), 2)); return [x - (y < 1.135 ? relief(z, y) * ss(1.135, 1.115, y) : 0) + e, y - (j < 9 ? e * 0.5 : 0), z]; }), [0, 1.3, 0]), PAL.trim);
+  // what lies behind its rear edge: the painted door, then the weatherstrip against the back pillar
+  both(facing(grid(1, 12, (u, v) => { const y = lerp(0.47, 1.135, v); return [0.8385, y, lerp(REAR(y) - 0.012, 0.232, u)]; }), [0, 1, 0]), PAL.jamb);
+  both(tube([[0.872, 1.176, 0.190], [0.862, 1.158, 0.208], [0.846, 1.138, 0.227], [0.838, 1.08, 0.231], [0.838, 0.85, 0.231], [0.838, 0.50, 0.231]], 0.0075, { n: 14, m: 8 }), PAL.seal);
+  both(facing(grid(30, 2, (u, v, i, j) => { const z = lerp(-0.94, 0.200, u); return [[0.846, 0.858, 0.886][j], [1.1535, 1.1600, Math.max(1.1575, sill(z) + 0.006)][j], z]; }), [0, 3, 0]), PAL.seal); // felt wipe along the glass: it rises to the seal, or daylight shows between the two
+  put(lathe([[0, 0.0026], [0.0095, 0.0024], [0.0118, 0.0012], [0.0125, -0.003]].reverse(), 24), PAL.trim, -0.928, 1.095, 0.0015); // cap over the front screw
+
+  // armrest: one long sausage grown out of the panel, thickest behind the middle; its front end curls back into the panel beside the hollow for the fingers
+  const A = 34; put(loft(Array.from({ length: A + 1 }, (_, i) => { const a = (1 - Math.cos(Math.PI * i / A)) / 2, z = lerp(ARM.z1, ARM.z0, a), end = Math.pow(1 - Math.pow(Math.abs(2 * a - 1), 5.5), 0.42), h = lerp(0.0455, 0.0350, ss(0.35, 1, a)) * end, w = lerp(0.0400, 0.0320, ss(0.3, 1, a)) * end, out = lerp(0.036, 0.032, a) - 0.022 * ss(0.86, 1, a);
+    return circle(1, 26).map(([p, q]) => [-z, 0.010 * ss(0.4, 1, a) + Math.sign(q) * Math.pow(Math.abs(q), 0.88) * h, out + Math.sign(p) * Math.pow(Math.abs(p), 0.86) * w]); })), PAL.trim, 0, ARM.y, 0);
+
+  // latch: a leaning egg with a raised border round the hollow, a broad charcoal handle hinged at its front, and the lock with its red flag
+  const scale = pts => pts.map(([x, y, r]) => [(362 - x) * 0.000513, (291 - y) * 0.000354, r ?? 0]);
+  const egg = curve(scale([[112, 466], [86, 430], [82, 377], [102, 306], [150, 222], [220, 156], [315, 121], [430, 108], [535, 108], [600, 126], [638, 168], [646, 222], [630, 292], [595, 372], [552, 430], [490, 461], [400, 471], [270, 474], [160, 476]]), 76, true).map(([x, y]) => [x, y]);
+  const open = fillet(scale([[203, 258, 0.004], [208, 410, 0.005], [486, 404, 0.014], [548, 318, 0.030], [592, 206, 0.030], [566, 143, 0.018], [420, 138, 0.060], [280, 158, 0.018], [258, 215, 0.010], [254, 262, 0.0095]]), { seg: 6, step: 0.02 });
+  put(plate(egg, [open], { depth: 0.024, bevel: 0.0075, seg: 5, max: 0.024 }), PAL.trimFine, LATCH.z, LATCH.y, 0.0175);
+  const blade = curve([[0.013, 0.053, -0.004], [0.014, 0.047, 0.0085], [0.019, 0.026, 0.0150], [0.021, 0.000, 0.0165], [0.018, -0.022, 0.0140], [0.009, -0.036, 0.0070], [-0.010, -0.039, 0.0010], [-0.040, -0.034, 0.0000], [-0.066, -0.028, -0.0005], [-0.092, -0.020, -0.0020]], 32);
+  put(sweep(blade, t => circle(1, 16).map(([a, b]) => [Math.sign(a) * Math.pow(Math.abs(a), 0.75) * lerp(0.0125, 0.0050, ss(0.56, 0.74, t)), b * lerp(0.0048, 0.0036, t)]), { up: [0, 0, 1], twist: true }), PAL.charcoal, LATCH.z, LATCH.y, 0);
+  put(plate(roundRect(0.046, 0.054, 0.004), [], { depth: 0.002, bevel: 0.0005, seg: 1 }), PAL.gap, LATCH.z - 0.0570, LATCH.y - 0.0155, 0.0025); put(roundBox(0.036, 0.022, 0.014, 0.004, { n: 2, deform: ([x, y, z]) => [x, y, z - 0.20 * (y - 0.011)] }), PAL.charcoal, LATCH.z - 0.0560, LATCH.y - 0.005, 0.0060); put(roundBox(0.022, 0.016, 0.006, 0.0015, { n: 1 }), PAL.flag, LATCH.z - 0.0500, LATCH.y - 0.0275, 0.0045);
+
+  // window crank, all charcoal: domed hub, an arm that tapers and lifts off the door, a ribbed knob with a flat cap
+  const K = [-0.750, 0.838], turn = 1.28, tip = [Math.cos(turn) * 0.108, Math.sin(turn) * 0.108];
+  put(lathe([[0.0245, -0.006], [0.0245, 0.005], [0.0225, 0.009], [0.0165, 0.0125], [0.0145, 0.0160], [0.0110, 0.0185], [0, 0.0195]], 32), PAL.charcoal, ...K, 0);
+  put(loft([[-0.0130, 0.0120, 0.004, 0.003], [-0.0115, 0.0130, 0.011, 0.0055], [-0.004, 0.0150, 0.0145, 0.007], [0.018, 0.0185, 0.0125, 0.0065], [0.060, 0.0265, 0.0098, 0.0058], [0.092, 0.0315, 0.0098, 0.0056], [0.108, 0.0330, 0.0100, 0.0054], [0.1165, 0.0332, 0.0070, 0.0044], [0.1185, 0.0332, 0.003, 0.002]].map(([x, z, w, t]) => circle(1, 16).map(([a, b]) => [x, Math.sign(a) * Math.pow(Math.abs(a), 0.7) * w, z + Math.sign(b) * Math.pow(Math.abs(b), 0.7) * t]))), PAL.charcoal, ...K, 0, 0, turn);
+  put(warp(lathe([[0.0085, 0.034], [0.0110, 0.0395], [0.0128, 0.0410], [0.0128, 0.0600], [0.0118, 0.0622], [0.0098, 0.0626], [0.0096, 0.0618], [0, 0.0624]], 48), (x, y, z) => { const k = 1 + (z > 0.040 && z < 0.061 ? 0.035 * Math.cos(Math.atan2(y, x) * 16) : 0); return [x * k, y * k, z]; }), PAL.charcoal, K[0] - tip[0], K[1] + tip[1], 0, 0, 0, PLAIN(K[1]));
+
+  // map pocket: a second shell in front of the lower half with a rolled lip that climbs to the front in an S; behind the lip it is open in the rear part and filled in front
+  const shell = z => { const back = clamp((z + 0.275) / 0.043), nose = clamp((-0.900 - z) / 0.10); return lerp(lerp(0.774, 0.795, nose * nose), 0.830, 1 - Math.sqrt(1 - back * back)); }, open2 = z => ss(-0.655, -0.600, z) * ss(-0.236, -0.262, z);
+  const row = (z, j) => { const x = shell(z), y = lip(z); return j <= 7 ? [x + 0.010 * Math.pow(1 - j / 7, 2), lerp(0.47, y - 0.016, j / 7)] : [[x - 0.0025, y - 0.014], [x - 0.0045, y - 0.008], [x - 0.0030, y - 0.0015], [x + 0.0015, y + 0.0015], [x + 0.0065, y + 0.0005], [lerp(x + 0.020, x + 0.0095, open2(z)), lerp(y + 0.003, y - 0.008, open2(z))], [lerp(0.833, x + 0.012, open2(z)), lerp(y + 0.007, y - 0.070, open2(z))]][j - 8]; };
+  const zs = Array.from({ length: 53 }, (_, i) => (i < 40 ? lerp(-0.985, -0.300, i / 40) : lerp(-0.300, -0.232, (i - 40) / 12)));
+  both(facing(grid(52, 7, (u, v, i, j) => { const z = zs[i], [x, y] = row(z, j); return [x, y, z]; }), [0, 1.1, -0.4]), PAL.doorCarpet);
+  both(facing(grid(52, 7, (u, v, i, j) => { const z = zs[i], [x, y] = row(z, j + 7); return [x, y, z]; }), [0, 1.3, -0.4]), PAL.trim);
+  // speaker behind fine black mesh, let into the carpet
+  put(plate(circle(0.077, 44), [], { depth: 0.004, bevel: 0.0025, max: 0.03, bulge: (x, y) => 0.003 * (1 - (x * x + y * y) / 0.0059) }), PAL.mesh, -0.893, 0.607, 0.0035, 0, 0, shell(-0.893) + 0.003);
+
+  // the joint above the louvres; the reflector in its shallow bed; the louvres, long soft ribs with round ends
+  put(tube([[-0.160, 0.0, 0], [0.05, -0.002, 0], [0.235, 0.0, 0]], 0.0011, { n: 6, m: 6 }), PAL.gap, 0, 0.668, 0.0002);
+  put(plate(roundRect(0.140, 0.029, 0.0135), [roundRect(0.131, 0.0205, 0.0098)], { depth: 0.006, bevel: 0.0022, max: 0.04 }), PAL.trim, -0.010, 0.697, 0.0022);
+  put(plate(roundRect(0.133, 0.022, 0.0105), [], { depth: 0.006, bevel: 0.0025, max: 0.04 }), PAL.reflector, -0.010, 0.697, 0.0022);
+  for (let i = 0; i < 8; i++) { const w = 0.245 - 0.0045 * i * i * 0.5, y = 0.648 - i * 0.0195; put(loft([-1, -0.985, -0.95, -0.88, 0, 0.88, 0.95, 0.985, 1].map(t => { const k = Math.sqrt(Math.max(0.001, 1 - Math.max(0, (Math.abs(t) - 0.88) / 0.12) ** 2)); return circle(1, 12).map(([a, b]) => [t * w / 2, a * 0.0085 * k, b * 0.0062 * k]); })), PAL.trim, -0.083, y, 0.0005, 0, -0.04); }
 }

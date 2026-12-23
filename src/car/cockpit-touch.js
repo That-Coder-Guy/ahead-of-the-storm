@@ -7,9 +7,9 @@ import { FONT, CPU } from './cockpit-sheet.js';
     PRINT: a place on the sheet below. SEAMS: metres to the nearest seam that runs along / across. FLOOR: metres on the unrolled mat. */
 export const PRINT = 0.1, SEAMS = 0.2, FLOOR = 0.3;
 
-const MM = 0.0003, W = 1024, H = 832;                   // metres per pixel, size of the sheet
+const MM = 0.0003, W = 1024, H = 896;                   // metres per pixel, size of the sheet
 /** Where each print lies, in pixels: left, top, width, height */
-const PLACE = { pad: [4, 4, 784, 516], gas: [800, 4, 184, 434], brake: [4, 536, 500, 210], stalk: [520, 536, 440, 132], park: [520, 684, 268, 124], push: [800, 684, 100, 48], hazard: [800, 748, 56, 56], hood: [4, 760, 334, 64], blank: [920, 690, 60, 60] };
+const PLACE = { pad: [4, 4, 784, 516], gas: [800, 4, 184, 434], brake: [4, 536, 500, 210], stalk: [520, 536, 440, 132], park: [520, 684, 268, 204], push: [800, 684, 100, 48], hazard: [800, 748, 56, 56], hood: [4, 760, 334, 64], blank: [920, 690, 60, 60] };
 /** Give a part the print `name`: at(position) → [x, y] in metres from the middle of the print, y up. Without it: the part's own x and y. */
 export function printed(g, name, at) {
   const [l, t, w, h] = PLACE[name], p = g.attributes.position.array, uv = g.attributes.uv.array, c = (x, m) => Math.max(-m, Math.min(m, x));
@@ -26,6 +26,8 @@ function pens() {
       set: v => { const b = Math.round(g === relief ? 128 + v * 100 : v * 255); shade = `rgb(${b},${b},${b})`; g.fillStyle = g.strokeStyle = shade; return pen; },
       path: (pts, close) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); if (close) g.closePath(); return pen; },
       line: (pts, w, close) => { pen.path(pts, close); g.lineWidth = w * k; g.stroke(); return pen; }, area: pts => { pen.path(pts, true); g.fill(); return pen; },
+      /** a groove (h < 0) or a bead with a round bottom, w wide, on ground of height g0 */
+      fold: (pts, h, w, close, g0 = 0) => { for (const t of [0.9, 0.7, 0.5, 0.3, 0.12]) pen.set(g0 + (h - g0) * Math.sqrt(1 - t * t)).line(pts, w * t, close); return pen; },
       rect: (x, y, w, h) => { g.fillRect(X(x - w / 2), Y(y + h / 2), w * k, h * k); return pen; }, dot: (x, y, r) => { g.beginPath(); g.arc(X(x), Y(y), r * k, 0, 7); g.fill(); return pen; },
       arc: (x, y, r, a, b, w) => { g.lineWidth = w * k; g.beginPath(); g.arc(X(x), Y(y), r * k, -b * Math.PI / 180, -a * Math.PI / 180); g.stroke(); return pen; },
       text: (s, x, y, size, width, weight = 700) => { g.font = `${weight} ${size * 1.38 * k}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.save(); g.translate(X(x), Y(y - size / 2)); g.scale(width * k / g.measureText(s).width, 1); g.fillText(s, 0, 0); g.restore(); return pen; }, // size: height of the capitals
@@ -35,13 +37,13 @@ function pens() {
 const BOWTIE = [[-26, -4.6], [-8.2, -4.6], [-8.2, -9], [11.2, -9], [11.2, -4.6], [20.6, -4.6], [26, 4.6], [8.2, 4.6], [8.2, 9], [-11.2, 9], [-11.2, 4.6], [-20.6, 4.6]];
 
 function drawPad(P) { // from the middle of the print, 36.5 mm under the centre of the wheel
-  const p = P.press('pad'), y0 = 36.5, seam = pts => { p.set(-0.9).line(pts, 1.3); };
+  const p = P.press('pad'), y0 = 36.5, seam = pts => { p.fold(pts, -0.9, 2.2); };
   const across = (f, a = 118) => Array.from({ length: 41 }, (_, i) => { const x = (i / 20 - 1) * a; return [x, f(Math.abs(x)) + y0]; });
   seam([[0, 24.5 + y0], [0, -4.5 + y0]]); seam([[0, -24.5 + y0], [0, -31 + y0]]); seam([[0, -41.5 + y0], [0, -52 + y0]]); seam([[0, -59 + y0], [0, -68 + y0]]);
   seam(across(x => 24.8 - 0.00042 * x * x)); seam(across(x => -68 - 26 * Math.pow(Math.max(0, x - 40) / 58, 1.7), 104));
-  p.set(-0.34).line(BOWTIE.map(([x, y]) => [x, y - 14.5 + y0]), 2.6, true); p.set(0.42).line(BOWTIE.map(([x, y]) => [x * 0.985, y * 0.96 - 14.5 + y0]), 1.3, true);
-  p.set(0.36).text('CHEVROLET', 0, -36 + y0, 6.4, 63); p.set(0.26).text('Supplemental Inflatable Restraint', 0, -55.5 + y0, 3.7, 76, 500);
-  for (const s of [-1, 1]) { const x = s * 78, y = 12.5 + y0; p.set(-0.5).line([[x - 5, y + 1.3], [x + 1.5, y + 1.3], [x + 5, y + 4], [x + 5, y - 4], [x + 1.5, y - 1.3], [x - 5, y - 1.3]], 0.8, true); p.line([[x - 3.5, y - 1.5], [x - 3.5, y - 4], [x + 0.5, y - 4], [x + 0.5, y - 1.5]], 0.8); }
+  const tie = BOWTIE.map(([x, y]) => [x, y - 14.5 + y0]); p.fold(tie, -0.40, 4.4, true).fold(tie, 0.40, 2.4, true, -0.40);
+  p.set(0.36).text('CHEVROLET', 0, -36 + y0, 6.4, 63); p.set(0.40).text('Supplemental Inflatable Restraint', 0, -55.5 + y0, 3.9, 77, 600);
+  for (const s of [-1, 1]) { const x = s * 78, y = 12.5 + y0; p.set(-0.36).line([[x - 5, y + 1.3], [x + 1.5, y + 1.3], [x + 5, y + 4], [x + 5, y - 4], [x + 1.5, y - 1.3], [x - 5, y - 1.3]], 0.7, true); p.line([[x - 3.5, y - 1.5], [x - 3.5, y - 4], [x + 0.5, y - 4], [x + 0.5, y - 1.5]], 0.7); }
 }
 const WIPER = (p, x, y, k, spray) => { p.arc(x, y - 4 * k, 6.6 * k, 50, 130, 0.5).arc(x, y - 4 * k, 2.6 * k, 50, 130, 0.5); for (const a of [50, 130]) { const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180); p.line([[x + c * 2.6 * k, y + (s * 2.6 - 4) * k], [x + c * 6.6 * k, y + (s * 6.6 - 4) * k]], 0.5); } p.line([[x, y - 4.4 * k], [x, y + 2 * k]], 0.55); if (spray) for (const s of [-1, 1]) p.arc(x + s * 1.9 * k, y + 2.6 * k, 1.5 * k, 20, 160, 0.45); };
 const LAMP = (p, x, y, dip) => { p.arc(x + 0.4, y, 2.1, -90, 90, 0.6).line([[x + 0.4, y + 2.1], [x - 0.7, y + 2.1], [x - 0.7, y - 2.1], [x + 0.4, y - 2.1]], 0.6); for (let i = 0; i < 5; i++) { const q = y + 1.9 - i * 0.95; p.line([[x - 4.6, q - (dip ? 0.8 : 0)], [x - 1.6, q]], 0.42); } };
@@ -54,10 +56,10 @@ function drawStalk(P) { // the driver's side of the barrel; x from its tip (−6
   WIPER(p, 3.8, -3.4, 0.95, true); LAMP(p, 14.4, -3.2); LAMP(p, 23, -3.2, true);
 }
 function drawPedals(P) {
-  const b = P.press('brake'), rib = (p, x, y, w) => p.line([[x - w / 2, y], [x + w / 2, y]], 1.25); b.set(0.9);
-  for (const [y0, n] of [[25.5, 9], [-7.5, 8]]) for (let i = 0; i < n; i++) for (const x of [-54, -18, 18, 54]) rib(b, x, y0 - i * 2.6, 34);
-  const a = P.press('gas').set(0.9); for (let i = 0; i < 37; i++) { const y = 59.4 - i * 3.3; for (const x of [-16.2, 0, 16.2]) if (y > -50 + Math.max(0, x + 4) * 1.4) rib(a, x, y, 12.6); }
-  const q = P.press('park').set(1.1); for (let i = 0; i < 9; i++) q.line([[-31, 15 - i * 3.9], [31, 15 - i * 3.9]], 1.9);
+  const b = P.press('brake'), rib = (p, x, y, w) => p.fold([[x - w / 2, y], [x + w / 2, y]], 0.55, 2.7); // low round ribs: steep ones flicker from the seat
+  for (const [y0, n] of [[25.5, 7], [-7.5, 6]]) for (let i = 0; i < n; i++) for (const x of [-54, -18, 18, 54]) rib(b, x, y0 - i * 3.4, 34);
+  const a = P.press('gas'); for (let i = 0; i < 34; i++) { const y = 59.4 - i * 3.6; for (const x of [-16.2, 0, 16.2]) if (y > -50 + Math.max(0, x + 4) * 1.4) rib(a, x, y, 12.6); }
+  const q = P.press('park').set(1.1); for (let i = 0; i < 9; i++) q.line([[-32, 20 - i * 5], [32, 20 - i * 5]], 2.6);
 }
 function drawSmall(P) {
   const u = P.print('push').set(0.85); WIPER(u, -8.4, -0.2, 0.8, true); u.text('PUSH', 4.4, -0.8, 3.5, 11.5);
@@ -68,7 +70,7 @@ function drawSmall(P) {
 /** slope along x and y (±1), ink, share of the slope lost to smaller mips */
 function pack(heights, inks) {
   const a = heights.getImageData(0, 0, W, H).data, b = inks.getImageData(0, 0, W, H).data, h = new Float32Array(W * H).map((_, i) => a[i * 4]), q = new Float32Array(W * H), out = new Uint8Array(W * H * 4), K = 0.00001 / (2 * MM); // the canvas holds 100 steps to the millimetre
-  for (let k = 0; k < 2; k++) { for (let i = 2; i < q.length - 2; i++) q[i] = (h[i - 1] + h[i + 1]) * 0.27 + h[i] * 0.46; for (let i = W; i < q.length - W; i++) h[i] = (q[i - W] + q[i + W]) * 0.27 + q[i] * 0.46; } // moulded edges are round
+  for (let i = 2; i < q.length - 2; i++) q[i] = (h[i - 1] + h[i + 1]) * 0.24 + h[i] * 0.52; for (let i = W; i < q.length - W; i++) h[i] = (q[i - W] + q[i + W]) * 0.24 + q[i] * 0.52; // moulded edges are round
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, sx = (h[i + 1] - h[i - 1]) * K, sy = (h[i - W] - h[i + W]) * K; out[i * 4] = 127.5 + sx * 127; out[i * 4 + 1] = 127.5 + sy * 127; out[i * 4 + 2] = b[i * 4]; out[i * 4 + 3] = Math.min(255, (sx * sx + sy * sy) * 255); }
   return out;
 }
@@ -100,6 +102,7 @@ export const TOUCH = {
 uniform sampler2D tTouch, tScales;
 /* tilt n by a slope given along the texture's own axes; d: how far those move, in metres, from pixel to pixel */
 vec3 press(vec3 n, vec3 P, vec2 slope, vec4 d){ vec3 px = dFdx(P), py = dFdy(P), a = cross(py, n), b = cross(n, px); float det = dot(px, a); return normalize(abs(det)*n - sign(det)*(dot(slope, d.xy)*a + dot(slope, d.zw)*b)); }
+float pow2_(float x){ return x*x; }
 /* 1 inside a rounded rectangle, a soft step at its edge */
 float patch_(vec2 p, vec2 c, vec2 h, float r, float w){ vec2 q = abs(p - c) - h + r; return smoothstep(w, -w, length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r); }
 /* a row of stitches: dark thread on a line at distance d, dashes along s; finer than a pixel they melt into an even tone */
@@ -113,21 +116,21 @@ float stitch(float d, float s, float px){ float k = smoothstep(0.0045, 0.0011, p
     s.roughness = sqrt(sqrt(min(pow4(s.roughness) + max(t.w - dot(g, g), 0.0)*0.7, 1.0))); s.albedo = mix(s.albedo*(1.0 - 0.35*sat(length(g)*1.4)), vec3(0.61, 0.61, 0.58), t.z);
   } else if (mode == 2.0) {
     /* light vinyl: the seams take dirt and shade, with stitches on either side of the cross seams; the skin has gone into soft creases */
-    float along = vT.y - vT.z, groove = exp(-vUv.x*vUv.x/7e-6)*0.42 + exp(-vUv.y*vUv.y/6e-6)*0.5, fold = 0.0;
-    s.albedo *= (1.0 - sat(groove))*(1.0 - 0.45*(stitch(vUv.x - 0.0008, along, px) + stitch(vUv.y - 0.0045, vT.x, px)));
-    vec2 q = vec2(vT.x*3.1, along*2.2) + (textureGrad(tNoise, vUv*0.0 + vec2(vT.x, along)*0.9, vec2(px), vec2(px)).rg - 0.5)*0.9; float e = 0.006;
-    vec3 n3 = vec3(textureGrad(tNoise, q, vec2(px*3.0), vec2(px*3.0)).r, textureGrad(tNoise, q + vec2(e*3.1, 0.0), vec2(px*3.0), vec2(px*3.0)).r, textureGrad(tNoise, q + vec2(0.0, e*2.2), vec2(px*3.0), vec2(px*3.0)).r);
-    n3 = 1.0 - smoothstep(0.0, 0.07, abs(n3 - 0.5)); vec2 c = (n3.yz - n3.x)/e*0.0005; vec3 tl = normalize(mat3(uTruckInv)*s.normal); float up = sat(tl.y*0.8 + tl.z*-0.0 + 0.25);
-    vec3 bend = transpose(mat3(uTruckInv))*vec3(c.x, 0.0, -c.y); s.normal = normalize(s.normal - bend*up);
+    float along = vT.y - vT.z, groove = exp(-vUv.x*vUv.x/6e-6)*0.34 + exp(-vUv.y*vUv.y/6e-6)*0.5, fold = 0.0;
+    s.albedo *= (1.0 - sat(groove))*(1.0 - 0.18*(stitch(vUv.x - 0.0008, along, px) + stitch(vUv.y - 0.0045, vT.x, px)));
+    /* wrinkles lie across the places people sit on, a few millimetres apart from flat; the slope comes from three looks at stretched noise */
+    float sit = exp(-pow2_((abs(vT.x) - 0.43)/0.20)), e = 0.004; vec2 q = vec2(vT.x*0.55 + along*0.12, along*1.5 + sin(vT.x*9.0)*0.05); vec4 dq = vec4(vec2(px*0.55, 0.0), vec2(0.0, px*1.5));
+    vec3 h = vec3(textureGrad(tNoise, q, dq.xy, dq.zw).r, textureGrad(tNoise, q + vec2(e*0.55, 0.0), dq.xy, dq.zw).r, textureGrad(tNoise, q + vec2(0.0, e*1.5), dq.xy, dq.zw).r); h *= h;
+    s.normal = normalize(s.normal - transpose(mat3(uTruckInv))*vec3(h.y - h.x, 0.6*(h.z - h.x), -(h.z - h.x))*(0.0045*(0.25 + 0.75*sit)/e)*step(vT.z, 0.25));
   } else if (mode == 3.0) {
     vec2 st = vUv/vec2(${CELL[0]}, ${CELL[1] * 2}); vec4 t = textureGrad(tScales, st, du.xy/vec2(${CELL[0]}, ${CELL[1] * 2}), du.zw/vec2(${CELL[0]}, ${CELL[1] * 2})); vec2 g = t.xy*2.0 - 1.0;
     /* smooth bands frame five fields in each footwell, a wider one follows the sill; the tunnel and the toe board are scales throughout */
     float ax = abs(vT.x - 0.02), field = 0.0, fw = max(px, 0.0008); vec2 p = vec2(ax, vT.z);
     for (int i = 0; i < 5; i++) field = max(field, patch_(p, vec2(0.500, -0.840 + float(i)*0.168), vec2(0.185, 0.066), 0.012, fw));
     float outer = max(1.0 - patch_(p, vec2(0.500, -0.500), vec2(0.225, 0.448), 0.03, fw), field)*smoothstep(0.735, 0.735 - 2.0*fw, ax + 0.0);
-    s.normal = press(s.normal, P, g*outer, du); s.roughness = sqrt(sqrt(min(pow4(mix(0.50, 0.56, outer)) + max(t.w - dot(g, g), 0.0)*0.6*outer, 1.0)));
+    s.normal = press(s.normal, P, g*outer, du); s.roughness = sqrt(sqrt(min(pow4(mix(0.60, 0.56, outer)) + max(t.w - dot(g, g), 0.0)*0.6*outer, 1.0)));
     /* rubbed smooth and shiny under the heels, gray with dust toward the edges and in the joints between the scales */
     float heel = exp(-dot((vT.xz - vec2(-0.40, -0.80))*vec2(3.2, 6.0), (vT.xz - vec2(-0.40, -0.80))*vec2(3.2, 6.0))), dust = texture2D(tNoise, vT.xz*0.55).r;
-    s.albedo = vCol.rgb*mix(1.0, 0.75 + 0.45*t.z, outer) + vec3(0.012, 0.011, 0.0095)*(0.45 + 0.55*(1.0 - t.z)*outer)*smoothstep(0.30, 0.75, dust)*(1.0 - 0.8*heel); s.roughness *= 1.0 - 0.28*heel;
+    s.albedo = vCol.rgb*mix(1.0, 0.75 + 0.45*t.z, outer) + vec3(0.008, 0.0075, 0.0066)*(0.75 + 0.25*(1.0 - t.z)*outer)*smoothstep(0.30, 0.75, dust)*(1.0 - 0.8*heel); s.roughness *= 1.0 - 0.28*heel;
   } }`,
 };

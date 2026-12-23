@@ -7,17 +7,17 @@ const RED = [0.287, 0.016, 0.018], CHARCOAL = [0.0265, 0.0258, 0.0258]; // photo
 export const PAL = {
   // ---- cab
   trim: { c: [0.262, 0.250, 0.244], r: 0.60, l: V, s: 0.8, d: 0.4 },              // interior gray: dash, doors, pillars, rear header
-  seat: { c: [0.305, 0.296, 0.283], r: 0.42, l: V + SEAMS, s: 0.7, d: 0 },         // vinyl bench and head restraints
+  seat: { c: [0.305, 0.296, 0.283], r: 0.42, l: V + SEAMS, s: 0.5, d: 0 },         // vinyl bench and head restraints
   belt: { c: [0.280, 0.270, 0.260], r: 0.85, l: C, s: 0.5, d: 0.1 },
   headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V, s: 0.6, d: 0 },           // perforated vinyl
   visor: { c: [0.500, 0.475, 0.425], r: 0.95, l: F, s: 1.0, d: 0 },               // cloth-covered
-  floor: { c: [0.010, 0.010, 0.0105], r: 0.55, l: P + FLOOR, s: 0.6, d: 0 },      // black rubber, scales and bands (cockpit-touch.js)
+  floor: { c: [0.0115, 0.0115, 0.012], r: 0.55, l: P + FLOOR, s: 0.6, d: 0 },      // black rubber, scales and bands (cockpit-touch.js)
   wheelRim: { c: CHARCOAL, r: 0.40, l: V, s: 0.18, d: 0.05 },
   charcoal: { c: CHARCOAL, r: 0.55, l: V, s: 0.38, d: 0.15 },                     // airbag pad, column, stalk, shifter, window crank
   pad: { c: CHARCOAL, r: 0.50, l: V + PRINT, s: 0.26, d: 0.12 },                  // airbag pad with its pressed lettering
   controlPrint: { c: CHARCOAL, r: 0.55, l: P + PRINT, s: 0.5, d: 0.1 },           // stalk, hood release: white print
   hazard: { c: [0.095, 0.003, 0.006], r: 0.28, l: S + PRINT, s: 0, d: 0.1 },
-  pedal: { c: [0.026, 0.025, 0.024], r: 0.70, l: P + PRINT, s: 0.8, d: 0.35 },    // rubber with ribs
+  pedal: { c: [0.026, 0.0255, 0.0245], r: 0.68, l: P + PRINT, s: 0.4, d: 0.1 },    // rubber with ribs
   buckleBody: { c: [0.170, 0.166, 0.160], r: 0.45, l: P, s: 0.5, d: 0.1 },
   recess: { c: [0.023, 0.023, 0.024], r: 0.50, l: P, s: 0.6, d: 0.3 },            // the dark hollow in the dash
   recessRim: { c: [0.023, 0.023, 0.024], r: 0.35, l: P, s: 0.4, d: 0.3 },

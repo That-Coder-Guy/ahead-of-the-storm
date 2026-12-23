@@ -131,6 +131,7 @@ function buildUnder(D) {
   }
   for (const [z0, z1, w] of [[0.41, 1.30, 0.94], [1.30, 2.225, 0.646], [2.225, 2.90, 0.94]]) D.add(facing(grid(4, 3, (u, v) => [lerp(-w, w, u), 0.722, lerp(z0, z1, v)]), [0, -4, 1.6]), PAL.well);
   D.add(facing(grid(4, 4, (u, v) => [lerp(-0.90, 0.90, u), lerp(0.70, 1.20, v), 0.402]), [0, 0.8, -3]), PAL.gap); D.add(facing(grid(4, 4, (u, v) => [lerp(-0.93, 0.93, u), lerp(0.40, 1.15, v), 0.392]), [0, 0.8, 9]), PAL.well);   // the back of the cab under the bed: nobody ever washed it
+  for (const s of [-1, 1]) D.add(facing(grid(1, 4, (u, v) => [s * 0.002, lerp(0.40, 1.20, v), lerp(0.370, 0.404, u)]), [s * 9, 0.8, 0.39]), PAL.gap);   // no daylight across the truck through that slit
   for (const z of [0.480, 0.957, 1.382, 1.905, 2.427]) D.add(roundBox(z > 1.3 && z < 2.2 ? 1.22 : 1.80, 0.046, 0.049, 0.006, { n: 1 }), PAL.well, at(0, 0.699, z));
   // frame: rails that dip under the cab and rise over the axle (from the side view of GM's drawing), and what ties them together
   const rail = s => curve([[0.40, 0.450, -2.24], [0.40, 0.520, -2.02], [0.41, 0.562, -1.78], [0.42, 0.540, -1.45], [0.43, 0.450, -1.05], [0.43, 0.407, -0.80], [0.44, 0.407, 0.32], [0.50, 0.440, 0.62], [0.545, 0.560, 1.02], [0.548, 0.602, 1.30], [0.548, 0.603, 2.0], [0.548, 0.603, 2.87]].map(([x, y, z]) => [s * x, y, z]), 44);
@@ -209,7 +210,7 @@ const SKIN = /* glsl */`${OPEN}
     float n = texture2D(tNoise, vT.zy*vec2(9.0, 11.0)).r, n2 = texture2D(tNoise, vT.zy*vec2(41.0, 37.0) + 0.3).r, reach = 0.0024 + 0.017*smoothstep(0.52, 0.80, texture2D(tNoise, vT.zy*2.6 + 0.4).r);
     float d = vUv.x + (n2 - 0.5)*0.007 + (n - 0.5)*0.005, ru = 1.0 - smoothstep(reach*0.35, reach, d), halo = 1.0 - smoothstep(reach, reach*2.2 + 0.002, d);
     s.albedo = mix(s.albedo*mix(1.0, 0.72, halo), mix(vec3(0.150, 0.052, 0.020), vec3(0.060, 0.026, 0.014), n), ru); s.roughness = mix(s.roughness, 0.9, max(ru, 0.5*halo)); gCoat *= 1.0 - max(ru, 0.4*halo);
-    float low = (1.0 - smoothstep(0.42, 0.78, vT.y + 0.16*(n - 0.5)))*(1.0 - 0.6*uWetBody); s.albedo = mix(s.albedo, vec3(0.20, 0.165, 0.12), low*0.34); s.roughness = mix(s.roughness, 0.7, low*0.6); gCoat *= 1.0 - low*0.5;
+    float low = (1.0 - smoothstep(0.40, 0.70, vT.y))*(0.75 + 0.5*big)*(1.0 - 0.6*uWetBody)*smoothstep(0.35, 1.30, vT.z); s.albedo = mix(s.albedo, vec3(0.20, 0.165, 0.12), low*0.22); s.roughness = mix(s.roughness, 0.7, low*0.6); gCoat *= 1.0 - low*0.5;
     s.ao *= mix(1.0, smoothstep(0.60, 0.80, vT.y), 0.75*smoothstep(2.90, 2.95, vT.z)*step(abs(vT.x), 0.82)*step(0.8, tn.z)); }     /* the bumper hides the road from the foot of the gate */
   else if (vT.z > 2.925 && vT.y < 0.645 && vCol.r < 0.03) { /* the bumper has been stepped on and backed into: rust where the paint went */
     float top = smoothstep(0.7, 0.9, tn.y); vec2 q = top > 0.5 ? vT.xz : vec2(vT.x, vT.y + vT.z*0.5); float n = texture2D(tNoise, q*6.0).r, n2 = texture2D(tNoise, q*27.0 + 0.4).r, n3 = texture2D(tNoise, q*1.3 + 0.37).r;

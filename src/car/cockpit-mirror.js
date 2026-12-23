@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { createWorldMaterial } from '../core/material.js';
 import { EYE, MIRROR, SIDE_MIRROR, REAR_WINDOW as RW, BODY, BED, DOOR, CAB } from '../core/dims.js';
-import { roundRect, plate } from './cockpit-geo.js';
+import { fillet, roundRect, plate } from './cockpit-geo.js';
 import { C } from './cockpit-mat.js';
 import { PAL } from './cockpit-palette.js';
 
@@ -19,6 +19,9 @@ export const MIRRORS = [
   const Z = new THREE.Vector3(...n), X = new THREE.Vector3(0, 1, 0).cross(Z).normalize(), Y = new THREE.Vector3().crossVectors(Z, X);
   return { ...m, n, M: new THREE.Matrix4().makeBasis(X, Y, Z).setPosition(...m.c) };
 });
+
+/** Outline of the interior mirror, e inside a rounded rectangle of w × h: the upper edge is bowed, the lower corners are rounder. The shell in cockpit-cab.js uses the same. */
+export const insideOutline = (w, h, e = 0) => { const x = w / 2 - e, y = h / 2 - e; return fillet([[-x, -y, 0.027 - e], [x, -y, 0.027 - e], [x, y - 0.0035, 0.023 - e], [0, y + 0.0015, 9], [-x, y - 0.0035, 0.023 - e]], { seg: 7 }); };
 
 /** Where the rear camera stands: the driver's eye as the interior mirror shows it (core/pipeline.js) */
 const CAM = (m => { const k = 2 * EYE.reduce((s, x, i) => s + (x - m.c[i]) * m.n[i], 0); return EYE.map((x, i) => x - k * m.n[i]); })(MIRRORS[2]);
@@ -76,7 +79,7 @@ export function createMirrors(ctx) {
         c = c*vec3(0.80, 0.83, 0.82)*(1.0 - spot*0.35) + ambient(transpose(mat3(uTruckInv))*uN)*haze*0.5;
         s.emissive = c*mix(0.35, 1.0, edge);`,
     });
-    const g = plate(roundRect(m.w, m.h, inside ? 0.020 : 0.024, 0, 0, 8), [], { depth: 0.002, bevel: 0.0008, seg: 1, max: 0.2 });
+    const g = plate(inside ? insideOutline(m.w + 0.018, m.h + 0.018, 0.009) : roundRect(m.w, m.h, 0.024, 0, 0, 8), [], { depth: 0.002, bevel: 0.0008, seg: 1, max: 0.2 });
     const mesh = new THREE.Mesh(g, mat); mesh.matrixAutoUpdate = false; mesh.matrix.copy(m.M); mesh.name = 'mirror' + m.id; return mesh;
   });
   return {

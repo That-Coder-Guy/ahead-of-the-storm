@@ -6,10 +6,19 @@ const RED = [0.287, 0.016, 0.018], CHARCOAL = [0.027, 0.028, 0.033];
 export const PAL = {
   // ---- cab
   trim: { c: [0.262, 0.250, 0.244], r: 0.60, l: V, s: 0.8, d: 0.4 },              // interior gray: dash, doors, pillars, rear header
+  trimFine: { c: [0.262, 0.250, 0.244], r: 0.52, l: P, s: 0.35, d: 0.3 },         // the same in hard plastic: handles, bezels, brackets
   seat: { c: [0.305, 0.296, 0.283], r: 0.42, l: V, s: 1.0, d: 0.2 },              // vinyl bench and head restraints
   belt: { c: [0.280, 0.270, 0.260], r: 0.85, l: C, s: 0.5, d: 0.1 },
-  headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V, s: 0.6, d: 0 },           // perforated vinyl
-  visor: { c: [0.500, 0.475, 0.425], r: 0.95, l: F, s: 1.0, d: 0 },               // cloth-covered
+  headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V + 0.25, s: 0.6, d: 0 },    // vinyl; the quarter asks for its holes (cockpit-mat.js)
+  visor: { c: [0.232, 0.222, 0.216], r: 0.95, l: F, s: 1.0, d: 0 },               // covered in cloth of the trim's colour
+  doorCarpet: { c: [0.200, 0.194, 0.192], r: 1.0, l: F, s: 2.4, d: 0.2 },         // fuzzy lower face of the doors
+  mesh: { c: [0.045, 0.044, 0.045], r: 0.75, l: C, s: 2.0, d: 0.3 },             // speaker cloth
+  flag: { c: [0.600, 0.040, 0.026], r: 0.45, l: S, s: 0, d: 0.1 },                // "unlocked", beside the door handle
+  jamb: { c: [0.042, 0.003, 0.004], r: 0.60, l: S, s: 0, d: 0 },                  // painted frame of the door, seen in the depth between two seals
+  label: { c: [0.62, 0.62, 0.60], r: 0.6, l: S, s: 0, d: 0 },
+  domeLens: { c: [0.600, 0.500, 0.350], r: 0.28, l: S, s: 0, d: 0 },              // milky
+  readLens: { c: [0.200, 0.200, 0.195], r: 0.12, l: S, s: 0, d: 0 },              // clear, over a dull bowl
+  border: { c: [0.007, 0.007, 0.008], r: 0.25, l: S, s: 0, d: 0 },                // black print on glass
   floor: { c: [0.010, 0.010, 0.012], r: 0.55, l: P, s: 1.6, d: 0.7 },             // black rubber
   wheelRim: { c: CHARCOAL, r: 0.40, l: V, s: 0.22, d: 0.05 },
   charcoal: { c: CHARCOAL, r: 0.55, l: V, s: 0.55, d: 0.25 },                     // airbag pad, column, stalk, shifter, window crank

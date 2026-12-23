@@ -34,6 +34,9 @@ export function smooth(g) {
 }
 export function flip(g) { const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } const n = g.attributes.normal.array; for (let i = 0; i < n.length; i++) n[i] = -n[i]; return g; }
 
+/** Moves every point of a part and works out its normals again. */
+export function warp(g, f) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i += 3) { const q = f(p[i], p[i + 1], p[i + 2]); p[i] = q[0]; p[i + 1] = q[1]; p[i + 2] = q[2]; } return smooth(g); }
+
 /** f(u,v) → [x,y,z], nu × nv cells. Outward normal is dP/du × dP/dv. Closed directions share their seam. */
 export function grid(nu, nv, f, { closeU = false, closeV = false, us, vs } = {}) {
   const cu = closeU ? nu : nu + 1, cv = closeV ? nv : nv + 1, pos = [], uv = [], idx = [];

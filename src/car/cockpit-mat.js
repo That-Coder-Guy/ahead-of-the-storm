@@ -7,6 +7,10 @@ import { U, BLACK } from '../core/uniforms.js';
 import { SKY_LIB } from '../core/glsl.js';
 import { Pass, makeRT } from '../core/pass.js';
 import { DETAIL_TILE } from './cockpit-detail.js';
+import { BED, CLUSTER } from '../core/dims.js';
+import { WINDOW_MASK_GLSL } from './cockpit-windows.js';
+import { BED_LIGHT, BED_WEAR } from './cockpit-bed.js';
+import { PAL } from './cockpit-palette.js';
 
 /** Representative directions of the 8 sectors (truck space). Classification lives in cockpit-bake.js. */
 export const SECTORS = [
@@ -40,8 +44,8 @@ const SPEC_AA = /* glsl */`
 float steadyRough4(vec3 n, float r4){ vec3 a = dFdx(n), b = dFdy(n); return sqrt(sqrt(min(r4 + min((dot(a, a) + dot(b, b))*1.6, 0.55), 1.0))); }
 float pow4(float x){ x *= x; return x*x; }
 `;
-/** GLSL: radiance of lit instrument print. */
-export const INST_GREEN = 'vec3(0.42, 1.0, 0.55)';
+/** GLSL: colour of lit instrument print, the warm white of small bulbs. */
+export const INST_LIGHT = 'vec3(1.0, 0.72, 0.50)';
 
 const PARS = /* glsl */`
 uniform vec3 uSec[8]; uniform mat4 uTruckInv; uniform float uSunIn; uniform sampler2D tCabLight; uniform vec4 uOncoming;
@@ -58,7 +62,7 @@ export function createCabLight() {
       if (i < 8) { vec3 L = sector(i); gl_FragColor = vec4(L, lum(L)); return; }
       if (i == 9) { gl_FragColor = vec4(clamp(0.108*pow(exp(texelFetch(tExpo, ivec2(0), 0).r)/0.05, 0.62), 0.004, 0.7), 0.0, 0.0, 1.0); return; }
       vec3 B = vec3(0.0); for (int k = 0; k < 8; k++) B += uSecAvg[k]*sector(k);
-      B = B*0.50 + uKeyColor/PI*(uSunIn*cloudShadow(uCarPos)*0.20);   /* light that has bounced around the cab once or more */
+      B = B*0.34 + uKeyColor/PI*(uSunIn*cloudShadow(uCarPos)*0.20);   /* light that has bounced around the cab once or more: gray walls give back a quarter each time, most of it stays inside */
       gl_FragColor = vec4(mix(vec3(lum(B)), B, 0.75), 1.0); }`, { ...U, ...C, tCabLight: { value: null } }, { name: 'cab-light' });
   C.tCabLight.value = rt.texture; return renderer => pass.render(renderer, rt);
 }
@@ -82,19 +86,10 @@ const CABIN_AMBIENT = /* glsl */`
 ${PARS}
 varying vec3 vE, vD, vT, vB; varying float vOpen, vCloud;
 vec3 gN0; float gSpec = 1.0;   /* unperturbed normal, a share of the reflections; set in the surface hook */
-/* 1 inside a rectangle given by its centre and half size, falling to 0 across a margin 2s wide on its edges; it is wider than that itself. No margin: the window lies behind the ray */
-float rectMask(vec2 p, vec2 c, vec2 half_, float s){ if (s <= 0.0) return 0.0; vec2 t = clamp((half_ - abs(p - c))*(0.5/s) + 0.5, 0.0, 1.0); t *= t*(3.0 - 2.0*t); return t.x*t.y; }
-float windowMask(vec3 p, vec3 d, float rough){
-  float m = 0.0, w = 0.012 + rough*0.22;
-  float t = ((p.z + 0.98)*0.66 - (p.y - 1.115)*0.60)/-(d.z*0.66 - d.y*0.60);              /* windshield plane */
-  if (t > 0.0) { vec3 q = p + d*t; float v = (q.y - 1.115)/0.66; m = rectMask(vec2(q.x/mix(0.775, 0.635, sat(v)), q.y), vec2(0.0, 1.44), vec2(1.0, 0.315), w*min(t, 1.0) + 0.006); }
-  if (abs(d.x) > 1e-3) { float sx = sign(d.x); t = (sx*0.74 - p.x)/d.x; vec3 q = p + d*t; float f = mix(-0.79, -0.305, (q.y - 1.1)/0.58); m = max(m, rectMask(q.zy, vec2(0.205 + 0.5*f, 1.3875), vec2(0.205 - 0.5*f, 0.2725), w*min(t, 1.0) + 0.006)); }
-  if (d.z > 1e-3) { t = (0.69 - p.z)/d.z; vec3 q = p + d*t; m = max(m, rectMask(q.xy, vec2(0.0, 1.445), vec2(0.55, 0.245), w*min(t, 1.0) + 0.006)); }
-  return m;
-}
+${WINDOW_MASK_GLSL}
 vec3 ambientDiffuse(vec3 P, vec3 N){
   float k = 1.0 + 1.25*dot(N - gN0, vD);                        /* relief shades against the main light direction */
-  return (vE*max(k, 0.15) + vB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(2.3, 1.0, uNight);     /* a driver's eyes open up to the shade in here more than one exposure can */
+  return (vE*max(k, 0.15) + vB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(1.35, 1.0, uNight);     /* a driver's eyes open up to the shade in here a little more than one exposure can */
 }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){
   vec3 rt = mat3(uTruckInv)*R; float m = windowMask(vT, rt, rough); float vis = sat(vOpen*5.0 + 0.1);
@@ -134,10 +129,10 @@ vec3 shadeCabin(Surface s, vec3 P, vec3 V){
 }
 vec3 instrumentSpill(vec3 p, vec3 n){
   if (uCabinLight <= 0.0) return vec3(0.0);
-  vec3 c = vec3(-0.40, 1.145, -0.675) - p; float r2 = dot(c, c), i = inversesqrt(r2), r = r2*i; vec3 d = c*i;
-  float e = max(dot(n, d)*0.75 + 0.25, 0.0)*max(-d.z*0.9 + 0.1, 0.0)/(r2 + 0.016)*0.075;
-  vec3 c2 = vec3(0.075, 0.995, -0.625) - p; float q2 = dot(c2, c2); vec3 d2 = c2*inversesqrt(q2); float e2 = max(dot(n, d2), 0.0)*max(-d2.z, 0.0)/(q2 + 0.004)*0.0025;
-  return mix(${INST_GREEN}, vec3(1.0), 0.42)*(e + e2 + 0.34*exp(-3.4*r))*min(instLevel(), 0.24)*uCabinLight;
+  vec3 c = vec3(${CLUSTER.hub[0].toFixed(3)}, ${(CLUSTER.hub[1] + 0.02).toFixed(3)}, ${(CLUSTER.hub[2] + 0.05).toFixed(3)}) - p; float r2 = dot(c, c), i = inversesqrt(r2), r = r2*i; vec3 d = c*i;
+  float e = max(dot(n, d)*0.75 + 0.25, 0.0)*max(-d.z*0.9 + 0.1, 0.0)/(r2 + 0.016)*0.045;
+  vec3 c2 = vec3(-0.080, 1.255, -0.640) - p; float q2 = dot(c2, c2); vec3 d2 = c2*inversesqrt(q2); float e2 = max(dot(n, d2), 0.0)*max(-d2.z, 0.0)/(q2 + 0.004)*0.0025;
+  return mix(${INST_LIGHT}, vec3(1.0), 0.30)*(e + e2 + 0.12*exp(-3.4*r))*min(instLevel(), 0.24)*uCabinLight;
 }
 vec3 oncoming(vec3 P, vec3 N, vec3 V, vec3 albedo, float metal, float rough){
   if (uOncoming.w <= 0.0) return vec3(0.0);
@@ -177,8 +172,6 @@ export function createCabinMaterial(extra = {}) {
   });
 }
 
-/** The load bed, truck space: inner faces of the four walls and the floor. Shared by the builder and the shader's occlusion. */
-export const BED = { x: 0.862, z0: 0.800, z1: 2.672, floor: 0.778, rim: 1.236 };
 const g = x => x.toFixed(3);
 /* Work the shared lighting does for nothing here: a shadow lookup where the surface faces away from the sun, and the truck's own
    headlights, whose light starts ahead of everything in this scene. */
@@ -195,20 +188,6 @@ vec3 ambientDiffuse(vec3 P, vec3 N){ return gBed > 0.5 ? ambient(normalize(N + v
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){ R.y = max(R.y, 0.0); vec3 c = domeRadiance(normalize(R), 0.5 + rough*7.5); return mix(vec3(lum(c)), c, 0.60 + 0.40*gCoat)*gCoat; }
 ${NEEDLESS}#define cloudShadow(P) (cloudShadow(P)*gSun)
 `;
-const BED_LIGHT = /* glsl */`
-float bedSky(vec3 p, vec3 n){
-  float h = max(${g(BED.rim)} - p.y, 0.0), k = 1.0; vec4 d = max(vec4(${g(BED.x)} - p.x, p.x + ${g(BED.x)}, ${g(BED.z1)} - p.z, p.z - ${g(BED.z0)}), 0.004);
-  vec4 b = 0.5*(1.0 - d/sqrt(d*d + h*h)); k = 1.0 - dot(b, vec4(1.0)); float wall = 1.0 - abs(n.y);                   /* what the walls leave of the sky over the floor */
-  return clamp(mix(k, 0.62*(1.0 - 0.55*h/(h + 0.12)), wall)*(0.45 + 0.55*smoothstep(0.0, 0.05, min(p.y - ${g(BED.floor)} + 0.05*(1.0 - wall), min(min(d.x, d.y), min(d.z, d.w)) + 0.05*wall))), 0.06, 1.0);
-}
-float bedSun(vec3 p, vec3 l){
-  if (l.y < 0.02) return 0.0; vec3 q = p + l*max(${g(BED.rim)} - p.y, 0.0)/l.y; float w = 0.012 + 0.02*length(q - p);
-  float s = smoothstep(-w, w, ${g(BED.x)} + 0.004 - abs(q.x))*smoothstep(-w, w, ${g(BED.z1)} + 0.004 - q.z);
-  vec3 c = p + l*max(p.z - 0.755, 0.0)/max(-l.z, 1e-3); if (l.z < 0.0) s *= smoothstep(1.76, 1.80, c.y);                 /* the cab stands in front */
-  return s;
-}
-`;
-
 /** Bodywork outside the cab: hood, fenders, mirror shells, cowl, bed. Open-sky light, weathered paint, rain. Detail layer 5 = scuffed paint in the bed.
     paintOnly: for parts of smooth paint, which then need not pay for the texture lookups of the others (a pixel pays for both sides of a branch). */
 export function createBodyMaterial(extra = {}) {
@@ -234,20 +213,14 @@ export function createBodyMaterial(extra = {}) {
       if (paint > 0.5 && vMat.y < 0.5) {
         /* sun-tired clear coat on top panels: chalkier, paler; orange peel; washed-off dust film; bug specks */
         float up = sat(no.y); float tired = up*up*smoothstep(0.30, 0.80, big*0.85 + mid*0.15)*(1.0 - scuffed);
-        base = mix(base, base*0.90 + vec3(0.020, 0.010, 0.009), tired); rough = mix(rough, rough + 0.06, tired);
+        base = mix(base, vec3(${PAL.chalk.c.join(', ')}), tired*0.45); rough = mix(rough, ${PAL.chalk.r.toFixed(2)}, tired*0.6);
         vec2 pe = texture2D(tNoise, vT.xz*7.0 + vT.yy*5.0).rg - 0.5; no = normalize(no + vec3(pe.x, 0.0, pe.y)*0.006);
         float film = vCol.a*(0.7 + 0.3*mid)*(0.35 + 0.65*up)*(1.0 - uWetBody); base = mix(base, vec3(0.27, 0.235, 0.18), film*mix(0.16, 0.30, scuffed)); rough = mix(rough, 0.55, film*0.25);
         float speck = smoothstep(0.985, 1.0, grit)*up*(1.0 - scuffed); base = mix(base, vec3(0.05, 0.045, 0.03), speck*0.5*vCol.a);
       }
       #ifndef PAINT_ONLY
       if (scuffed > 0.5) {
-        /* thirty years of hay, gravel and fence posts: long scratches to primer and steel, worn rib crowns, rust where water stands */
-        float wall = 1.0 - abs(tn.y), side = step(0.5, abs(tn.x)); vec2 q = wall > 0.5 ? vec2(side > 0.5 ? vT.z : vT.x, vT.y) : vT.zx; float low = 1.0 - smoothstep(0.0, 0.30, vT.y - ${g(BED.floor)});
-        float a = texture2D(tNoise, q*vec2(0.33, 14.0) + 0.3).r, b = texture2D(tNoise, (q + vec2(q.y*0.45, 0.0))*vec2(0.9, 31.0) + 0.7).r, patchy = texture2D(tNoise, q*1.7 + 0.13).r;
-        float wear = 0.8*smoothstep(0.71, 0.80, a + 0.20*(patchy - 0.5) + 0.10*low) + 0.6*smoothstep(0.72, 0.80, b + 0.22*(patchy - 0.5) + 0.06*low), crown = (1.0 - wall)*smoothstep(${g(BED.floor + 0.004)}, ${g(BED.floor + 0.010)}, vT.y)*smoothstep(0.38, 0.60, patchy + 0.2*mid);
-        wear = sat(max(wear*mix(0.55, 1.0, max(low, 1.0 - wall)), crown*0.45)); float rust = smoothstep(0.52, 0.70, patchy*0.7 + mid*0.3 + 0.10*low)*mix(0.35, 0.8, 1.0 - wall);
-        base = mix(base, mix(vec3(0.098, 0.090, 0.084), vec3(0.082, 0.034, 0.017), sat(rust*1.4)), wear); base = mix(base, vec3(0.070, 0.029, 0.015), rust*0.35);
-        float grime = (1.0 - wall)*smoothstep(0.35, 0.75, big + 0.3*mid)*0.55 + wall*low*0.4; base = mix(base, vec3(0.115, 0.095, 0.070), grime*(1.0 - 0.5*uWetBody)); rough = mix(rough, 0.72, max(wear, grime));
+${BED_WEAR}
       }
       #endif
       if (uWetBody > 0.001) {
@@ -259,8 +232,8 @@ export function createBodyMaterial(extra = {}) {
       }
       s.normal = normalize(mat3(modelMatrix)*no); s.albedo = base*mix(0.85, 1.0, cav); s.roughness = steadyRough4(normalize(vNor), pow4(rough)); s.metalness = vMat.y; s.specular = 1.0;
       if (paint > 0.5 && vMat.y < 0.5) { float nv = max(abs(dot(s.normal, V)), 1e-3), e = envBRDF(vec3(0.04), s.roughness, nv).x; gCoat = min(coatMirror(nv, s.roughness, uWetBody)/max(e, 1e-4), 1.0); }
-      /* the cowl well sees only a slot of sky between hood and glass */
-      float well = step(-1.17, vT.z)*step(abs(vT.x), 0.803)*(1.0 - smoothstep(1.085, 1.098, vT.y))*step(vT.z, -0.88); s.ao = 1.0 - 0.75*well; s.specular = 1.0 - 0.9*well;
+      /* the cowl lies in a trough between hood and glass and sees half the sky */
+      float well = step(-1.225 + 0.21*vT.x*vT.x, vT.z)*step(abs(vT.x), 0.85)*(1.0 - smoothstep(1.222, 1.240, vT.y + 0.075*vT.x*vT.x))*step(vT.z, -0.94)*step(1.12, vT.y); s.ao = 1.0 - 0.55*well; s.specular = 1.0 - 0.8*well;
       if (inBed > 0.5) { gBed = 1.0; s.ao = bedSky(vT, tn); gSun = bedSun(vT, normalize(mat3(uTruckInv)*uKeyDir)); gCoat *= s.ao*s.ao*0.6; }
       ${extra.surface || ''}`,
   });

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 
 const W = 512, RES = 640;            // width of the result texture, size of the depth map
-const CENTER = [0, 1.12, -0.15], HALF = 1.62;
+const CENTER = [0, 1.12, -0.38], HALF = 1.45;
 
 /** Both programs, so that they can be asked for before the truck is built: [depth of the cab, one point per vertex into two attachments] */
 export const bakeMaterials = () => [

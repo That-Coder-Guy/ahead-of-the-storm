@@ -1,22 +1,35 @@
 // The truck around the driver. Builds the cab, bakes how much sky every surface sees, and animates wheel, needles, mirrors and antenna.
 import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
-import { WHEEL, EYE } from '../core/dims.js';
+import { WHEEL, EYE, ANTENNA } from '../core/dims.js';
 import { LAYER } from '../core/pipeline.js';
-import { Builder, at, clamp, lerp, setDetail } from './cockpit-geo.js';
+import { Builder, at, clamp, setDetail } from './cockpit-geo.js';
 import { createDetailTexture } from './cockpit-detail.js';
 import { createCabinMaterial, createBodyMaterial, createCabLight, C, SECTORS } from './cockpit-mat.js';
 import { driverView, facingOnly, viewPlanes, beforeCockpit } from './cockpit-view.js';
 import { bakeMaterials, bakeWindows } from './cockpit-bake.js';
-import { buildDash, buildCup, mapGeometry } from './cockpit-dash.js';
+import { through } from './cockpit-windows.js';
+import { buildDash, mapGeometry, MAP_POSE } from './cockpit-dash.js';
 import { buildCab } from './cockpit-cab.js';
-import { buildBody, buildInteriorMirror, buildAntenna, buildShadowBody, buildBed, ANTENNA, MIRRORS } from './cockpit-body.js';
-import { buildWheel, buildColumn, buildShifter } from './cockpit-wheel.js';
+import { buildDoors } from './cockpit-door.js';
+import { buildSeat } from './cockpit-seat.js';
+import { buildWheel, buildColumn, buildShifter, SHIFT_STEP } from './cockpit-wheel.js';
+import { buildHood, buildAntenna } from './cockpit-hood.js';
+import { buildBed } from './cockpit-bed.js';
+import { buildSkins, buildShadowBody } from './cockpit-exterior.js';
 import { createGauges, gaugeMaterials } from './cockpit-gauges.js';
-import { createMirrors } from './cockpit-mirror.js';
+import { createRadio, radioMaterials } from './cockpit-radio.js';
+import { createMirrors, MIRRORS } from './cockpit-mirror.js';
 import { PAL } from './cockpit-palette.js';
-import { drawMap } from './cockpit-print.js';
+import { drawMap } from './cockpit-panel-print.js';
 
+/** What the truck is made of. Each entry is a function that adds parts to a Builder, in truck space; the column's are in the space of the wheel. */
+const CABIN = [buildDash, buildCab, buildDoors, buildSeat], COLUMN = [buildColumn]; // cab, seen from inside
+const BODY = [buildHood, buildSkins];                                               // painted outside, seen through the glass
+const BEHIND = [buildBed];                                                          // seen in the mirrors only
+const NO_SHADE = ['headliner', 'visor', 'seal', 'gap', 'print', 'recessRim', 'faceplate']; // materials of parts the sun need not know: small, or covered by the roof skin anyway
+
+const WHIP = ANTENNA.length + 0.020;                    // tip of the antenna above its foot
 let M, relief;
 
 /** Everything that others can work on meanwhile: the driver compiles the programs, a worker draws the relief of the surfaces. */
@@ -24,13 +37,13 @@ export function begin(ctx) {
   setDetail({ low: 0.5, medium: 0.7 }[ctx.quality.name] ?? 1); const { texture, ready } = createDetailTexture(ctx.renderer); C.tDetail.value = texture; relief = ready; ready.catch(() => {});
   const antenna = createBodyMaterial({ transparent: true, uniforms: { uWhip: { value: new THREE.Vector2() } }, vertexPars: 'uniform vec2 uWhip; varying float vThin;', fragmentPars: 'varying float vThin;', surface: 'alpha = vThin;', vertexLocal: /* glsl */`
     /* a wire thinner than a pixel is drawn 1.4 pixels wide and see-through in proportion, so it neither dashes nor crawls */
-    float bk = max(pos.y, 0.0)/0.84; vThin = 1.0;
-    if (pos.y > 0.045 && pos.y < 0.8295) { float w = -(modelViewMatrix*vec4(0.0, pos.y, 0.0, 1.0)).z, r = max(length(pos.xz), 1e-5), need = 1.4*w/(projectionMatrix[1][1]*uRes.y); if (need > r) { vThin = max(r/need, 0.25); pos.xz *= need/r; } }
+    float bk = max(pos.y, 0.0)/${WHIP.toFixed(3)}; vThin = 1.0;
+    if (pos.y > 0.045 && pos.y < ${(WHIP - 0.008).toFixed(4)}) { float w = -(modelViewMatrix*vec4(0.0, pos.y, 0.0, 1.0)).z, r = max(length(pos.xz), 1e-5), need = 1.4*w/(projectionMatrix[1][1]*uRes.y); if (need > r) { vThin = max(r/need, 0.25); pos.xz *= need/r; } }
     pos.xz += uWhip*bk*bk; pos.y -= dot(uWhip, uWhip)*bk*0.6;` }); antenna.depthWrite = true;
-  M = { cabin: createCabinMaterial(), body: createBodyMaterial(), paint: createBodyMaterial({ paintOnly: true }), outside: createBodyMaterial({ cabin: false }), antenna, bake: bakeMaterials(), gauges: gaugeMaterials(), mirrors: createMirrors(ctx),
+  M = { cabin: createCabinMaterial(), body: createBodyMaterial(), paint: createBodyMaterial({ paintOnly: true }), outside: createBodyMaterial({ cabin: false }), antenna, bake: bakeMaterials(), gauges: gaugeMaterials(), radio: radioMaterials(), mirrors: createMirrors(ctx),
     map: createCabinMaterial({ uniforms: { tPrint: { value: null } }, fragmentPars: 'uniform sampler2D tPrint;', side: THREE.DoubleSide, surface: 'vec3 pr = texture2D(tPrint, vUv*vec2(0.55, 0.52) + 0.2).rgb; pr *= pr*0.95; s.albedo = pr*0.62*mix(0.90, 1.0, smoothstep(0.0, 0.02, abs(vUv.x - 0.5)));' }) };
   const cast = [M.cabin, M.body, M.paint, M.outside, M.map];
-  return { plain: [...cast, antenna, ...Object.values(M.gauges), ...M.mirrors.meshes.map(m => m.material), ...cast.map(m => m.userData.depth), ...M.bake] };
+  return { plain: [...cast, antenna, ...Object.values(M.gauges), ...Object.values(M.radio), ...M.mirrors.meshes.map(m => m.material), ...cast.map(m => m.userData.depth), ...M.bake] };
 }
 
 export async function create(ctx) {
@@ -43,21 +56,21 @@ export async function create(ctx) {
 
   // ---- everything that never moves, in one buffer
   const wheelM = at(...WHEEL.center, -WHEEL.tilt);
-  const parts = new Builder(); buildDash(parts); buildCab(parts); buildInteriorMirror(parts); buildCup(parts); { const k = new Builder(); buildColumn(k); for (const [g, m] of k.parts) parts.add(g, m, wheelM); }
+  const parts = new Builder(); CABIN.forEach(f => f(parts)); { const k = new Builder(); COLUMN.forEach(f => f(k)); for (const [g, m] of k.parts) parts.add(g, m, wheelM); }
   const cabin = make(b => { b.parts = parts.parts; }, cabinMat); await breathe();
-  // the sun only needs the larger pieces: skip trim, print, seat inserts and anything the roof skin already covers
-  const size = new THREE.Vector3(), solid = parts.parts.filter(([g, m]) => { g.computeBoundingBox(); g.boundingBox.getSize(size); return size.length() > 0.09 && ![PAL.cloth, PAL.headliner, PAL.padSeam, PAL.rubber, PAL.visor, PAL.black].includes(m); });
+  // the sun only needs the larger pieces
+  const size = new THREE.Vector3(), skip = NO_SHADE.map(k => PAL[k]), solid = parts.parts.filter(([g, m]) => { g.computeBoundingBox(); g.boundingBox.getSize(size); return size.length() > 0.09 && !skip.includes(m); });
   const cabinShade = make(b => { b.parts = solid; }, cabinMat, truck); cabinShade.layers.set(31);                 // layer 31: casts shadows, never drawn
-  const bodyParts = new Builder(); buildBody(bodyParts); const bodies = [true, false].map(paint => { const m = make(b => { b.parts = bodyParts.parts.filter(p => (p[1] === PAL.paint) === paint); }, paint ? paintMat : bodyMat, truck); m.layers.set(31); return m; });
+  const painted = m => m === PAL.paint || m === PAL.paintTop, bodyParts = new Builder(); BODY.forEach(f => f(bodyParts)); const bodies = [true, false].map(paint => { const m = make(b => { b.parts = bodyParts.parts.filter(p => painted(p[1]) === paint); }, paint ? paintMat : bodyMat, truck); m.layers.set(31); return m; });
   const wheel = make(buildWheel, cabinMat, truck, wheelM), shifter = make(buildShifter, cabinMat, truck, wheelM);
-  const { uWhip } = M.antenna.uniforms, antenna = make(buildAntenna, M.antenna, truck); antenna.position.set(...ANTENNA);
+  const { uWhip } = M.antenna.uniforms, antenna = make(buildAntenna, M.antenna, truck); antenna.position.set(...ANTENNA.base);
   // paper map lying on the dash in front of the passenger
   M.map.uniforms.tPrint.value = drawMap(renderer);
-  const map = make(b => mapGeometry().forEach(g => b.add(g, { c: [0.6, 0.6, 0.6], r: 0.72, l: 1, s: 0.35, d: 0 })), M.map, truck, at(0.37, 1.1315, -0.775, 0.0, 0.22, 0));
+  const map = make(b => mapGeometry().forEach(g => b.add(g, { c: [0.6, 0.6, 0.6], r: 0.72, l: 1, s: 0.35, d: 0 })), M.map, truck, MAP_POSE);
   await breathe();
 
   targets.push({ geometry: cabin.geometry }, { geometry: wheel.geometry, matrix: wheelM }, { geometry: shifter.geometry, matrix: wheelM }, { geometry: map.geometry, matrix: map.matrix.clone() });
-  const gauges = createGauges(ctx, targets, M.gauges); mirrors.meshes.forEach(m => truck.add(m)); await breathe();
+  const gauges = createGauges(ctx, targets, M.gauges), radio = createRadio(ctx, targets, M.radio); mirrors.meshes.forEach(m => truck.add(m)); await breathe();
 
   // ---- sun shadows inside the cab
   for (const m of [cabinShade, ...bodies, wheel, shifter, map]) { ctx.shadows.add(m, { near: false, far: false, cabin: true }); casters.push({ geometry: m.geometry, matrix: m.matrixAutoUpdate ? undefined : m.matrix.clone() }); }
@@ -71,17 +84,12 @@ export async function create(ctx) {
 
   // ---- outside: shadow body (seen by the shadow maps only) and the bed (seen by the rear-view camera only)
   const shadowBody = make(buildShadowBody, outMat, truckExterior); shadowBody.layers.set(31); ctx.shadows.add(shadowBody, { near: true, far: true });
-  const bed = make(buildBed, outMat, truckExterior); bed.layers.set(LAYER.MIRROR_ONLY); ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
+  const bed = make(b => BEHIND.forEach(f => f(b)), outMat, truckExterior); bed.layers.set(LAYER.MIRROR_ONLY); ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
 
   // ---------------------------------------------------------------- per frame
   const q = new THREE.Matrix4(), q3 = new THREE.Matrix3(), sun = new THREE.Vector3(), whip = { x: 0, z: 0, vx: 0, vz: 0 }; let shift = 0, wet = -1, vib = 0, jump = ctx.state.skyJump, stormWet = 0, rainy = false;
   // points on the seat, dash, doors and floor that stand for "how sunny is it in here"
-  const probes = [[-0.4, 1.0, 0.1], [0.4, 1.0, 0.1], [0, 0.85, 0], [-0.4, 1.13, -0.75], [0.4, 1.13, -0.75], [-0.74, 0.9, 0], [0.74, 0.9, 0], [0, 1.2, 0.3], [-0.3, 0.7, -0.4], [0.3, 0.7, -0.4]];
-  const through = (p, d) => { // does the ray from p toward the sun leave through a window?
-    let t = -((p[2] + 0.98) * 0.66 - (p[1] - 1.115) * 0.60) / (d.z * 0.66 - d.y * 0.60); if (t > 0) { const y = p[1] + d.y * t, x = p[0] + d.x * t; if (y > 1.12 && y < 1.75 && Math.abs(x) < 0.72) return 1; }
-    t = (Math.sign(d.x) * 0.74 - p[0]) / d.x; { const y = p[1] + d.y * t, z = p[2] + d.z * t; if (y > 1.11 && y < 1.67 && z > lerp(-0.79, -0.305, (y - 1.1) / 0.58) && z < 0.41) return 1; }
-    if (d.z > 0) { t = (0.69 - p[2]) / d.z; const y = p[1] + d.y * t, x = p[0] + d.x * t; if (y > 1.20 && y < 1.69 && Math.abs(x) < 0.55) return 1; } return 0;
-  };
+  const probes = [[-0.43, 0.95, 0.08], [0.43, 0.95, 0.08], [0, 0.84, -0.15], [-0.4, 1.31, -0.80], [0.4, 1.31, -0.80], [-0.76, 0.95, -0.2], [0.76, 0.95, -0.2], [0, 1.2, 0.20], [-0.3, 0.56, -0.7], [0.3, 0.56, -0.7]];
 
   function update(dt) {
     truck.updateMatrixWorld(true); q.copy(truck.matrixWorld).invert(); C.uTruckInv.value.copy(q); q3.setFromMatrix4(truck.matrixWorld);
@@ -100,14 +108,14 @@ export async function create(ctx) {
     // wheel and shifter
     vib += dt * (18 + car.rpm / 60 * 6.2832 * 0.5); const shake = (0.00012 + 0.00035 * clamp((900 - car.rpm) / 300)) * Math.sin(vib) + car.bump * 0.0006 * Math.sin(vib * 0.37);
     wheel.matrix.copy(wheelM).multiply(q.makeRotationZ(car.steeringWheel)); wheel.matrix.elements[13] += shake;
-    const gear = car.gearName === 'R' ? 0.50 : ctx.state.mode === 'menu' ? 0.66 : 0.24; shift += (gear - shift) * (dt ? 1 - Math.exp(-dt * 9) : 1); shifter.matrix.copy(wheelM).multiply(q.makeRotationZ(shift + shake * 6));
+    const gear = -SHIFT_STEP * (car.gearName === 'R' ? 1 : ctx.state.mode === 'menu' ? 0 : 3); shift += (gear - shift) * (dt ? 1 - Math.exp(-dt * 9) : 1); shifter.matrix.copy(wheelM).multiply(q.makeRotationZ(shift + shake * 6));
     // antenna: a damped rod pushed by the apparent wind and shaken by the road
     const c = Math.cos(car.yaw), s = Math.sin(car.yaw), wx = (st.wind?.[0] ?? 0) - car.vx, wz = (st.wind?.[1] ?? 0) - car.vz, ax = wx * c - wz * s, az = wx * s + wz * c, sp = Math.hypot(ax, az), gust = 1 + (st.gust || 0) * 0.5 * Math.sin(ctx.time * 1.3) * Math.sin(ctx.time * 0.41 + 1);
     const tx = ax * sp * 0.00006 * gust, tz = az * sp * 0.00006 * gust, flutter = sp * 0.04; const steps = 4, h = Math.min(dt, 0.05) / steps;
     for (let i = 0; i < steps; i++) { const tt = ctx.time + i * h; whip.vx += ((tx - whip.x) * 900 - whip.vx * 5 + flutter * Math.sin(tt * 31.0) - car.accel[0] * 0.6) * h; whip.vz += ((tz - whip.z) * 900 - whip.vz * 5 + flutter * Math.sin(tt * 27.3 + 1) + car.accel[1] * 0.8) * h; whip.x += whip.vx * h; whip.z += whip.vz * h; }
     uWhip.value.set(clamp(whip.x, -0.4, 0.4), clamp(whip.z, -0.4, 0.4));
-    gauges.update(dt); mirrors.update(dt, vib); const planes = viewPlanes(ctx.camera, truck); for (const v of views) v.aim(planes);
+    gauges.update(dt); radio.update(dt); mirrors.update(dt, vib); const planes = viewPlanes(ctx.camera, truck); for (const v of views) v.aim(planes);
   }
-  ctx.bus.on('start', () => { wet = -1; gauges.resync(); });
+  ctx.bus.on('start', () => { wet = -1; gauges.resync(); radio.resync(); });
   return { update, mirrors: MIRRORS, prewarm: () => Promise.all([relief, baked]) };
 }

@@ -51,8 +51,8 @@ function sides(B) {
   // lower part of the back pillar, beside the seat
   both(B, facing(grid(12, 10, (u, v, i) => { const y = lerp(0.47, 1.10, v), r = [0.016, 0.004, 0][i] ?? 0; return [lerp(0.850, 0.800, ss(0, 1, u)) + r, y, [0.232, 0.234, 0.238][i] ?? lerp(0.238, 0.345, (i - 2) / 10)]; }), [0, 0.8, -0.3]), PAL.trim);
   // closing pieces: under the corner of the roof, and where window, door and pillar meet
-  both(B, facing(grid(1, 1, (u, v) => [lerp(0.60, 0.7125, u), 1.768, lerp(0.130, 0.345, v)]), [0, 1.2, 0.2]), PAL.recess);
-  both(B, facing(grid(1, 1, (u, v) => [0.7125, lerp(1.655, 1.765, v), lerp(0.150, 0.340, u)]), [0, 1.7, 0.2]), PAL.recess);
+  const under = [[0.600, 1.748], [0.640, 1.743], [0.660, 1.735], [0.680, 1.722], [0.690, 1.708], [0.700, 1.690], [0.708, 1.670], [0.7125, 1.655]]; // a centimetre under the skin, all along
+  for (const [deep, pal] of [[[[0.130, 0], [0.225, 0]], PAL.recess], [[[0.225, 0], [0.290, 0], [0.310, 0.010], [0.322, 0.018]], PAL.trim]]) both(B, facing(grid(under.length - 1, deep.length - 1, (u, v, i, j) => { const [z, d] = deep[j]; return [under[i][0] - d, under[i][1] - d, z]; }), [0, 1.2, 0.2]), pal);
   both(B, facing(grid(1, 3, (u, v) => { const y = lerp(1.110, 1.225, v); return [sideGlassX(y) - 0.006, y, lerp(0.176, 0.262, u)]; }), [0, 1.2, 0.2]), PAL.seal);
   // dark shell behind doors, pillars and kick panels, so no daylight shows through joints
   both(B, facing(grid(16, 6, (u, v) => { const y = lerp(0.44, 1.150, v); return [Math.min(0.872, sideSkinX(y) - 0.04), y, lerp(-1.13, 0.36, u)]; }), [0, 0.8, -0.2]), PAL.recess); // and none falls through: this one casts a shadow
@@ -144,7 +144,7 @@ function anchors(B) {
 
 function rearPanel(B) {
   const W = REAR_WINDOW, trap = (e, r = W.r) => fillet([[-W.half0 - e, W.y0 - e, r], [W.half0 + e, W.y0 - e, r], [W.half1 + e, W.y1 + e, r], [-W.half1 - e, W.y1 + e, r]], { seg: 7, step: 0.08 });
-  const out = [[0.80, 0.46], [0.86, 0.80], [0.855, 1.163], [0.830, 1.344], [0.775, 1.52], [0.722, 1.712]];
+  const out = [[0.80, 0.46], [0.86, 0.80], [0.855, 1.163], [0.815, 1.344], [0.760, 1.52], [0.732, 1.60], [0.719, 1.66], [0.714, 1.685], [0.710, 1.712]]; // ends behind the covers of the pillars, inside the round corner of the cab
   B.add(facing(warp(plate([...out, ...out.map(([x, y]) => [-x, y]).reverse()], [trap(0.004)], { depth: 0.020, bevel: 0.007, seg: 3, max: 0.18 }), (x, y, z) => [x, y, rearZ(y) - z]), [0, 1.2, -1]), PAL.trim);
   const glassZ = y => lerp(W.z0, W.z1, (y - W.y0) / (W.y1 - W.y0));
   // rubber round the pane, standing up a little, and the black print on the glass inside it

@@ -127,6 +127,9 @@ export function subdivide(pos, idx, max) {
   return idx;
 }
 
+/** Smallest distance from the points of one closed outline to the lines of another */
+const between = (a, b) => { let d = Infinity; for (const p of a) for (let i = 0; i < b.length; i++) { const q = b[i], r = b[(i + 1) % b.length], x = r.x - q.x, y = r.y - q.y, t = clamp(((p.x - q.x) * x + (p.y - q.y) * y) / (x * x + y * y || 1)); d = Math.min(d, Math.hypot(p.x - q.x - x * t, p.y - q.y - y * t)); } return d; };
+
 /**
  * Flat plate in the XY plane, front face at z = 0 looking +Z, `depth` thick behind it, bevelled edges and holes.
  * outline / holes: arrays of [x,y]. bulge(x,y) → z offset shapes the front.
@@ -140,6 +143,8 @@ export function plate(outline, holes = [], { depth = 0.01, bevel = 0.0015, seg =
     const a = v[(i + v.length - 1) % v.length], b = v[(i + 1) % v.length]; let e1x = p.x - a.x, e1y = p.y - a.y, e2x = b.x - p.x, e2y = b.y - p.y; const l1 = Math.hypot(e1x, e1y) || 1, l2 = Math.hypot(e2x, e2y) || 1; e1x /= l1; e1y /= l1; e2x /= l2; e2y /= l2;
     let nx = -(e1y + e2y), ny = e1x + e2x; const l = Math.hypot(nx, ny) || 1; nx /= l; ny /= l; const k = Math.min(1.8, 1 / Math.max(0.3, nx * -e1y + ny * e1x)); return new THREE.Vector2(p.x + nx * d * k, p.y + ny * d * k);
   });
+  // where a hole leaves only a narrow rim, the two bevels must not meet: beyond that the front face turns over and covers the hole
+  for (const [i, h] of H.entries()) for (const l of [O, ...H.slice(0, i)]) { const gap = Math.min(between(h, l), between(l, h)); if (bevel > gap * 0.45) bevel = gap * 0.45; }
   const loops = [O, ...H], inner = loops.map(l => inset(l, bevel));
   const tri = THREE.ShapeUtils.triangulateShape(inner[0], inner.slice(1)); const flat = inner.flat(); const pos = []; flat.forEach(p => pos.push(p.x, p.y, 0)); let idx = []; tri.forEach(t => idx.push(...t));
   // bevel and side walls share the front rim vertices so shading rounds over the edge

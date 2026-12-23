@@ -164,8 +164,11 @@ export function createPipeline(ctx) {
   const rw = ctx.quality.mirror ? 1024 : 512, rearRaw = makeRT(rw, rw / 4, { depth: true, stencil: true, samples: 2 }), rear = makeRT(rw, rw / 4, { mips: true });
   rearRaw.depthTexture = new THREE.DepthTexture(rw, rw / 4, THREE.UnsignedInt248Type); rearRaw.depthTexture.format = THREE.DepthStencilFormat; rearRaw.resolveDepthBuffer = true;
   U.tRear.value = rear.texture;
-  // alpha carries 1/distance, so that the door mirrors, which look from elsewhere, can move the picture to where it belongs
-  const flip = new Pass('uniform sampler2D tSrc, tDepth; void main(){ vec2 uv = vec2(1.0 - vUv.x, vUv.y); gl_FragColor = vec4(textureLod(tSrc, uv, 0.0).rgb, 1.666667 - textureLod(tDepth, uv, 0.0).r*1.666633); }', { tSrc: { value: rearRaw.texture }, tDepth: { value: rearRaw.depthTexture } }, { name: 'mirror-flip' });
+  // alpha carries 1/distance, so that the door mirrors, which look from elsewhere, can move the picture to where it belongs. Things are a little wider there, so that their
+  // soft edges go with them. What is far off counts as endlessly far: it would hardly move, and a thin pole, which the depth buffer misses in places, would come apart
+  const flip = new Pass(/* glsl */`uniform sampler2D tSrc, tDepth; void main(){ vec2 uv = vec2(1.0 - vUv.x, vUv.y), p = 1.0/vec2(textureSize(tDepth, 0)); float d = 1.0;
+    for (float i = -2.0; i < 3.0; i++) d = min(d, min(textureLod(tDepth, uv + vec2(p.x*i, 0.0), 0.0).r, textureLod(tDepth, uv + vec2(0.0, p.y*i), 0.0).r));
+    float w = 1.666667 - d*1.666633; gl_FragColor = vec4(textureLod(tSrc, uv, 0.0).rgb, w*smoothstep(0.004, 0.012, w)); }`, { tSrc: { value: rearRaw.texture }, tDepth: { value: rearRaw.depthTexture } }, { name: 'mirror-flip' });
   const rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 30000); rearCam.layers.enable(LAYER.MIRROR_ONLY);
   const post = createPost(ctx), mirrors = [], frustum = new THREE.Frustum(), view = new THREE.Matrix4(); let looked = false;
   // the outside picture behind the cab: after everything solid in the cockpit, before the glass, and only where nothing solid stands

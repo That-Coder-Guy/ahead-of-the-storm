@@ -18,7 +18,7 @@ atmosphere LUT → `sky.render()` (clouds, dome, cloud-shadow map) → irradianc
 - **Hidden area.** `pipeline.occlude(meshes, hood)` takes the opaque parts of the cab. Their front faces give `U.tHidden`, a half-resolution mask that is a few pixels smaller than the cab. At the start of the exterior scene it is stamped into depth, with a cheap fill colour (sky, weather, headlit ground) for drops and mips that look there. The sky is drawn last of the opaque things. New large opaque cab parts should be handed over; glass, thin or moving parts not.
 - `scene.onBeforeRender` is one slot that several modules use: keep the previous function and call it.
 - Every `renderer.render()` into a multisampled target ends in a resolve. Add to an existing scene instead of adding a pass.
-- The rear view is drawn only while a mirror is on screen (`pipeline.mirrorInView()`), at a lower rate than the picture. Meshes whose name starts with `mirror0`, `mirror1`, … are the mirrors.
+- The rear view is drawn only while a mirror is on screen (`pipeline.mirrorInView()`), at a lower rate than the picture. Meshes whose name starts with `mirror0`, `mirror1`, … are the mirrors. Its alpha is 1/depth, widened by two pixels and faded to 0 beyond about 80 m (the `flip` pass), because the door mirrors stand elsewhere than its camera: `follow()` in cockpit-mirror.js walks each ray through it to the first face it meets.
 - Shadow maps are not drawn where the cloud shadow leaves no sun. Whoever samples `shadowMaps()` must multiply by `cloudShadow()`.
 - `Pass` (src/core/pass.js): `opts.vertex` does work that is the same for all pixels once; `Pass.later` takes jobs that draw a texture once and runs them when all programs are ready.
 - **Clouds** (src/sky): `lead.js` finds for bundles of 8×8 rays how far the air is clear, and which tiles rest. In a settled picture a tile is renewed every second frame, and every fourth once it has been in view for a while and the head is still. `temporal.js` moves the rest along. The dither and the subpixel offset advance at the pace of the tiles, or the clouds show hatching.
@@ -73,7 +73,7 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 | H drive | src/core/vehicle.js, src/audio, headlamps in src/core/glsl.js |
 | shared | dims.js, body-lines.js, view.js, cockpit.js, -geo, -palette, -mat (light), -windows, -bake, -view, -detail, -relief, -sheet (canvas prints), -instrument (materials and knobs of A and B): agree before changing |
 
-`node tools/truck-check.mjs` casts rays from the driver's eye at the real parts, compares the angles of 30 edges with the drawings, searches the cab for holes (only faces turned to the eye count, as in the game) and compares the GLSL twins. Run it after moving anything; it exits 1 when something is off.
+`node tools/truck-check.mjs` casts rays from the driver's eye at the real parts, compares the angles of 30 edges with the drawings, searches the cab for holes (only faces turned to the eye count, as in the game), compares the GLSL twins and looks for parts of the cab that stand out through its skin. Run it after moving anything; it exits 1 when something is off.
 
 `node tools/drive-check.mjs` puts the physics on a flat road without a browser and prints acceleration, braking, shifts, steering and roll beside what the real truck does (exits 1 when out of range); `--soak 10 --seeds 4` lets the autopilot drive in every weather, `--hands 3` a person with keys or pad. Run it after touching vehicle.js. The headlamps are four lobes a beam, tables in view.js, sent as `uBeam`/`uLamp`; `uHeadlight` only says how far they are up.
 
@@ -110,7 +110,7 @@ After adding or removing a source file run `node tools/preload.mjs`, which refre
 ## Measuring speed and looks
 All tools use a real GPU, one at a time (a lock file keeps them apart). `--gpu intel` picks another card by name.
 - `node tools/profile.mjs --quality high` GPU and CPU time of every pass; `--draws exterior` of every draw.
-- `node tools/compare.mjs --base <worktree of an older commit>` 18 scenes, old and new and their difference side by side, with figures for tone, detail and flicker. A flagged scene needs a look, it is not always a fault. `python tools/crop.py` enlarges parts.
+- `node tools/compare.mjs --base <worktree of an older commit>` 22 scenes, old and new and their difference side by side, with figures for tone, detail and flicker; `mirror12` … `mirrorNight` put a vehicle so far behind the truck into a door mirror. A flagged scene needs a look, it is not always a fault. `python tools/crop.py` enlarges parts.
 - `node tools/load.mjs` first and repeat visit; `node tools/live.mjs` and `node tools/smoke.mjs` the real game.
 - `node tools/flash-check.mjs` the standing truck at night on an Intel card: no frame may have green patches.
 - Compare two versions of a shader in separate browsers: on Intel the one compiled later in the same process is slower.

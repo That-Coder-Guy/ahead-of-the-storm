@@ -67,6 +67,9 @@ async function look() {
   };
   const holes = [], back = [-0.151, 1.500, -0.114]; let rays = 0; for (const eye of [D.EYE, back]) { E.splice(0, 3, ...eye); sort(); for (let e = -88; e <= 88; e += 0.25) for (let a = -180; a < 180; a += 0.25 / Math.max(0.05, Math.cos(e * RAD))) { rays++; if (!hit(a, e, null, true) && !through(dir(a, e))) holes.push([a, e]); } } // from where he sits, and from where he leans to look over his right shoulder
 
+  // ---- nothing of the cab may stand out through its skin; what is out by less than 35 mm cockpit-shell.js pushes back
+  const { cabin } = await car('shell'); let out = [-1]; for (const t of tris) { if (!['cab', 'door', 'seat', 'dash'].includes(t[9][1]) || t[1] < 1.16 || t[2] < -0.3) continue; const d = cabin(t[0], t[1], t[2]); if (d > out[0]) out = [d, t[9].join(' of '), t[0], t[1], t[2]]; }
+
   // ---- the same surface in GLSL and in JS
   const { renderer: r } = window.__game, twin = (code, args, js, N = 128) => {
     const rt = new three.WebGLRenderTarget(N, N, { type: three.FloatType }), out = new Float32Array(N * N * 4), scene = new three.Scene(), m = new three.ShaderMaterial({ vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: `${code}\nvoid main(){ vec2 g = gl_FragCoord.xy/${N}.0; gl_FragColor = ${args}; }` }), q = new three.Mesh(new three.PlaneGeometry(2, 2), m); q.frustumCulled = false; scene.add(q);
@@ -74,7 +77,7 @@ async function look() {
   };
   const glsl = { windshield: twin(glass.WINDSHIELD_GLSL, 'vec4(windshieldPos(g), 1.0)', (u, v) => D.windshieldPoint(u, v)), hood: twin(L.HOOD_GLSL, 'vec4(hoodTop(vec2(mix(-0.70, 0.70, g.x), mix(-2.20, -1.25, g.y))), 0.0, 0.0, 1.0)', (u, v) => [L.hoodY(-0.70 + 1.4 * u, -2.20 + 0.95 * v)]) };
   const count = {}; for (const t of tris) count[t[9][1]] = (count[t[9][1]] || 0) + 1;
-  return { rows, holes, rays, glsl, count };
+  return { rows, holes, rays, glsl, count, out };
 }
 
 const args = parseArgs(), { server, port } = await startServer(0), b = await launch(), { page, errors } = await openGame(b, port, 'tod=14&storm=8&q=medium');
@@ -82,6 +85,7 @@ const R = await page.evaluate(`(${look})()`), fmt = v => [v].flat().map(x => (x 
 console.log(pad('', 68) + pad('spec', 24) + pad('model', 24) + 'difference');
 for (const r of R.rows) { const s = [r.spec].flat(), m = [r.model].flat(), d = m.map((x, i) => (x === null ? NaN : x - s[i])), off = d.some(x => !(Math.abs(x) <= r.limit)); if (off) bad++; console.log(pad(r.what, 68) + pad(fmt(s), 24) + pad(fmt(m), 24) + pad(d.map(x => (x >= 0 ? '+' : '') + x.toFixed(2)).join(' / '), 26) + (off ? 'OFF  ' : '') + r.note); }
 console.log(`\nholes in the cab: ${R.holes.length} of ${R.rays} directions${R.holes.length ? ', e.g. ' + R.holes.filter((_, i) => i % Math.ceil(R.holes.length / 12) === 0).map(([a, e]) => `${a.toFixed(1)},${e.toFixed(1)}`).join('  ') : ''}`);
+console.log(`farthest out of the cab's skin: ${(R.out[0] * 1000).toFixed(1)} mm (limit 34), ${R.out[1]} at ${R.out.slice(2).map(x => x.toFixed(3)).join(', ')}`); if (!(R.out[0] < 0.034)) bad++;
 console.log(`GLSL against JS, worst: windshield ${R.glsl.windshield.toFixed(4)} mm (limit 0.1), hood ${R.glsl.hood.toFixed(1)} mm (a fit; limit 15)`); if (R.holes.length || R.glsl.windshield > 0.1 || R.glsl.hood > 15) bad++;
 console.log('triangles: ' + Object.entries(R.count).map(([k, n]) => `${k} ${(n / 1000).toFixed(1)}k`).join(', '));
 if (errors.length) { console.log(errors.join('\n')); bad++; } if (args.json) fs.writeFileSync(args.json, JSON.stringify(R, null, 1));

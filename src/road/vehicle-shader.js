@@ -129,8 +129,9 @@ attribute vec4 iPos, iDir, iCol; varying vec2 vQ; varying vec3 vC;  /* xyz, lens
 void main(){
   vec3 toCam = uCamPos - iPos.xyz; float d = length(toCam); toCam /= d; vec3 c = iPos.xyz + toCam*min(0.35, d*0.3);
   float az = acos(clamp(dot(normalize(toCam.xz + 1e-6), iDir.xz), -1.0, 1.0)), I = az > 1.5 ? 0.0 : mix(cos(az), exp(-az*az*3.0), iDir.y);
-  float px = 2.0/(projectionMatrix[1][1]*uRes.y), tau = precipTau(uCamPos, iPos.xyz) + d*uHaze.y, sg = max(iPos.w*0.55/d, 0.95*px), k = exp(-tau);
-  if (iDir.w > 0.5) { sg = 0.012 + 0.05*(1.0 - k); k *= (1.0 - exp(-tau*1.6))*0.55; }      /* light scattered on the way by rain and haze */
+  float px = 2.0/(projectionMatrix[1][1]*uRes.y), tau = precipTau(uCamPos, iPos.xyz) + d*uHaze.y, sg = max(iPos.w*0.55/d, (uMirror > 0.5 ? 0.6 : 0.95)*px), k = exp(-tau);
+  if (iDir.w > 0.5) { if (uMirror > 0.5) I = 0.0;   /* the door mirrors move the rear picture by its distances, which a glow has none of: it must not reach far past the body */
+     sg = 0.012 + 0.05*(1.0 - k); k *= (1.0 - exp(-tau*1.6))*0.55; }      /* light scattered on the way by rain and haze */
   vC = min(iCol.rgb*I*k/(d*d*2.0*PI*sg*sg), vec3(900.0)); vQ = position.xy*3.0;
   vec3 rt = normalize(cross(vec3(0., 1., 0.), toCam)), up = cross(toCam, rt);
   gl_Position = projectionMatrix*(viewMatrix*vec4(c + (rt*vQ.x + up*vQ.y)*sg*d, 1.0));

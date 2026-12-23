@@ -52,7 +52,8 @@ function buildSides(B, s) {
   // the band around the arch with its flare, and the lip turned in
   B.add(uv(even(facing(grid(arch.length - 1, NEAR.length - 1, (u, v, i, j) => { const z = arch[i][0] + archOut[i][0] * NEAR[j], y = arch[i][1] + archOut[i][1] * NEAR[j]; return [s * bedSkin(z, y), y, z]; }), [s * 5, 0.7, 1.78]), arch.length - 1, NEAR.length - 1), archGap), PAL.paint);
   const LIP = [[0, 0], [0.0025, 0.0022], [0.006, 0.0038], [0.011, 0.0042], [0.024, 0.0036]];
-  B.add(uv(facing(grid(arch.length - 1, LIP.length - 1, (u, v, i, j) => { const [z, y] = arch[i]; return [s * (bedSkin(z, y) - LIP[j][0]), y - archOut[i][1] * LIP[j][1], z - archOut[i][0] * LIP[j][1]]; }), [s * 1.2, 0.55, 1.78]), () => 0.004), PAL.paint);
+  const lip = (from, to) => even(facing(grid(arch.length - 1, to - from, (u, v, i, j) => { const [z, y] = arch[i], [o, h] = LIP[j + from]; return [s * (bedSkin(z, y) - o), y - archOut[i][1] * h, z - archOut[i][0] * h]; }), [s * 1.2, 0.55, 1.78]), arch.length - 1, to - from);
+  B.add(uv(lip(0, 3), () => 0.004), PAL.paint); B.add(lip(3, 4), PAL.well); // the flange behind the edge has never seen a sponge
 }
 
 /** A panel lying on the rear corner, with round corners and an edge that rolls under: the lamp, and the rubber it sits in. uv = metres out from the gate, height */
@@ -107,7 +108,7 @@ function buildBumper(B, L) {
 function buildLamps(B, L) {
   for (const s of [-1, 1]) { B.add(cornerPatch(s, 0.0035, 0.0010), PAL.seal); L.add(cornerPatch(s, 0, 0.0034), { ...PAL.tailLamp, s: s < 0 ? 1 : 2 }); }
   // on the back edge of the roof: the high stop lamp with a cargo lamp either side
-  const M = at(0, 1.7475, cabBackZ(1.7475) + 0.004, -0.16); B.add(plate(roundRect(0.332, 0.058, 0.014), [roundRect(0.310, 0.038, 0.006)], { depth: 0.034, bevel: 0.006 }), PAL.recess, M.clone().multiply(at(0, 0, 0.018)));
+  const M = at(0, 1.7475, cabBackZ(1.7475) + 0.004, -0.16); B.add(plate(roundRect(0.332, 0.058, 0.014), [roundRect(0.310, 0.038, 0.006)], { depth: 0.034, bevel: 0.004 }), PAL.recess, M.clone().multiply(at(0, 0, 0.018)));
   for (const [w, x, s, c] of [[0.166, 0, 3, PAL.tailLamp], [0.069, -0.1195, 4, PAL.parkLens], [0.069, 0.1195, 4, PAL.parkLens]]) L.add(roundBox(w, 0.0375, 0.012, 0.0035, { n: [4, 2, 1] }), { ...c, s }, M.clone().multiply(at(x, 0, 0.0085)));
 }
 /** Fuel door, on the left alone: a flush disc in a thin dark gap, a finger notch in its rear edge */
@@ -209,7 +210,8 @@ const SKIN = /* glsl */`${OPEN}
     float d = vUv.x + (n2 - 0.5)*0.007 + (n - 0.5)*0.005, ru = 1.0 - smoothstep(reach*0.35, reach, d), halo = 1.0 - smoothstep(reach, reach*2.2 + 0.002, d);
     s.albedo = mix(s.albedo*mix(1.0, 0.72, halo), mix(vec3(0.150, 0.052, 0.020), vec3(0.060, 0.026, 0.014), n), ru); s.roughness = mix(s.roughness, 0.9, max(ru, 0.5*halo)); gCoat *= 1.0 - max(ru, 0.4*halo);
     float low = (1.0 - smoothstep(0.40, 0.70, vT.y))*(0.75 + 0.5*big)*(1.0 - 0.6*uWetBody)*smoothstep(0.35, 1.30, vT.z); s.albedo = mix(s.albedo, vec3(0.20, 0.165, 0.12), low*0.22); s.roughness = mix(s.roughness, 0.7, low*0.6); gCoat *= 1.0 - low*0.5;
-    s.ao *= mix(1.0, smoothstep(0.60, 0.80, vT.y), 0.75*smoothstep(2.90, 2.95, vT.z)*step(abs(vT.x), 0.82)*step(0.8, tn.z)); }     /* the bumper hides the road from the foot of the gate */
+    s.ao *= mix(1.0, smoothstep(0.60, 0.80, vT.y), 0.75*smoothstep(2.90, 2.95, vT.z)*step(abs(vT.x), 0.82)*step(0.8, tn.z));     /* the bumper hides the road from the foot of the gate */
+    float gap = step(2.80, vT.z)*max(smoothstep(0.4, 0.8, abs(tn.x))*step(abs(abs(vT.x) - 0.803), 0.012), smoothstep(0.15, 0.55, tn.y)*step(abs(vT.x), 0.82)*step(abs(vT.y - 0.695), 0.012)); s.ao *= 1.0 - 0.9*gap; gCoat *= 1.0 - gap; gSun *= 1.0 - gap; }  /* the walls of the gaps round the gate see no more than the wall across */
   else if (vT.z > 2.925 && vT.y < 0.645 && vCol.r < 0.03) { /* the bumper has been stepped on and backed into: rust where the paint went */
     float top = smoothstep(0.7, 0.9, tn.y); vec2 q = top > 0.5 ? vT.xz : vec2(vT.x, vT.y + vT.z*0.5); float n = texture2D(tNoise, q*6.0).r, n2 = texture2D(tNoise, q*27.0 + 0.4).r, n3 = texture2D(tNoise, q*1.3 + 0.37).r;
     float edge = smoothstep(0.622, 0.632, vT.y)*smoothstep(3.096, 3.104, vT.z)*(1.0 - top) + (1.0 - smoothstep(0.466, 0.476, vT.y)), ch = smoothstep(0.66, 0.70, n*0.40 + n2*0.24 + n3*0.36 + 0.07*edge);
@@ -277,7 +279,7 @@ export function createTail(ctx) {
   // the inside of the bed as the mirrors know it, without its simple outer skin, trimmed to the round corners
   buildBed(inner); inner.parts = inner.parts.filter(p => p[1] !== PAL.paint);
   for (const [g] of inner.parts) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i += 3) { const z = p[i + 2] = Math.min(p[i + 2], 2.886); if (z < 2.78 || p[i + 1] < 1.17 || Math.abs(p[i]) < INNER) continue; let lo = 0, hi = 0.2; for (let k = 0; k < 18; k++) { const m = (lo + hi) / 2; if (corner(m, 1.211)[2] > z) lo = m; else hi = m; } p[i] = Math.sign(p[i]) * Math.min(Math.abs(p[i]), Math.max(corner(lo, 1.211)[0] - 0.004, INNER)); } }
-  mesh(body, skinMat); mesh(lens, lensMat); mesh(under, underMat); mesh(inner, outside({ surface: 'if (vT.y < 0.748 && abs(tn.z) < 0.1 && abs(vT.z - 1.765) < 0.447) { float d = max(0.090 - (0.447 - abs(vT.z - 1.765)), 0.0); if (abs(vT.x) > 0.7175 - sqrt(0.00819 - d*d)) discard; }' }));   // the floor runs on through the wheel houses, where one would see it from outside
+  mesh(body, skinMat); mesh(lens, lensMat); mesh(under, underMat); mesh(inner, outside({ surface: 'if (vT.y < 0.748 && abs(tn.z) < 0.1 && abs(vT.z - 1.765) < 0.434) { float d = max(0.090 - (0.447 - abs(vT.z - 1.765)), 0.0); if (abs(vT.x) > 0.7175 - sqrt(0.00819 - d*d)) discard; }' }));   // the floor runs on through the wheel houses, where one would see it from outside
 
   // the wheels stand on the road, which leans the other way under the body
   const road = new THREE.Group(), right = new Builder(), left = new Builder(), rolling = wheelMat(uSpin, WHEELS.hubY); road.rotation.x = RAKE; group.add(road);

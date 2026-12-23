@@ -55,12 +55,13 @@ export function buildBed(D) {
   // gate and bulkhead: seven upright pressed panels each
   const pressed = (pitch, w, y0, y1, d) => (x, y) => { let k = 0; for (let c = -3; c <= 3; c++) k = Math.max(k, ss(w / 2 + 0.012, w / 2 - 0.006, Math.abs(x - c * pitch))); return d * k * ss(y0 - 0.010, y0 + 0.010, y) * (1 - ss(y1 - 0.010, y1 + 0.010, y)); };
   const gate = pressed(0.215, 0.138, 0.765, 1.151, 0.008), head = pressed(0.211, 0.150, 0.774, 1.120, 0.005);
-  D.add(facing(grid(130, 36, (u, v) => { const x = lerp(-X, X, u), y = lerp(F, R - 0.006, v); return [x, y, z1 + gate(x, y) * (y < 0.973 ? 1.6 : 1)]; }), [0, 1.1, 0]), PAL.bed);
-  D.add(facing(grid(130, 30, (u, v) => { const x = lerp(-X, X, u), y = lerp(F, R, v); return [x, y, z0 - head(x, y)]; }), [0, 1.1, 2]), PAL.bed);
-  D.add(roundBox(1.60, 0.480, 0.072, 0.012, { n: [8, 3, 1], seg: 4 }), PAL.paint, at(0, R - 0.246, z1 + 0.046));
+  const W = X + 0.013; // as far as the walls go, or daylight shows in the corners
+  D.add(facing(grid(130, 36, (u, v) => { const x = lerp(-W, W, u), y = lerp(F, R - 0.006, v); return [x, y, z1 + gate(x, y) * (y < 0.973 ? 1.6 : 1)]; }), [0, 1.1, 0]), PAL.bed);
+  D.add(facing(grid(130, 30, (u, v) => { const x = lerp(-W, W, u), y = lerp(F, R, v); return [x, y, z0 - head(x, y)]; }), [0, 1.1, 2]), PAL.bed);
+  D.add(roundBox(1.60, 0.480, 0.062, 0.012, { n: [8, 3, 1], seg: 4 }), PAL.paint, at(0, R - 0.246, z1 + 0.051));
   for (const [x, y] of [[0, 1.041], [-0.036, 1.104], [0.036, 1.104]]) D.add(lathe([[0, 0], [0.008, 0], [0.008, 0.003], [0.004, 0.005], [0, 0.005]], 10), PAL.seal, at(x, y, z1 - 0.001, 0, Math.PI));
   // floor: fifteen flat-topped beads, each with two real flanks so its edges stay straight
-  const pitch = 0.1089, rib = [-X - 0.01]; for (let i = -7; i <= 7; i++) for (const o of [-0.029, -0.026, -0.021, 0.021, 0.026, 0.029]) rib.push(i * pitch + o); rib.push(X + 0.01); rib.sort((a, b) => a - b);
+  const pitch = 0.1089, rib = [-W]; for (let i = -7; i <= 7; i++) for (const o of [-0.029, -0.026, -0.021, 0.021, 0.026, 0.029]) rib.push(i * pitch + o); rib.push(W); rib.sort((a, b) => a - b);
   const top = x => { const q = Math.abs(x - Math.round(x / pitch) * pitch); return 0.011 * (1 - ss(0.021, 0.029, q)); }, vz = [0, 0.012, 0.03, ...Array.from({ length: 13 }, (_, i) => 0.06 + i * 0.90 / 12), 0.978, 0.988, 1], ends = v => ss(0.005, 0.03, v) * (1 - ss(0.975, 0.99, v));
   D.add(facing(grid(rib.length - 1, vz.length - 1, (u, v) => [u, F + top(u) * ends(v), lerp(z0 - 0.012, z1 + 0.012, v)], { us: rib, vs: vz }), [0, 5, 1.7]), PAL.bed);
 }

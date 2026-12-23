@@ -69,7 +69,7 @@ export function createCabLight() {
 const CABIN_VERT = /* glsl */`
 attribute vec4 aCol, aMat;
 #ifndef DEPTH_ONLY
-varying vec4 vCol, vMat; varying vec3 vE, vD, vT; varying float vOpen, vCloud; varying vec3 vB; centroid varying vec3 vNc;
+varying vec4 vCol, vMat; varying vec3 vT, vB; varying float vCloud; centroid varying vec3 vE, vD, vNc; centroid varying float vOpen;
 ${PARS}
 attribute vec4 aW0, aW1;
 #endif`;
@@ -84,7 +84,7 @@ const CABIN_VWORLD = /* glsl */`
 // Reflections: which window does the mirror ray leave through? Everything else is dim interior.
 const CABIN_AMBIENT = /* glsl */`
 ${PARS}
-varying vec3 vE, vD, vT, vB; varying float vOpen, vCloud;
+varying vec3 vT, vB; varying float vCloud; centroid varying vec3 vE, vD; centroid varying float vOpen;   /* centroid: on slivers thinner than a pixel the light would shoot far past its values at the corners and leave white specks */
 vec3 gN0; float gSpec = 1.0;   /* unperturbed normal, a share of the reflections; set in the surface hook */
 ${WINDOW_MASK_GLSL}
 vec3 ambientDiffuse(vec3 P, vec3 N){
@@ -209,7 +209,8 @@ export function createBodyMaterial(extra = {}) {
       #ifndef PAINT_ONLY
       if (layer < 3.5) { float r4 = pow4(rough); cav = detailNormal(vLocal, no, layer, vMat.w, r4); rough = sqrt(sqrt(r4)); }
       #endif
-      vec3 base = vCol.rgb; float inBed = step(${g(BED.z0 - 0.01)}, vT.z)*step(vT.z, ${g(BED.z1 + 0.012)})*step(abs(vT.x), ${g(BED.x + 0.012)})*step(vT.y, ${g(BED.rim)})*step(${g(BED.floor - 0.03)}, vT.y);
+      /* the limits lie clear of every face: on a face that is exactly at one, rounding would decide triangle by triangle */
+      vec3 base = vCol.rgb; float inBed = step(${g(BED.z0 - 0.025)}, vT.z)*step(vT.z, ${g(BED.z1 + 0.018)})*step(abs(vT.x), ${g(BED.x + 0.030)})*step(vT.y, ${g(BED.rim - 0.003)})*step(${g(BED.floor - 0.03)}, vT.y);
       if (paint > 0.5 && vMat.y < 0.5) {
         /* sun-tired clear coat on top panels: chalkier, paler; orange peel; washed-off dust film; bug specks */
         float up = sat(no.y); float tired = up*up*smoothstep(0.30, 0.80, big*0.85 + mid*0.15)*(1.0 - scuffed);

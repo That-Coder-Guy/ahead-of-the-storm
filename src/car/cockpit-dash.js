@@ -121,9 +121,11 @@ export function buildDash(B) {
   pad(B); face(B); fittings(B); recess(B);
 }
 
-/** Road map folded to one panel, slightly sprung open, lying on the pad. uv spans the printed sheet. It has a texture of its own (drawMap). */
-export const MAP_POSE = at(MAP.x, padY(MAP.z) + 0.0015, MAP.z, -Math.atan(0.17), MAP.turn);
+/** Road map folded to one panel, lying on the pad: a closed packet with its top fold sprung open a little. The eye is barely above the pad, so loose sheets on
+    top of each other would show as stripes. uv spans the printed sheet. It has a texture of its own (drawMap). */
+export const MAP_POSE = at(MAP.x, padY(MAP.z) + 0.001, MAP.z, -Math.atan(0.17), MAP.turn);
 export function mapGeometry() {
-  const fold = (k, lift) => grid(18, 14, (u, v) => { const x = (u - 0.5) * MAP.w, y = (v - 0.5) * MAP.h, open = (1 - v) * (1 - v); return [x + 0.0008 * k, 0.0011 * k + lift * open * 0.017 + 0.0012 * Math.sin(u * 6 + k * 2) * (1 - v), -y + 0.0006 * k]; });
-  return [fold(0, 0), fold(1, 0.42), fold(2, 0.75), fold(3, 1)];
+  const wave = (u, v) => 0.0045 + 0.0012 * Math.sin(u * 6) * (1 - v), P = (u, v, y) => [(u - 0.5) * MAP.w, y, (0.5 - v) * MAP.h], sheet = lift => grid(18, 14, (u, v) => P(u, v, wave(u, v) + lift * (1 - v) * (1 - v)));
+  const edge = (u0, v0, u1, v1) => grid(18, 1, (t, k) => { const u = lerp(u0, u1, t), v = lerp(v0, v1, t); return P(u, v, wave(u, v) * k); });
+  return [sheet(0), sheet(0.006), edge(0, 0, 1, 0), edge(1, 0, 1, 1), edge(1, 1, 0, 1), edge(0, 1, 0, 0)];
 }

@@ -1,8 +1,9 @@
 // Inner door panels: one moulding with armrest, latch, window crank, speaker, map pocket and reflector. The right door mirrors the left.
 import { grid, facing, fillet, roundRect, plate, roundBox, tube, lathe, loft, at, lerp, clamp, ss, circle } from './cockpit-geo.js';
+import { BELT } from '../core/dims.js';
 import { PAL } from './cockpit-palette.js';
 
-const Z0 = -0.965, Z1 = 0.222;
+const Z0 = -0.965, Z1 = 0.222, sill = z => lerp(BELT.y0, BELT.y1, (z - BELT.z0) / (BELT.z1 - BELT.z0));
 /** Face of the panel, |x| by height */
 const PROFILE = fillet([[0.874, 1.150], [0.852, 1.156, 0.004], [0.832, 1.148, 0.014], [0.824, 1.00], [0.830, 0.76, 0.05], [0.826, 0.47]], { closed: false, seg: 6, step: 0.03 });
 const faceX = y => { for (let i = 1; i < PROFILE.length; i++) if (PROFILE[i][1] <= y && i > 8) { const [a, b] = [PROFILE[i - 1], PROFILE[i]]; return lerp(a[0], b[0], clamp((y - a[1]) / (b[1] - a[1]))); } return 0.826; };
@@ -13,7 +14,7 @@ export function buildDoors(B) {
   // parts are drawn as on paper: x forward along the door, y up, z out of the panel toward the driver
   const L = (z, y, out, rx = 0, rz = 0) => at(-faceX(y) + out, y, z, rx, Math.PI / 2, rz), put = (g, m, ...p) => { const M = L(...p); B.add(g, m, M); B.add(g, m, at(0, 0, 0, 0, 0, 0, [-1, 1, 1]).multiply(M)); };
   both(facing(grid(48, PROFILE.length - 1, (u, v, i, j) => { const z = lerp(Z0, Z1, u), [x, y] = PROFILE[j], e = 0.012 * (ss(0.985, 1, u) + 1 - ss(0, 0.015, u)); return [x + e, y - e * 0.5, z]; }), [0, 1.3, 0]), PAL.trim);
-  both(facing(grid(30, 1, (u, v) => [lerp(0.858, 0.884, v), 1.1575, lerp(-0.80, Z1 - 0.03, u)]), [0, 3, 0]), PAL.seal); // felt wipe along the glass
+  both(facing(grid(30, 1, (u, v) => { const z = lerp(-0.94, Z1 - 0.004, u); return [lerp(0.850, 0.886, v), lerp(1.1555, Math.max(1.1575, sill(z) + 0.006), v), z]; }), [0, 3, 0]), PAL.seal); // felt wipe along the glass: it rises to the seal, or daylight shows between the two
   // armrest: one long sausage, thick at the back, with a pull hollow behind its front end
   put(loft(Array.from({ length: 25 }, (_, i) => { const t = i / 24, x = lerp(-0.13, 0.40, t), k = Math.pow(Math.sin(Math.PI * clamp(0.04 + t * 0.92)), 0.38), y = 0.012 * t; return circle(1, 20).map(([a, b]) => { const w = Math.sign(a) * Math.pow(Math.abs(a), 0.8), h = Math.sign(b) * Math.pow(Math.abs(b), 0.8); return [x, y + h * 0.045 * k, w * 0.064 * k * (1 - 0.25 * t)]; }); }), { caps: true }), PAL.trim, 0, 0.978, 0);
   // latch: a leaning egg-shaped bezel round a hollow, black handle standing in it

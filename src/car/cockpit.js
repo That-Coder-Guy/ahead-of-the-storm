@@ -26,7 +26,7 @@ import { drawMap } from './cockpit-panel-print.js';
 /** What the truck is made of. Each entry is a function that adds parts to a Builder, in truck space; the column's are in the space of the wheel. */
 const CABIN = [buildDash, buildCab, buildDoors, buildSeat], COLUMN = [buildColumn]; // cab, seen from inside
 const BODY = [buildHood, buildSkins];                                               // painted outside, seen through the glass
-const BEHIND = [buildBed];                                                          // seen in the mirrors only
+const BEHIND = [buildBed];                                                          // in the outside picture: seen in the mirrors and through the rear window
 const NO_SHADE = ['headliner', 'visor', 'seal', 'gap', 'print', 'recessRim', 'faceplate']; // materials of parts the sun need not know: small, or covered by the roof skin anyway
 
 const WHIP = ANTENNA.length + 0.020;                    // tip of the antenna above its foot
@@ -82,9 +82,9 @@ export async function create(ctx) {
   if (cull) { const e = new THREE.Vector3(...EYE).applyMatrix4(wheelM.clone().invert()), r = Math.hypot(e.x, e.y); wheelSeen.geometry.setIndex(new THREE.BufferAttribute(facingOnly(wheel.geometry, Array.from({ length: 48 }, (_, i) => [Math.cos(i / 48 * 2 * Math.PI) * r, Math.sin(i / 48 * 2 * Math.PI) * r, e.z]), [0.33, 0.33, 0.26]), 1)); }
   views.forEach((v, i) => ctx.pipeline.occlude(v.meshes, i > 0)); // the cabin, then the truck's body
 
-  // ---- outside: shadow body (seen by the shadow maps only) and the bed (seen by the rear-view camera only)
+  // ---- outside: shadow body (seen by the shadow maps only) and the bed (in the mirrors, and past the rear window when he looks over his shoulder; ahead it is culled)
   const shadowBody = make(buildShadowBody, outMat, truckExterior); shadowBody.layers.set(31); ctx.shadows.add(shadowBody, { near: true, far: true });
-  const bed = make(b => BEHIND.forEach(f => f(b)), outMat, truckExterior); bed.layers.set(LAYER.MIRROR_ONLY); ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
+  const bed = make(b => BEHIND.forEach(f => f(b)), outMat, truckExterior); bed.geometry.computeBoundingSphere(); bed.frustumCulled = true; ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
 
   // ---------------------------------------------------------------- per frame
   const q = new THREE.Matrix4(), q3 = new THREE.Matrix3(), sun = new THREE.Vector3(), whip = { x: 0, z: 0, vx: 0, vz: 0 }; let shift = 0, wet = -1, vib = 0, jump = ctx.state.skyJump, stormWet = 0, rainy = false;

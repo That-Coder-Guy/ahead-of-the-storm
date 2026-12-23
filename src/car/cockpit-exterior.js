@@ -19,16 +19,17 @@ export function buildSkins(X) {
 
 /** Casts the truck's shadow on road, grass and rain. The wheels stand on the road, not on the body, which leans over them. */
 export function buildShadowBody(S) {
-  const side = [[-2.440, 0.455], [BODY.nose, 0.60], [-2.366, 0.70], ...HOOD_PROFILE.filter((_, i) => i % 2 === 0).map(([z, y]) => [z, y - 0.01]), [-1.10, 1.200], [0.372, 1.163], [0.374, 0.72], [2.952, 0.72], [2.95, 0.60], [2.858, 0.452], ...ARCH_REAR.slice().reverse(), ...ARCH_FRONT.slice().reverse(), [-2.002, 0.314], [-2.317, 0.326]];
+  // the rear arch stops under the floor of the bed: its crown lies above it, and an outline that crosses itself throws scales of shadow over the floor
+  const side = [[-2.440, 0.455], [BODY.nose, 0.60], [-2.366, 0.70], ...HOOD_PROFILE.filter((_, i) => i % 2 === 0).map(([z, y]) => [z, y - 0.01]), [-1.10, 1.200], [0.372, 1.163], [0.374, 0.72], [2.952, 0.72], [2.95, 0.60], [2.858, 0.452], ...ARCH_REAR.filter(([, y]) => y < 0.70).reverse(), ...ARCH_FRONT.slice().reverse(), [-2.002, 0.314], [-2.317, 0.326]];
   S.add(plate(side.map(([z, y]) => [-z, y]), [], { depth: 1.86, bevel: 0.06, seg: 2, max: 9, back: true }), PAL.paint, at(0.93, 0, 0, 0, Math.PI / 2));
   S.add(roundBox(1.38, 0.05, 0.80, 0.02, { n: 2 }), PAL.paint, at(0, 1.755, -0.08));
   for (const s of [-1, 1]) {
     S.add(tube([[s * 0.86, 1.18, -0.93], [s * 0.70, 1.74, -0.42]], 0.045, { n: 4, m: 6 }), PAL.paint);
     S.add(roundBox(0.05, 0.60, 0.17, 0.02, { n: 2, deform: p => [p[0] + s * (0.80 - p[1] * 0.33), p[1] + 1.45, p[2] + 0.27 - p[1] * 0.09] }), PAL.paint);
     S.add(roundBox(0.227, 0.152, 0.13, 0.04, { n: 1 }), PAL.mirrorShell, at(s * SIDE_MIRROR.x, SIDE_MIRROR.y, SIDE_MIRROR.z - 0.06, 0, -s * 0.2)); S.add(roundBox(0.14, 0.08, 0.07, 0.02, { n: 1 }), PAL.mirrorShell, at(s * 0.935, 1.205, -0.775));
-    S.add(roundBox(0.14, 0.50, BODY.tail - BED.outerFront, 0.03, { n: 1 }), PAL.paint, at(s * 0.895, BED.rim - 0.25, (BODY.tail + BED.outerFront) / 2));
+    S.add(roundBox(0.14, 0.50, BODY.tail - BED.outerFront, 0.03, { n: 1 }), PAL.paint, at(s * 0.895, BED.rim - 0.262, (BODY.tail + BED.outerFront) / 2));
     for (const [z, t] of [[AXLES.front, WHEELS.trackF], [AXLES.rear, WHEELS.trackR]]) S.add(lathe([[0, -0.115], [0.29, -0.115], [0.355, -0.09], [WHEELS.rDrawn, 0], [0.355, 0.09], [0.29, 0.115], [0, 0.115]], 28), PAL.tyre, at(s * t, WHEELS.hubY - z * RAKE, z, 0, Math.PI / 2));
   }
-  S.add(roundBox(1.62, 0.50, 0.08, 0.02, { n: 1 }), PAL.paint, at(0, BED.rim - 0.25, 2.93)); S.add(roundBox(1.78, 0.17, 0.17, 0.02, { n: 1 }), PAL.bumper, at(0, 0.55, 3.02));
+  S.add(roundBox(1.62, 0.50, 0.08, 0.02, { n: 1 }), PAL.paint, at(0, BED.rim - 0.262, 2.93)); S.add(roundBox(1.78, 0.17, 0.17, 0.02, { n: 1 }), PAL.bumper, at(0, 0.55, 3.02));
   S.add(roundBox(1.56, 0.12, 0.04, 0.01, { n: 1 }), PAL.paint, at(0, 1.23, 0.355)); S.add(roundBox(1.36, 0.08, 0.05, 0.02, { n: 1 }), PAL.paint, at(0, 1.725, 0.31));
 }

@@ -1,14 +1,18 @@
 // The front of the truck as the driver sees it: hood, fenders, cowl, door mirrors, antenna. The lines come from core/body-lines.js.
-import { ANTENNA, windshieldPoint } from '../core/dims.js';
+import { Vector3 } from 'three';
+import { ANTENNA, sideSkinX, windshieldPoint } from '../core/dims.js';
 import { hoodY, hoodLipZ, hoodRearZ, gapY, gapX } from '../core/body-lines.js';
 import { grid, facing, fillet, roundRect, roundBox, tube, lathe, loft, at, lerp, clamp, ss } from './cockpit-geo.js';
 import { PAL } from './cockpit-palette.js';
-import { MIRRORS } from './cockpit-mirror.js';
+import { MIRRORS, mirrorOutline } from './cockpit-mirror.js';
 
-/** The hood with its two creases: between them the skin stands 9 mm prouder, over a ramp 33 mm wide. They fade out before both ends. */
+/** The hood with its two creases: between them the skin stands 9 mm prouder. A crisp inner line, a ramp 33 mm wide outside it, which starts behind in the
+    dent of a thumb and fades out before the nose. */
+const crease = z => lerp(0.49, 0.53, clamp((z + 2.23) / 0.96));
 export function hoodSkin(x, z) {
-  const a = Math.abs(x), c = lerp(0.49, 0.53, clamp((z + 2.23) / 0.96)), step = ss(c, c + 0.033, a) * ss(-2.23, -2.05, z) * ss(-1.24, -1.30, z);
-  return hoodY(x, z) - 0.009 * step * (1 - clamp((a - c) / (0.83 - c)) ** 2);
+  const a = Math.abs(x) - crease(z), b = -1.262 - z; if (a <= 0 || b <= 0) return hoodY(x, z);
+  const R = 0.055, d = R - Math.hypot(Math.max(R - a, 0), Math.max(R - b, 0)), wide = lerp(0.13, 0.31, ss(0, 0.45, b)); // metres inside the lower field, whose rear corner is round
+  return hoodY(x, z) - 0.0095 * ss(-0.004, 0.034, d) * ss(-2.25, -2.02, z) * (1 - ss(0.02, wide, a));
 }
 
 export function buildHood(X) {
@@ -17,14 +21,18 @@ export function buildHood(X) {
 
 function hood(X) {
   // the rim rolls under on all four sides so the shut lines read as real gaps; rows crowd together where the nose turns down
-  const nx = 72, e = 4, vs = [0, 0.003, 0.007, 0.012, 0.03, 0.06, ...Array.from({ length: 26 }, (_, i) => 0.10 + i * 0.030), 0.875, 0.90, 0.92, 0.94, 0.955, 0.967, 0.978, 0.986, 0.992, 0.997, 1], nz = vs.length - 1;
+  const e = 4, half = [...Array.from({ length: 14 }, (_, i) => i / 14 * 0.60), 0.605, 0.612, 0.618, 0.624, 0.630, 0.637, 0.645, 0.655, 0.668, 0.69, 0.72, 0.76, 0.80, 0.84, 0.88, 0.91, 0.94, 0.965, 0.985, 1]; // columns crowd where the crease runs, at .61 to .63 of the width
+  const ks = [...half.slice(1).reverse().map(k => -k), ...half], nx = ks.length - 1 + 2 * e, vs = [0, 0.003, 0.007, 0.012, 0.03, 0.06, ...Array.from({ length: 26 }, (_, i) => 0.10 + i * 0.030), 0.875, 0.90, 0.92, 0.94, 0.955, 0.967, 0.978, 0.986, 0.992, 0.997, 1], nz = vs.length - 1;
   const q = s => [Math.sin(s * Math.PI / 2), 1 - Math.cos(s * Math.PI / 2)];
   X.add(facing(grid(nx, nz + 2 * e, (u, v, i, j) => {
-    const ei = Math.max(0, e - i, i - (nx - e)) / e, e0 = Math.max(0, e - j) / e, e1 = Math.max(0, j - nz - e) / e, k = clamp((i - e) / (nx - 2 * e)) * 2 - 1, t = vs[clamp(j - e, 0, nz)];
+    const ei = Math.max(0, e - i, i - (nx - e)) / e, e0 = Math.max(0, e - j) / e, e1 = Math.max(0, j - nz - e) / e, k = ks[clamp(i - e, 0, ks.length - 1)], t = vs[clamp(j - e, 0, nz)];
     const z0 = lerp(hoodRearZ(Math.abs(k) * 0.84), hoodLipZ(Math.abs(k) * 0.796), t), x = k * (gapX(z0) - 0.008), z = lerp(hoodRearZ(Math.abs(x)) - 0.006, hoodLipZ(Math.abs(x)) + 0.004, t);
     const [sx, dx] = q(ei), [sz, dz] = q(e0), [sn, dn] = q(e1); return [x + Math.sign(k) * 0.006 * sx, hoodSkin(x, z) - 0.014 * dx - 0.016 * dz - 0.012 * dn, z + 0.006 * sz - 0.004 * sn];
   }), [0, 6, -1.8]), PAL.paintTop);
   for (const s of [-1, 1]) X.add(facing(grid(24, 1, (u, v) => { const z = lerp(-1.02, -2.21, u); return [s * (gapX(z) + lerp(-0.020, 0.012, v)), gapY(z) - 0.020, z]; }), [0, 6, -1.8]), PAL.gap); // dark channel under the shut lines
+  // rubber lip under the rear edge, which closes the engine bay against the louvres
+  const lip = fillet([[0.004, -0.020], [-0.010, -0.019, 0.003], [-0.012, -0.010, 0.004], [0.006, -0.008]], { closed: false, seg: 3 });
+  X.add(facing(grid(36, lip.length - 1, (u, v, i, j) => { const x = lerp(-0.835, 0.835, u), z = hoodRearZ(Math.abs(x)); return [x, hoodY(x, z) + lip[j][1], z - lip[j][0]]; }), [0, 5, 2]), PAL.seal);
 }
 
 /** Fender sections [x, y] from the shut line over the shoulder to the flank, at three places; evenly spaced points, blended between */
@@ -45,33 +53,48 @@ function fenders(X) {
   }), [s * 3, 4, -1.6]), PAL.paint);
 }
 
+const PIVOTS = [[-0.66, -1.10], [0.10, -1.19]];
 function cowl(X) {
-  // black louvre panel, ribs front to back every 12 mm, from under the hood's rear edge to the foot of the glass
-  const n = 280, row = [0, 0.18, 0.24, 0.80, 0.86, 1];
-  X.add(facing(grid(n, 5, (u, v, i, j) => {
-    const w = windshieldPoint(u, 0), x = w[0], a = Math.abs(x), z0 = hoodRearZ(a) - 0.02, z = lerp(z0, w[2] - 0.002, row[j]), slot = a < 0.76 && (j === 2 || j === 3) && (i % 4 > 1) ? 0.007 : 0;
-    return [x, lerp(hoodY(Math.min(a, 0.83), hoodRearZ(a)) - 0.032, w[1] - 0.004, row[j]) - slot, z];
+  // black louvre panel from under the hood's rear edge to the foot of the glass: fins every 12 mm that lean toward the driver's side, smooth ground round the wiper pivots
+  const fins = 128, us = []; for (let i = -fins / 2; i <= fins / 2; i++) for (const [o, h] of [[-0.0048, 0], [-0.0034, 1], [0.0004, 1], [0.0014, 0]]) us.push([(i * 0.01225 + o) / 0.842, h]);
+  const all = [[-1, 1], ...us, [1, 1]], row = [0, 0.16, 0.20, 0.79, 0.83, 1], y0 = a => hoodY(Math.min(a, 0.83), hoodRearZ(a)) - 0.030;
+  X.add(facing(grid(all.length - 1, 5, (u, v, i, j) => {
+    const w = windshieldPoint((all[i][0] + 1) / 2, 0), x = w[0], a = Math.abs(x), z0 = hoodRearZ(a) - 0.014, z = lerp(z0, w[2] - 0.002, row[j]);
+    const plain = Math.min(...PIVOTS.map(([px, pz]) => Math.hypot((x - px) / 0.062, (z - pz) / 0.070))), deep = (j === 2 || j === 3) && !all[i][1] ? 0.011 * ss(0.95, 1.1, plain) : 0;
+    return [x, lerp(y0(a), w[1] - 0.004, row[j]) - deep, z];
   }), [0, 5, 0]), PAL.cowl);
-  for (const [x, z] of [[-0.66, -1.10], [0.10, -1.19]]) X.add(lathe([[0, 0], [0.030, 0], [0.028, 0.006], [0.018, 0.012], [0, 0.013]], 20), PAL.cowl, at(x, 1.216 - 0.03 * (Math.abs(x) / 0.83) ** 2.6, z + 0.012, -Math.PI / 2 + 0.1)); // pads round the wiper pivots
+  for (const [x, z] of PIVOTS) { const a = Math.abs(x), z0 = hoodRearZ(a) - 0.014, w = windshieldPoint(x / 1.684 + 0.5, 0), y = lerp(y0(a), w[1] - 0.004, clamp((z - z0) / (w[2] - z0))); X.add(lathe([[0, 0.004], [0.018, 0.004], [0.020, 0.0055], [0.023, 0.006], [0.027, 0.004], [0.031, -0.003]], 24), PAL.cowl, at(x, y, z, -Math.PI / 2 + 0.1)); } // collars round the wiper pivots
 }
 
 function sideMirrors(X) {
+  // the front of the block is a dome: round toward the outer end, boxy above, below and beside the truck. n = how square, by direction; q = distance from the middle, 1 at the edge
+  const Q = [1, 0.996, 0.985, 0.965, 0.935, 0.89, 0.82, 0.72, 0.58, 0.40, 0.18, 0.002], DEEP = 0.118;
   for (const m of MIRRORS.slice(0, 2)) {
-    const s = Math.sign(m.c[0]), W = m.w + 0.034, H = m.h + 0.024;
-    // rim by constant inset so it overlaps the glass edge, then the domed shell shrinks away behind it
-    const N = 56, res = (w, h, r, z) => { const o = roundRect(w, h, Math.min(r, w / 2, h / 2) * 0.999, 0, 0, 7, 0.03); let L = 0; const acc = [0]; for (let i = 0; i < o.length; i++) { const a = o[i], b = o[(i + 1) % o.length]; L += Math.hypot(a[0] - b[0], a[1] - b[1]); acc.push(L); } const out = []; let j = 0; for (let i = 0; i < N; i++) { const q = i / N * L; while (acc[j + 1] < q) j++; const f = (q - acc[j]) / Math.max(1e-6, acc[j + 1] - acc[j]), a = o[j], b = o[(j + 1) % o.length]; out.push([lerp(a[0], b[0], f), lerp(a[1], b[1], f), z]); } return out; };
-    const rim = [[0.0190, -0.003], [0.0180, 0.003], [0.0130, 0.0075], [0.007, 0.0090], [0.002, 0.0070], [0, 0.001], [0.0004, -0.018]].map(([e, z]) => res(W - 2 * e, H - 2 * e, 0.045 - e, z));
-    const shell = [[0.985, -0.060, 0.045], [0.95, -0.090, 0.050], [0.84, -0.112, 0.055], [0.62, -0.123, 0.05], [0.30, -0.128, 0.03], [0.02, -0.129, 0.002]].map(([k, z, r]) => res(W * k, H * k, r * k, z));
-    X.add(loft([...rim, ...shell]), PAL.mirrorShell, m.M);
-    // short thick neck from the black plate in the window's front corner
-    X.add(roundBox(0.150, 0.085, 0.075, 0.022, { n: 3, seg: 4 }), PAL.mirrorShell, at(s * 0.935, 1.205, -0.775, 0, s * 0.35, 0));
+    const s = Math.sign(m.c[0]), ring = (e, z) => mirrorOutline(m, e, 56).map(([x, y]) => [x, y, z]);
+    // bezel: a lip round the sunk glass, a fine groove where it meets the block
+    const rim = [[-0.0015, -0.0015], [0.0006, 0.0005], [0.0022, 0.0062], [0.0050, 0.0082], [0.0095, 0.0080], [0.0126, 0.0056], [0.0140, 0.0010], [0.0140, -0.0040], [0.0130, -0.0048], [0.0130, -0.0064], [0.0148, -0.0074]].map(([e, z]) => ring(e, z));
+    const edge = mirrorOutline(m, 0.0155, 56), mid = [s * -0.020, 0.002];
+    const dome = Q.map(q => edge.map(([x, y]) => {
+      const dx = x - mid[0], dy = y - mid[1], c = Math.atan2(Math.abs(dy) / 0.078, dx * s / 0.10), n = lerp(3.0, 9, ss(0.5, 1.5, c)) + 14 * ss(1.9, 2.6, c); // c: 0 at the outer end, half a turn beside the truck
+      return [mid[0] + dx * q, mid[1] + dy * q * (1 - 0.05 * ss(1, 0.7, q)), -0.0090 - DEEP * Math.pow(1 - Math.pow(q, n), 0.62)];
+    }));
+    X.add(loft([...rim, ...dome]), PAL.mirrorShell, m.M);
+    // foot over the black triangle, flowing into a short thick neck; the block folds on the seam between the two. [x, middle z, y, length, height, corner]
+    const p = new Vector3(-s * 0.100, -0.006, -0.066).applyMatrix4(m.M), end = Math.abs(p.x) + 0.004;
+    const N = 36, around = (o, x, cz, cy) => Array.from({ length: N }, (_, i) => { // the outline o [z, y] met by N rays from the middle, so that a triangle can turn into a block
+      const t = i / N * 2 * Math.PI, dz = Math.cos(t), dy = Math.sin(t); let k = 0; for (let j = 0; j < o.length; j++) { const [az, ay] = o[j], [bz, by] = o[(j + 1) % o.length], ez = bz - az, ey = by - ay, D = dz * ey - dy * ez; if (Math.abs(D) < 1e-9) continue; const r = ((az - cz) * ey - (ay - cy) * ez) / D, q = ((az - cz) * dy - (ay - cy) * dz) / D; if (r > 0 && q >= -1e-6 && q <= 1 + 1e-6) k = Math.max(k, r); }
+      const y = cy + dy * k; return [s * (x < 0 ? sideSkinX(y) - x - 1 : x), y, cz + dz * k]; });
+    const tri = e => fillet([[-0.903 + e * 1.6, 1.145 + e, 0.012], [-0.778 - e, 1.145 + e, 0.012], [-0.778 - e, 1.314 - e * 2, 0.012], [-0.832 + e * 1.2, 1.247 - e, 0.05]], { seg: 6 }), sec = ([x, z, y, l, h, r]) => around(roundRect(l, h, r, z, y, 6), x, z, y), mz = lerp(-0.806, p.z, 0.5);
+    X.add(loft([around(tri(0), -1.004 + 0.012, -0.822, 1.200), around(tri(0.001), -1.004, -0.822, 1.200), around(tri(0.005), -1.008, -0.822, 1.200),
+      ...[[0.916, -0.822, 1.206, 0.104, 0.112, 0.036], [0.927, -0.812, 1.210, 0.091, 0.105, 0.032], [0.944, mz, 1.210, 0.088, 0.103, 0.028], [0.9455, mz, 1.210, 0.083, 0.098, 0.027], [0.9485, mz, 1.210, 0.083, 0.098, 0.027], [0.950, mz, 1.210, 0.088, 0.104, 0.028], [end, p.z, p.y, 0.092, 0.110, 0.026]].map(sec)]), PAL.mirrorShell);
   }
 }
 
 /** Whip antenna on the right front fender: black, spiral-wrapped, leaning slightly back. It bends in the vertex shader, driven by y above the base. */
 export function buildAntenna(A) {
-  const L = ANTENNA.length, lean = 0.10, pts = []; for (let i = 0; i <= 24; i++) pts.push([0, i / 24 * L + 0.02, i / 24 * L * lean]);
-  A.add(tube(pts, t => lerp(0.0032, 0.0016, t), { n: 24, m: 6, up: [0, 0, 1], smoothPath: false }), PAL.seal);
-  A.add(lathe([[0, 0], [0.019, 0], [0.019, 0.004], [0.012, 0.014], [0.007, 0.030], [0.005, 0.040], [0, 0.041]], 16), PAL.seal, at(0, -0.004, 0, -Math.PI / 2));
-  A.add(roundBox(0.006, 0.010, 0.006, 0.0029, { n: 1, seg: 3 }), PAL.seal, at(0, L + 0.024, L * lean));
+  const L = ANTENNA.length; // upright here: the vertex shader widens it to a pixel around its axis, then leans it back
+  A.add(tube(Array.from({ length: 25 }, (_, i) => [0, i / 24 * L + 0.02, 0]), t => lerp(0.0032, 0.0019, t), { n: 24, m: 6, up: [0, 0, 1], smoothPath: false }), PAL.seal);
+  // bezel on the fender, nut, ferrule of the whip, ball
+  A.add(lathe([[0, -0.008], [0.022, -0.008], [0.022, 0.001], [0.0205, 0.004], [0.014, 0.010], [0.0125, 0.016], [0.0095, 0.017], [0.0095, 0.025], [0.0080, 0.0265], [0.0058, 0.028], [0.0054, 0.044], [0.0036, 0.0455], [0, 0.0455]], 20), PAL.seal, at(0, -0.004, 0, -Math.PI / 2));
+  A.add(roundBox(0.0066, 0.011, 0.0066, 0.0032, { n: 1, seg: 3 }), PAL.seal, at(0, L + 0.024, 0));
 }

@@ -185,7 +185,7 @@ vec3 noLamp(out vec3 L){ L = vec3(0.0); return vec3(0.0); }
 const BODY_AMBIENT = /* glsl */`
 float gCoat = 1.0, gBed = 0.0, gSun = 1.0;                        /* share of the mirrored sky kept, inside the bed, sun past the bed walls; set in the surface hook */
 vec3 ambientDiffuse(vec3 P, vec3 N){ return gBed > 0.5 ? ambient(normalize(N + vec3(0.0, 0.9, 0.0))) : ambient(N); }
-vec3 ambientSpecular(vec3 P, vec3 R, float rough){ R.y = max(R.y, 0.0); vec3 c = domeRadiance(normalize(R), 0.5 + rough*7.5); return mix(vec3(lum(c)), c, 0.60 + 0.40*gCoat)*gCoat; }
+vec3 ambientSpecular(vec3 P, vec3 R, float rough){ float down = smoothstep(0.04 + 0.1*rough, -0.06 - 0.3*rough, R.y); R.y = max(R.y, 0.02); vec3 c = domeRadiance(normalize(R), 0.5 + rough*7.5); c = mix(c, ambient(vec3(0.0, -1.0, 0.0)), down); /* below the horizon the coat mirrors the land */ return mix(vec3(lum(c)), c, 0.60 + 0.40*gCoat)*gCoat; }
 ${NEEDLESS}#define cloudShadow(P) (cloudShadow(P)*gSun)
 `;
 /** Bodywork outside the cab: hood, fenders, mirror shells, cowl, bed. Open-sky light, weathered paint, rain. Detail layer 5 = scuffed paint in the bed.

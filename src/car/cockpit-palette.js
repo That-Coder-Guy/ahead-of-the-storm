@@ -28,8 +28,8 @@ export const PAL = {
   steel: { c: [0.36, 0.35, 0.34], r: 0.42, m: 1, l: P, s: 0.4, d: 0.2 },          // tongues, screws
   // ---- outside
   paint: { c: RED, r: 0.30, l: S, s: 0, d: 0.8 },                                 // sides and gate
-  paintTop: { c: [0.342, 0.048, 0.045], r: 0.50, l: S, s: 0, d: 0.8 },            // hood and roof, which the sun has bleached
-  chalk: { c: [0.491, 0.138, 0.138], r: 0.70, l: S, s: 0, d: 0.8 },               // patches on those two, blended in by the shader
+  paintTop: { c: [0.330, 0.020, 0.018], r: 0.40, l: S, s: 0, d: 0.8 },            // hood and roof, which the sun has bleached
+  chalk: { c: [0.440, 0.085, 0.078], r: 0.66, l: S, s: 0, d: 0.8 },               // patches on those two, blended in by the shader
   bed: { c: [0.220, 0.008, 0.009], r: 0.35, l: 5, s: 0, d: 0.9 },                 // the same red inside the bed, scuffed; its floor is rougher (shader)
   grille: { c: [0.054, 0.065, 0.080], r: 0.55, l: P, s: 0.6, d: 0.6 },            // grille and lamp surrounds, one dull blue-gray moulding
   mirrorShell: { c: [0.005, 0.005, 0.006], r: 0.40, l: P, s: 0.5, d: 0.3 },

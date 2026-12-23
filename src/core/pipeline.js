@@ -162,8 +162,10 @@ export function createPipeline(ctx) {
   // ---------------------------------------------------------------- targets
   let ext, main, W = 1, H = 1;
   const rw = ctx.quality.mirror ? 1024 : 512, rearRaw = makeRT(rw, rw / 4, { depth: true, stencil: true, samples: 2 }), rear = makeRT(rw, rw / 4, { mips: true });
+  rearRaw.depthTexture = new THREE.DepthTexture(rw, rw / 4, THREE.UnsignedInt248Type); rearRaw.depthTexture.format = THREE.DepthStencilFormat; rearRaw.resolveDepthBuffer = true;
   U.tRear.value = rear.texture;
-  const flip = new Pass('uniform sampler2D tSrc; void main(){ gl_FragColor = vec4(textureLod(tSrc, vec2(1.0 - vUv.x, vUv.y), 0.0).rgb, 1.0); }', { tSrc: { value: rearRaw.texture } }, { name: 'mirror-flip' });
+  // alpha carries 1/distance, so that the door mirrors, which look from elsewhere, can move the picture to where it belongs
+  const flip = new Pass('uniform sampler2D tSrc, tDepth; void main(){ vec2 uv = vec2(1.0 - vUv.x, vUv.y); gl_FragColor = vec4(textureLod(tSrc, uv, 0.0).rgb, 1.666667 - textureLod(tDepth, uv, 0.0).r*1.666633); }', { tSrc: { value: rearRaw.texture }, tDepth: { value: rearRaw.depthTexture } }, { name: 'mirror-flip' });
   const rearCam = new THREE.PerspectiveCamera(26, 4, 0.6, 30000); rearCam.layers.enable(LAYER.MIRROR_ONLY);
   const post = createPost(ctx), mirrors = [], frustum = new THREE.Frustum(), view = new THREE.Matrix4(); let looked = false;
   // the outside picture behind the cab: after everything solid in the cockpit, before the glass, and only where nothing solid stands

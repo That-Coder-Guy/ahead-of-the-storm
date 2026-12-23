@@ -85,7 +85,7 @@ const CABIN_VWORLD = /* glsl */`
 const CABIN_AMBIENT = /* glsl */`
 ${PARS}
 varying vec3 vT, vB; varying float vCloud; centroid varying vec3 vE, vD; centroid varying float vOpen;   /* centroid: on slivers thinner than a pixel the light would shoot far past its values at the corners and leave white specks */
-vec3 gN0; float gSpec = 1.0;   /* unperturbed normal, a share of the reflections; set in the surface hook */
+vec3 gN0; float gSpec = 1.0, gBlue = 1.0;   /* unperturbed normal, a share of the reflections and of their colour; set in the surface hook */
 ${WINDOW_MASK_GLSL}
 vec3 ambientDiffuse(vec3 P, vec3 N){
   float k = 1.0 + 1.25*dot(N - gN0, vD);                        /* relief shades against the main light direction */
@@ -95,7 +95,7 @@ vec3 ambientSpecular(vec3 P, vec3 R, float rough){
   vec3 rt = mat3(uTruckInv)*R; float m = windowMask(vT, rt, rough); float vis = sat(vOpen*5.0 + 0.1);
   /* window glass and a camera balanced for the interior take the edge off a deep blue sky */
   vec3 sky = m > 0.004 ? domeRadiance(R, 0.8 + rough*7.0) : vec3(0.0); if (rt.z < 0.0) sky += beamGlow()*0.6*smoothstep(0.12, -0.22, rt.y);
-  sky = mix(vec3(lum(sky)), sky, 0.62); return mix(vB*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
+  sky = mix(vec3(lum(sky)), sky, 0.62*gBlue); return mix(vB*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
 }
 `;
 
@@ -166,7 +166,7 @@ export function createCabinMaterial(extra = {}) {
     name: 'cabin', cabin: true, fog: false, uniforms: { ...C, ...(extra.uniforms || {}) }, ambient: CABIN_AMBIENT,
     vertexPars: CABIN_VERT + (extra.vertexPars || ''), vertexLocal: extra.vertexLocal, vertexWorld: CABIN_VWORLD + (extra.vertexWorld || ''),
     fragmentPars: '#ifndef DEPTH_ONLY\n' + CABIN_FRAG + SPILL + (extra.fragmentPars || '') + '\n#endif', unlit: true,
-    surface: CABIN_SURFACE + /* only the most closed-in corners lose their shine */ (extra.surface
+    surface: CABIN_SURFACE + /* relief: finer shape and print, before anything asks how the surface shines */ (extra.relief || '') + /* only the most closed-in corners lose their shine */ (extra.surface
       ? `float gloss = glossOpen(s.ao, s.roughness, NoV0); ${extra.surface} gSpec *= glossOpen(s.ao, s.roughness, NoV0)/max(gloss, 0.02);`
       : 'if (s.ao < 0.45) { float gloss = glossOpen(s.ao, s.roughness, NoV0); gSpec *= gloss/max(gloss, 0.02); }') + 's.emissive += shadeCabin(s, P, V);', afterLight: extra.afterLight, side: extra.side, defines: extra.defines,
   });

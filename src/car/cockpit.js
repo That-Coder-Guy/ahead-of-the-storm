@@ -22,6 +22,7 @@ import { createRadio, radioMaterials } from './cockpit-radio.js';
 import { createMirrors, MIRRORS } from './cockpit-mirror.js';
 import { PAL } from './cockpit-palette.js';
 import { drawMap } from './cockpit-panel-print.js';
+import { TOUCH, drawTouch } from './cockpit-touch.js';
 
 /** What the truck is made of. Each entry is a function that adds parts to a Builder, in truck space; the column's are in the space of the wheel. */
 const CABIN = [buildDash, buildCab, buildDoors, buildSeat], COLUMN = [buildColumn]; // cab, seen from inside
@@ -40,7 +41,7 @@ export function begin(ctx) {
     float bk = max(pos.y, 0.0)/${WHIP.toFixed(3)}; vThin = 1.0;
     if (pos.y > 0.045 && pos.y < ${(WHIP - 0.008).toFixed(4)}) { float w = -(modelViewMatrix*vec4(0.0, pos.y, 0.0, 1.0)).z, r = max(length(pos.xz), 1e-5), need = 1.4*w/(projectionMatrix[1][1]*uRes.y); if (need > r) { vThin = max(r/need, 0.25); pos.xz *= need/r; } }
     pos.xz += uWhip*bk*bk; pos.y -= dot(uWhip, uWhip)*bk*0.6;` }); antenna.depthWrite = true;
-  M = { cabin: createCabinMaterial(), body: createBodyMaterial(), paint: createBodyMaterial({ paintOnly: true }), outside: createBodyMaterial({ cabin: false }), antenna, bake: bakeMaterials(), gauges: gaugeMaterials(), radio: radioMaterials(), mirrors: createMirrors(ctx),
+  M = { cabin: createCabinMaterial(TOUCH), body: createBodyMaterial(), paint: createBodyMaterial({ paintOnly: true }), outside: createBodyMaterial({ cabin: false }), antenna, bake: bakeMaterials(), gauges: gaugeMaterials(), radio: radioMaterials(), mirrors: createMirrors(ctx),
     map: createCabinMaterial({ uniforms: { tPrint: { value: null } }, fragmentPars: 'uniform sampler2D tPrint;', side: THREE.DoubleSide, surface: 'vec3 pr = texture2D(tPrint, vUv*vec2(0.55, 0.52) + 0.2).rgb; pr *= pr*0.95; s.albedo = pr*0.62*mix(0.90, 1.0, smoothstep(0.0, 0.02, abs(vUv.x - 0.5)));' }) };
   const cast = [M.cabin, M.body, M.paint, M.outside, M.map];
   return { plain: [...cast, antenna, ...Object.values(M.gauges), ...Object.values(M.radio), ...M.mirrors.meshes.map(m => m.material), ...cast.map(m => m.userData.depth), ...M.bake] };
@@ -64,6 +65,7 @@ export async function create(ctx) {
   const painted = m => m === PAL.paint || m === PAL.paintTop, bodyParts = new Builder(); BODY.forEach(f => f(bodyParts)); const bodies = [true, false].map(paint => { const m = make(b => { b.parts = bodyParts.parts.filter(p => painted(p[1]) === paint); }, paint ? paintMat : bodyMat, truck); m.layers.set(31); return m; });
   const wheel = make(buildWheel, cabinMat, truck, wheelM), shifter = make(buildShifter, cabinMat, truck, wheelM);
   const { uWhip } = M.antenna.uniforms, antenna = make(buildAntenna, M.antenna, truck); antenna.position.set(...ANTENNA.base);
+  drawTouch();
   // paper map lying on the dash in front of the passenger
   M.map.uniforms.tPrint.value = drawMap(renderer);
   const map = make(b => mapGeometry().forEach(g => b.add(g, { c: [0.6, 0.6, 0.6], r: 0.72, l: 1, s: 0.35, d: 0 })), M.map, truck, MAP_POSE);

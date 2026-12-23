@@ -69,11 +69,11 @@ export async function create(ctx) {
   const bed = make('bed', outMat, truckExterior); bed.geometry.computeBoundingSphere(); bed.frustumCulled = true; ctx.pipeline.rearCam.layers.enable(LAYER.MIRROR_ONLY);
 
   // ---- seen from outside: the whole truck (cockpit-outside.js), which the driver never sees and does not pay for. Fetched when somebody asks, or once the drive is under way, so that the key answers at once
-  let whole = null, coming = null; const drivers = [...views.flatMap(v => v.meshes), wheelSeen, bodies[0]];
+  let whole = null, coming = null; const drivers = [...views.flatMap(v => v.meshes), wheelSeen, bodies[0], ...mirrors.meshes];
   const exterior = {
     get ready() { return !!whole; },
     prepare() {
-      return coming ||= Promise.all([import('./cockpit-outside.js'), baked]).then(([f]) => f.createOutside(ctx, { cabin, body: bodies[1], wheel })).then(w => { w.group.visible = false; truck.add(w.group); ctx.shadows.add(w.group, { near: false, far: false, cabin: true }); whole = w; })
+      return coming ||= Promise.all([import('./cockpit-outside.js'), baked]).then(([f]) => f.createOutside(ctx, { cabin, body: bodies[1], wheel, mirrors: mirrors.meshes })).then(w => { w.group.visible = false; truck.add(w.group); w.group.traverse(m => { if (m.isMesh && !m.material.transparent) ctx.shadows.add(m, { near: false, far: false, cabin: true }); }); whole = w; }) // the sun shines in through the panes
         .catch(e => { coming = null; throw e; });
     },
     show(on) { whole.group.visible = on; for (const m of drivers) m.visible = !on; const glass = ctx.modules.glass?.group; if (glass) glass.visible = !on; bed.layers.set(on ? LAYER.MIRROR_ONLY : LAYER.MAIN); },

@@ -54,7 +54,7 @@ export function createView(ctx) {
       const reach = 0.07 + 0.11 * jolt; head.clampScalar(-reach, reach); joltT += dt; jolt *= Math.exp(-dt * 1.7);
       back += ((ctx.input.lookBack ? 1 : 0) - back) * (1 - Math.exp(-realDt * 9)); lead += (car.steer * 0.55 - lead) * (1 - Math.exp(-dt * 3));
       const yaw = (p.yaw ?? 0) + ctx.input.lookX + lead - back * 2.85, pitch = (p.pitch ?? -0.035) + ctx.input.lookY - back * 0.065; view.look[0] = yaw; view.look[1] = pitch;
-      if (view.outside) [view.look[0], view.look[1]] = chase.update(dt, ctx.input.lookX, ctx.input.lookY, back); else {
+      if (view.outside) [view.look[0], view.look[1]] = chase.update(dt, ctx.input.lookX, ctx.input.lookY, ctx.input.lookBack); else {
       const lean = ss(1.2, 2.5, Math.abs(yaw)); // over the shoulder the driver leans to the middle of the cab, or he would see nothing but his head restraint
       v.set(EYE[0] + head.x + Math.sin(yaw) * -0.05 * (1 - lean) + LEAN[0] * lean, EYE[1] + head.y + LEAN[1] * lean, EYE[2] + head.z + LEAN[2] * lean).applyMatrix4(ctx.truck.matrixWorld); camera.position.copy(v);
       const jk = jolt * jolt * Math.exp(-joltT * 2.2); // the head whips and settles after a hard hit

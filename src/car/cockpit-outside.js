@@ -11,8 +11,8 @@ import { createTint } from './glass-shade.js';
 
 const FORM = new URL('./cockpit-outside-form.js', import.meta.url).href, TAU = Math.PI * 2;
 
-/** cabin, body, wheel: meshes that carry the whole geometry of what the driver sees only in part. → { group, update(dt) }, ready to be shown without a hitch */
-export async function createOutside(ctx, { cabin, body, wheel }) {
+/** cabin, body, wheel: meshes that carry the whole geometry of what the driver sees only in part. mirrors: the three glasses, whose own picture is made for his eye alone. → { group, update(dt) }, ready to be shown without a hitch */
+export async function createOutside(ctx, { cabin, body, wheel, mirrors }) {
   const { car } = ctx, group = new THREE.Group(); group.name = 'outside';
   const { index, attributes } = cabin.geometry, breathe = () => new Promise(r => setTimeout(r, 0));
   const [F, B, tucked] = await Promise.all([apart(FORM, 'front', ctx.quality.detail), apart(FORM, 'back', ctx.quality.detail), apart(FORM, 'tucked', attributes.position.array)]); dismiss(); await breathe();
@@ -24,6 +24,7 @@ export async function createOutside(ctx, { cabin, body, wheel }) {
   mesh(inside, cabin.material); mesh(body.geometry, S.body); const rim = mesh(wheel.geometry, wheel.material); rim.matrixAutoUpdate = false; rim.matrix = wheel.matrix;
   mesh(F.painted, S.paint); mesh(F.body, S.body); for (const [g, name] of F.lamps) mesh(g, S[name]);
   const tints = [createTint(true), createTint(false)]; [F.windshield, ...F.panes].forEach((g, i) => { const m = mesh(g, tints[Math.min(i, 1)], { order: 20 }); mesh(m.geometry, S.glass, { order: 22 }); }); // what a pane swallows, then what it mirrors
+  mirrors.forEach((g, i) => { const m = mesh(g.geometry, S.mirrors[i === 1 ? 1 : 0]); m.matrixAutoUpdate = false; m.matrix = g.matrix; });
   // ---- the bed
   for (const k of ['skin', 'lens', 'under', 'inner']) mesh(B[k], T[k]);
   // ---- what stands on the road, which leans the other way under the body

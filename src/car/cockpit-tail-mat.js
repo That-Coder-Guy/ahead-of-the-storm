@@ -42,7 +42,7 @@ const LENS = /* glsl */`${OPEN}
   else if (kind < 4.5) { float r = 0.5 + 0.5*sin(q.x*900.0)*(1.0 - smoothstep(0.0012, 0.004, length(fwidth(q)))); s.albedo = vec3(0.42, 0.41, 0.38)*(0.45 + 0.6*r)*mix(1.0, 0.5, smoothstep(0.010, 0.018, abs(q.y))); }
   else if (kind < 5.5) glow = vec3(1.0, 0.82, 0.55)*uTail.x*3.0;
   else { vec2 p = q/vec2(0.305, 0.152) + 0.5; s.albedo = pow(texture2D(tPlate, p).rgb, vec3(2.2))*(0.86 + 0.14*mid); s.albedo = mix(s.albedo, vec3(0.20, 0.17, 0.12), 0.25*smoothstep(0.5, 0.8, mid)*(1.0 - p.y)); s.roughness = 0.45; s.ao = 0.75; gCoat = 0.5; glow = s.albedo*vec3(1.0, 0.80, 0.52)*uTail.x*0.10*(0.35 + 1.4*pow(abs(p.x*2.0 - 1.0), 2.0)); }
-  s.emissive += glow*mix(0.06, 1.0, smoothstep(0.0, 0.6, lum(ambient(vec3(0.0, 1.0, 0.0)))));   /* the eye opens at night; a lamp stays red and does not burn out to white */`;
+  s.emissive += glow*mix(0.030, 1.0, smoothstep(0.0, 0.6, lum(ambient(vec3(0.0, 1.0, 0.0)))));   /* the eye opens at night; a lamp stays red and does not burn out to white */`;
 
 const UNDER = /* glsl */`{ gBed = 0.0; gSun = 1.0; gCoat = 0.6;      /* what sky gets in under here comes low, past the sills and from behind */
   float deep = smoothstep(0.02, 0.60, min(1.0 - abs(vT.x), min(3.10 - vT.z, vT.z + 2.40))), hang = 1.0 - smoothstep(0.20, 0.62, vT.y); s.ao = mix(0.62, mix(0.07, 0.30, hang), deep)*(0.75 + 0.25*max(abs(tn.x), abs(tn.z)));

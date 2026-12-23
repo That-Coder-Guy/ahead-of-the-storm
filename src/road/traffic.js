@@ -6,12 +6,13 @@ import { SKY_LIB } from '../core/glsl.js';
 import { ROAD, groundHeight, hash, roadX, roadYaw } from '../core/world.js';
 import { TRAFFIC_SLOTS } from './shared.glsl.js';
 import { breathe } from './textures.js';
+import { PAL } from '../car/cockpit-palette.js';
 import { PAINTS, TYPES } from './vehicles.js';
 import { GLINT_FRAG, GLINT_VERT, VEHICLE_AMBIENT, VEHICLE_FRAG, VEHICLE_LOCAL, VEHICLE_SURFACE, VEHICLE_VERT } from './vehicle-shader.js';
 
 const POOL = 3, SPRITES = 64, LANE = ROAD.laneWidth / 2;
 const AHEAD = 4600, GONE = 3500;               // spawn distance, and how far behind a vehicle is forgotten
-const RED = [1, 0.03, 0.012], AMBER = [1, 0.42, 0.05], HALOGEN = [1, 0.82, 0.58], LED = [0.95, 0.97, 1];
+const RED = [1, 0.03, 0.012], AMBER = [1, 0.42, 0.05], HALOGEN = [1, 0.82, 0.58], LED = [0.95, 0.97, 1], OWN = PAL.paint.c;
 const put = (a, i, x, y, z, w) => { a[i] = x; a[i + 1] = y; a[i + 2] = z; a[i + 3] = w; };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -135,10 +136,16 @@ export async function createTraffic(ctx, uniforms) {
   }
 
   const M = new THREE.Matrix4(), E = new THREE.Euler(0, 0, 0, 'YXZ'), Q = new THREE.Quaternion(), at = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1), count = {};
+  /** Is the camera outside within a metre of this vehicle, or in it? It would show its hollow inside all over the screen */
+  function atLens(v) {
+    const c = ctx.camera.position, dx = c.x + ctx.origin.x - v.x, dz = c.z + ctx.origin.z - v.z, s = Math.sin(v.yaw), k = Math.cos(v.yaw);
+    return Math.abs(dx * s + dz * k) < v.length / 2 + 1 && Math.abs(dx * k - dz * s) < v.width / 2 + 1 && c.y < v.y + v.height + 1;
+  }
   /** Write instances, glints and the road shader's view of the nearest vehicles. */
   function present() {
-    const o = ctx.origin; for (const k in meshes) count[k] = 0; glints.begin();
+    const o = ctx.origin, outside = ctx.view.outside; for (const k in meshes) count[k] = 0; glints.begin();
     for (const v of list) {
+      if (v.unseen = outside && atLens(v)) continue;
       const m = meshes[v.type], T = TYPES[v.type], i = count[v.type]++, a = m.geometry.attributes;
       E.set(v.pitch, v.yaw, 0); M.compose(at.set(v.x - o.x, v.y, v.z - o.z), Q.setFromEuler(E), ONE); m.setMatrixAt(i, M);
       const fade = clamp(v.age / 4, 0, 1), flash = v.blink % 0.5 > 0.25 ? 5 : 1, stop = Math.max(v.brake, v.crashed && v.age % 0.8 < 0.4 ? 1 : 0);
@@ -154,8 +161,11 @@ export async function createTraffic(ctx, uniforms) {
     for (const k in meshes) { const m = meshes[k]; m.count = count[k]; m.visible = count[k] > 0; if (m.visible) { m.instanceMatrix.needsUpdate = true; m.geometry.attributes.iPaint.needsUpdate = true; m.geometry.attributes.iState.needsUpdate = true; } }
     const near = list.length > TRAFFIC_SLOTS ? list.slice().sort((a, b) => Math.abs(a.z - car.z) - Math.abs(b.z - car.z)) : list;
     const pos = uniforms.uTPos.value, dir = uniforms.uTDir.value, col = uniforms.uTCol.value; let i = 0; dir.fill(0);
+    if (outside) { // our own truck: its tail lamps on the road and its image in a wet one
+      const p = ctx.truck.position, s = Math.sin(car.yaw), c = Math.cos(car.yaw); put(pos, 0, p.x + s * 0.33, car.y, p.z + c * 0.33, -1); put(dir, 0, -s, -c, 2.78, 0.93); put(col, 0, OWN[0], OWN[1], OWN[2], 1.5); i = 4;
+    }
     for (const v of near) { // the shaders stop at the first unused slot
-      if (Math.abs(v.z - car.z) > 700) continue; if (i === TRAFFIC_SLOTS * 4) break;
+      if (v.unseen || Math.abs(v.z - car.z) > 700) continue; if (i === TRAFFIC_SLOTS * 4) break;
       put(pos, i, v.x - o.x, v.y, v.z - o.z, v.lights); put(dir, i, -Math.sin(v.yaw), -Math.cos(v.yaw), v.length / 2, v.width / 2);
       const c = v.type === 'semi' ? PAINTS[0] : v.paint; put(col, i, c[0], c[1], c[2], v.height); i += 4;
     }

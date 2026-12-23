@@ -155,7 +155,7 @@ export function createTerrain(ctx) {
   function views(g, m, name, attr, order) {
     return [LAYER.NO_MIRROR, LAYER.MIRROR_ONLY].map((layer, i) => {
       const geo = i ? new THREE.InstancedBufferGeometry().copy(g) : g, at = i ? new THREE.InstancedBufferAttribute(new Float32Array(attr.array.length), attr.itemSize).setUsage(THREE.DynamicDrawUsage) : attr;
-      geo.setAttribute(name, at); const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false; mesh.renderOrder = order; mesh.layers.set(layer); ctx.scene.add(mesh); return { mesh, geo, at };
+      geo.setAttribute(name, at); const mesh = new THREE.Mesh(geo, m); mesh.frustumCulled = false; mesh.renderOrder = order; mesh.layers.set(layer); if (i) mesh.layers.enable(LAYER.AROUND); ctx.scene.add(mesh); return { mesh, geo, at };
     });
   }
   const frustum = new THREE.Frustum(), pv = new THREE.Matrix4(), side = new Float64Array(16);
@@ -180,7 +180,7 @@ export function createTerrain(ctx) {
       buildCorridor(camera.position.z + ctx.origin.z); buildLand(camera.position.x, camera.position.z);
       camera.updateMatrixWorld(); cull(0, camera);
     },
-    /** just before the mirrors' picture is drawn, which does not happen in every frame */
+    /** just before a picture for the mirrors or the paint is drawn, which does not happen in every frame */
     lookBack(camera) { cull(1, camera); },
     invalidate() { builtAt = NaN; lx = NaN; },
     get patches() { return count; },

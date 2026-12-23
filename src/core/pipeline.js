@@ -8,7 +8,7 @@ import { createPost } from './post.js';
 import { MIRROR, EYE } from './dims.js';
 
 /** Object layers. Everything defaults to MAIN. */
-export const LAYER = { MAIN: 0, NO_MIRROR: 1, MIRROR_ONLY: 2, SHADOW0: 10 };
+export const LAYER = { MAIN: 0, NO_MIRROR: 1, MIRROR_ONLY: 2, AROUND: 3, SHADOW0: 10 }; // AROUND: only in the pictures of the surroundings that the paint mirrors, outside
 
 export function createPipeline(ctx) {
   const { renderer, scene, cockpit, camera } = ctx;
@@ -202,7 +202,7 @@ export function createPipeline(ctx) {
     mirrorInView() {
       if (!mirrors.length) ctx.truck.traverse(o => { if (/^mirror\d/.test(o.name)) mirrors.push(o); }); if (!mirrors.length) return true;
       frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); frustum.planes[4].constant += 2; frustum.planes[5].constant += 2; // the camera's near plane is that of the outside view: mirrors are closer
-      return mirrors.some(m => frustum.intersectsObject(m));
+      return mirrors.some(m => m.visible && frustum.intersectsObject(m));
     },
     /** Puts the rear camera where it belongs this frame: level across the road. The mirrors look its picture up by direction */
     poseRear() { rearCam.position.copy(behind).applyMatrix4(ctx.truck.matrixWorld); rearCam.rotation.set(-0.02 - ctx.car.pitch, ctx.car.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld(); return rearCam; },

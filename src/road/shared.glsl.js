@@ -21,9 +21,10 @@ vec3 ambientSpecular(vec3 P, vec3 R, float rough){
 
 export const ROAD_LIB = /* glsl */`
 /* vehicles within sight, the used slots first */
-uniform vec4 uTPos[${TRAFFIC_SLOTS}];   /* xyz render space, ground centre; w: lamps on 0..1 */
+uniform vec4 uTPos[${TRAFFIC_SLOTS}];   /* xyz render space, ground centre; w: lamps on 0..1, −1: our own truck, seen from outside */
 uniform vec4 uTDir[${TRAFFIC_SLOTS}];   /* xy forward (x,z); z half length; w half width (0: slot unused) */
 uniform vec4 uTCol[${TRAFFIC_SLOTS}];   /* rgb body colour, w height */
+uniform vec3 uTailLight;
 
 /* exact average of an interval [c−hw, c+hw] over a pixel of width fw */
 float boxCov(float x, float c, float hw, float fw){ fw = max(fw, 1e-4); return max(0.0, min(x + 0.5*fw, c + hw) - max(x - 0.5*fw, c - hw))/fw; }
@@ -47,7 +48,7 @@ vec2 rainRings(vec2 p, float rain){
 /* ambient light blocked by vehicles standing over P, and their dark image in the wet road */
 float vehicleOcclusion(vec3 P){
   float o = 1.0; if (uTDir[0].w <= 0.0) return o;
-  for (int i = 0; i < ${TRAFFIC_SLOTS}; i++) { vec4 D = uTDir[i]; if (D.w <= 0.0) continue; vec2 d = P.xz - uTPos[i].xz;
+  for (int i = 0; i < ${TRAFFIC_SLOTS}; i++) { vec4 D = uTDir[i]; if (D.w <= 0.0 || uTPos[i].w < 0.0) continue; vec2 d = P.xz - uTPos[i].xz;   /* under our own lies a sheet of its own (car/cockpit-shell-mat.js) */
     vec2 q = abs(vec2(dot(d, D.xy), dot(d, vec2(-D.y, D.x)))) - D.zw; float e = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
     o *= 1.0 - 0.93*(1.0 - smoothstep(-0.55, 0.85, e)); }
   return o;
@@ -65,14 +66,14 @@ vec4 vehicleMirror(vec3 P, vec3 R){          /* rgb body radiance factor, a hit 
 vec3 vehicleLamps(Surface s, vec3 P, vec3 V){
   vec3 c = vec3(0.0); if (uTDir[0].w <= 0.0) return c;
   s.roughness = max(s.roughness, 0.13);
-  for (int i = 0; i < ${TRAFFIC_SLOTS}; i++) { vec4 D = uTDir[i]; float on = uTPos[i].w; if (D.w <= 0.0 || on <= 0.0) continue;
+  for (int i = 0; i < ${TRAFFIC_SLOTS}; i++) { vec4 D = uTDir[i]; float on = uTPos[i].w; if (D.w <= 0.0 || on == 0.0) continue; bool own = on < 0.0;
     vec3 f = vec3(D.x, 0.0, D.y), rt = vec3(-D.y, 0.0, D.x), base = uTPos[i].xyz;
     for (int k = 0; k < 2; k++) {
       vec3 side = rt*D.w*(k == 0 ? 0.72 : -0.72);
       vec3 h = base + f*(D.z + 0.05) + side + vec3(0., 0.78, 0.), d = h - P; float r2 = dot(d, d), r = sqrt(r2); d /= r; float fw = -dot(d, f);
-      if (fw > 0.0) { float az = dot(d, rt)/fw, el = d.y; float I = smoothstep(0.0, 2.6, fw*r)*(exp(-az*az*9.0) + 0.04)*(0.05 + smoothstep(0.004, 0.03, el)*exp(-el*3.0)); c += directLight(s, V, d, vec3(1.0, 0.90, 0.74)*on*I*85.0/(r2 + 1.0)); }
-      h = base - f*(D.z + 0.03) + side + vec3(0., 0.95, 0.); d = h - P; r2 = dot(d, d); d /= sqrt(r2); fw = dot(d, f);
-      if (fw > 0.0) c += directLight(s, V, d, vec3(1.0, 0.03, 0.015)*on*0.45*fw*fw/(r2 + 1.0));
+      if (fw > 0.0 && !own) { float az = dot(d, rt)/fw, el = d.y; float I = smoothstep(0.0, 2.6, fw*r)*(exp(-az*az*9.0) + 0.04)*(0.05 + smoothstep(0.004, 0.03, el)*exp(-el*3.0)); c += directLight(s, V, d, vec3(1.0, 0.90, 0.74)*on*I*85.0/(r2 + 1.0)); }
+      h = base - f*(D.z + 0.03) + side*(own ? 1.28 : 1.0) + vec3(0., 0.95, 0.); d = h - P; r2 = dot(d, d); d /= sqrt(r2); fw = dot(d, f);
+      if (fw > 0.0) c += directLight(s, V, d, (own ? (vec3(1.0, 0.03, 0.015)*(k == 0 ? uTailLight.y : uTailLight.x) + vec3(1.0, 0.78, 0.54)*uTailLight.z)*0.15*smoothstep(0.0, 0.8, fw) : vec3(1.0, 0.03, 0.015)*on*0.45)*fw*fw/(r2 + 1.0));
     } }
   return c;
 }

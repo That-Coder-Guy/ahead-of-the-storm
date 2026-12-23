@@ -7,7 +7,7 @@ export const PAL = {
   // ---- cab
   trim: { c: [0.262, 0.250, 0.244], r: 0.52, l: LAYER_SKIN, s: 0.55, d: 0.3 },              // interior gray: dash, doors, pillars, rear header
   vent: { c: [0.275, 0.263, 0.256], r: 0.55, l: P, s: 0.7, d: 0.3 },             // the same gray in hard plastic with a sand grain: vents, handles
-  latch: { c: [0.026, 0.042, 0.070], r: 0.40, l: P, s: 0.4, d: 0.1 },             // release of the glove door
+  latch: { c: [0.028, 0.037, 0.052], r: 0.40, l: P, s: 0.4, d: 0.1 },             // release of the glove door
   seat: { c: [0.305, 0.296, 0.283], r: 0.42, l: V, s: 1.0, d: 0.2 },              // vinyl bench and head restraints
   belt: { c: [0.280, 0.270, 0.260], r: 0.85, l: C, s: 0.5, d: 0.1 },
   headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V, s: 0.6, d: 0 },           // perforated vinyl

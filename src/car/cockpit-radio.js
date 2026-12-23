@@ -12,7 +12,7 @@ import * as THREE from 'three';
 const INK = /* glsl */`
   vec3 ink = texture2D(tPrint, vUv).rgb; float shade = min(ink.g, ink.b); ink.gb -= shade; if (vCol.r > 0.3 && ink.r + shade < 0.04) discard; // letters sunk into the airbag door
   s.albedo = mix(mix(mix(s.albedo, vec3(0.50, 0.020, 0.018), ink.g), vec3(0.012, 0.22, 0.62), ink.b), ${glsl3(PAL.print.c)}, ink.r)*(1.0 - 0.75*shade);
-  s.emissive += (ink.r*${INST_LIGHT} + ink.g*vec3(0.8, 0.05, 0.03) + ink.b*vec3(0.03, 0.28, 0.9))*instLevel()*uCabinLight*(vCol.r < 0.1 ? 1.0 : 0.0);`;
+  s.emissive += (ink.r*${INST_LIGHT} + ink.g*vec3(0.8, 0.05, 0.03) + ink.b*vec3(0.03, 0.28, 0.9))*instLevel()*uCabinLight*(vCol.r < 0.025 ? 1.0 : 0.0);`;
 
 /** The materials, before there is anything to put them on */
 export function radioMaterials() {

@@ -74,7 +74,7 @@ function cave(B) {
 /** What shows black in the gaps: a sheet that follows the face a few millimetres behind it */
 function behind(B) {
   const hole = (x, y) => Math.max(RECESS(x, y) + 0.004, CAVE(x, y) - 0.002, GRIP(x, y) + 0.004, PULL(x, y) + 0.004, DISH(x, y) + 0.003);
-  B.add(sheet([-0.745, 0.898, 0.742, 1.322], (x, y) => { const p = [x, y, frontZ(x, y)], n = normal(p); return p.map((c, i) => c - 0.0085 * n[i]); }, p => normal(p), (x, y) => Math.min(-hole(x, y), Math.max(1.08 - y, POD(x, y) + 0.003, Math.min(1.145 - y, x - 0.2))), { edge: null, max: 0.04, bend: 0.965, tol: 0.0008, least: 0.012 }), PAL.gap);
+  B.add(sheet([-0.745, 0.898, 0.742, 1.322], (x, y) => { const p = [x, y, frontZ(x, y)], n = normal(p); return p.map((c, i) => c - 0.0085 * n[i]); }, p => normal(p), (x, y) => Math.min(-hole(x, y), Math.max(1.08 - y, POD(x, y) + 0.003, Math.min(1.145 - y, x - 0.2))), { edge: null, max: 0.045, bend: 0.95, tol: 0.0012, least: 0.014 }), PAL.gap);
   // under the lower edge the dash folds back, dark, to the firewall
   B.add(facing(grid(40, 3, (u, v, i, j) => { const x = lerp(-0.80, 0.80, u), z = Math.min(-0.76, frontZ(x, 0.901) - 0.003); return [x, [0.901, 0.893, 0.905, 0.98][j], [z, z - 0.05, -0.95, -1.15][j]]; }), [0, -3, 0]), PAL.gap);
 }
@@ -82,7 +82,7 @@ function behind(B) {
 // ---------------------------------------------------------------- the pod
 /** Vents of the pod: outline, slots [left, right, y], thumb knobs [x, y] */
 const DRIVER_VENT = { out: [[-0.7190, 1.1860, 0.020], [-0.6370, 1.1860, 0.014], [-0.6370, 1.3040, 0.007], [-0.6860, 1.3040, 0.038], [-0.7140, 1.2640, 0.075]], slots: Array.from({ length: 8 }, (_, i) => [-0.6425 - [0.038, 0.048, 0.056, 0.061, 0.0645, 0.067, 0.0685, 0.0690][i], -0.6425, 1.2880 - i * 0.0112]), knobs: [[-0.6620, 1.2488]] };
-const CENTRE_VENT = [{ out: [[0.0520, 1.2462, 0.003], [0.1425, 1.2462, 0.003], [0.1360, 1.2720, 0.05], [0.0980, 1.3065, 0.05], [0.0520, 1.3065, 0.020]], slots: [0.034, 0.048, 0.056, 0.0615, 0.0655].map((w, i) => [0.0580, 0.0580 + w, 1.2950 - i * 0.0104]), knobs: [[0.0750, 1.2600]] },
+const CENTRE_VENT = [{ out: [[0.0520, 1.2462, 0.003], [0.1425, 1.2462, 0.003], [0.1360, 1.2720, 0.05], [0.0980, 1.3065, 0.05], [0.0520, 1.3065, 0.020]], slots: [0.034, 0.048, 0.056, 0.0615, 0.0655].map((w, i) => [i ? 0.0580 : 0.0620, 0.0580 + w, 1.2950 - i * 0.0104]), knobs: [[0.0750, 1.2600]] },
   { out: [[0.0530, 1.1860, 0.026], [0.1430, 1.1860, 0.034], [0.1430, 1.2447, 0.003], [0.0520, 1.2447, 0.003]], slots: [0.0705, 0.0700, 0.0685].map((w, i) => [0.0590, 0.0590 + w, 1.2350 - i * 0.0111]), knobs: [[0.0770, 1.2225]] }];
 const INSERTS = [DRIVER_VENT, ...CENTRE_VENT].map(v => region(v.out, 8)), SWITCH = rect(-0.7120, 1.0985, -0.6450, 1.1590, 0.010);
 
@@ -105,14 +105,14 @@ function pod(B) {
 function passenger(B) {
   // glove door: one convex skin, narrow between the vents, wide below them, with a dish for the latch at its upper left
   const glove = region([[0.2145, 0.9005, 0.003], [0.7070, 0.9005, 0.008], [0.7145, 0.985, 0.02], [0.7120, 1.0140, 0.004], [0.6305, 1.0140, 0.003], [0.6305, 1.1325, 0.008], [0.2875, 1.1370, 0.008], [0.2875, 1.0190, 0.003], [0.2120, 1.0190, 0.003]]);
-  face(B, [0.2135, 0.898, 0.718, 1.138], (x, y) => glove(x, y) - GAP, (x, y) => { const d = DISH(x, y); return d > -0.004 ? -0.0085 * ss(-0.004, 0.012, d) : 0; }, { fine: [rimOf(DISH, 0.012), 0.0065] });
+  face(B, [0.2135, 0.898, 0.718, 1.138], (x, y) => glove(x, y) - GAP, (x, y) => { const d = DISH(x, y); return d > -0.004 ? -0.0115 * ss(-0.004, 0.010, d) : 0; }, { fine: [rimOf(DISH, 0.012), 0.0065] });
   const z = (x, y) => frontZ(x, y); B.add(laid(box(0.3410, 1.0755, 0.3950, 1.1090, 0.005, 0.012), [], (x, y) => z(x, y) + 0.0035 - 9 * (y - 1.092) ** 2, { depth: 0.014, bevel: 0.0040, seg: 4, max: 0.012 }), PAL.vent);
   B.add(laid(box(0.3260, 1.0770, 0.3400, 1.1075, 0.004, 0.01), [], (x, y) => z(x, y) + 0.0030 - 30 * (x - 0.334) ** 2 * 8 - 8 * (y - 1.092) ** 2, { depth: 0.012, bevel: 0.0035, seg: 4, max: 0.008 }), PAL.latch);
   // two upright barrels in frames
   for (const v of VENTS) {
-    const x0 = v.x0 + 0.0075, x1 = v.x1 - 0.0075, y0 = v.y0 + 0.0060, y1 = v.y1 - 0.0125, yc = (y0 + y1) / 2, hole = rect(x0, y0, x1, y1, 0.003), bulge = (x, y) => frontZ(x, y) + 0.0035 - 1.6 * (y - yc) ** 2, n = 9, pitch = (y1 - y0 - 0.026) / (n - 1);
+    const x0 = v.x0 + 0.0065, x1 = v.x1 - 0.0065, y0 = v.y0 + 0.0060, y1 = v.y1 - 0.0100, yc = (y0 + y1) / 2, hole = rect(x0, y0, x1, y1, 0.003), bulge = (x, y) => frontZ(x, y) + 0.0035 - 1.6 * (y - yc) ** 2, n = 10, pitch = (y1 - y0 - 0.0165) / (n - 1);
     face(B, [v.x0 - 0.002, v.y0 - 0.002, v.x1 + v.out + 0.002, v.y1 + 0.002], (x, y) => Math.min(v.r(x, y) - GAP, -hole(x, y)), () => 0.0005, { mat: PAL.vent });
-    slotted(B, rect(x0 + 0.0008, y0 + 0.0008, x1 - 0.0008, y1 - 0.0008, 0.003), Array.from({ length: n }, (_, i) => [x0 + 0.0050, x1 - 0.0050, y1 - 0.0190 - i * pitch]), 0.0029, (x, y) => 0.0035 - 1.6 * (y - yc) ** 2, 0.0007, 0.0011);
+    slotted(B, rect(x0 + 0.0008, y0 + 0.0008, x1 - 0.0008, y1 - 0.0008, 0.003), Array.from({ length: n }, (_, i) => [x0 + 0.0038, x1 - 0.0038, y1 - 0.0095 - i * pitch]), 0.0032, (x, y) => 0.0035 - 1.6 * (y - yc) ** 2, 0.0007, 0.0011);
     const xk = (x0 + x1) / 2 + 0.002; thumb(B, stand(xk, yc - 0.012, 0.0068)); for (const k of [-0.016, 0, 0.016]) B.add(facing(grid(1, 2, (u, q) => { const y = lerp(y0 + 0.004, y1 - 0.004, q), x = xk + k + 0.0025 * u; return [x, y, bulge(x, y) - 0.0085]; }), [0, 1.3, 1]), PAL.recess);
   }
 }
@@ -126,7 +126,7 @@ function knee(B) {
   face(B, [-0.039, 0.896, 0.113, 1.016], (x, y) => Math.min(OUTLET(x, y) - GAP, low(y) - GAP, -well(x, y)), () => 0.0010, { edge: roll(0.0024, 0.0075, 3) });
   for (const [a, b] of [[-0.0200, 0.0358], [0.0382, 0.0940]]) face(B, [a - 0.001, 0.916, b + 0.001, 0.990], region([[a, 0.9185, 0.003], [b, 0.9185, 0.003], [b, 0.9870, 0.004], [a, 0.9870, 0.004]]), (x, y) => { const d = Math.hypot(x - 0.0370, y - 0.9880); return -0.0032 + 0.0012 * ss(0.918, 0.985, y) - 0.004 * ss(0.0125, 0.0100, d); }, { fine: [(x, y) => 0.008 - Math.hypot(x - 0.0370, y - 0.9880), 0.004] });
   B.add(lathe([[0.0098, -0.006], [0.0098, 0.0030], [0.0090, 0.0042], [0.0074, 0.0044], [0.0066, 0.0036], [0, 0.0036]], 26), PAL.faceplate, stand(0.0370, 0.9880));
-  face(B, [0.109, 0.896, 0.217, 1.018], (x, y) => Math.min(ASH(x, y), low(y)) - GAP, scoop(PULL, 0.0085), { fine: [PULL, 0.0050] });
+  face(B, [0.109, 0.896, 0.217, 1.018], (x, y) => Math.min(ASH(x, y), low(y)) - GAP, scoop(PULL, 0.0110), { fine: [PULL, 0.0050] });
   // air for the knees; the handle that lets the parking brake go, in its pocket
   B.add(laid(box(-0.4545, 0.9575, -0.3535, 0.9785, 0.003, 0.02), [[-0.4515, -0.4205], [-0.4185, -0.3895], [-0.3875, -0.3565]].flatMap(([a, b]) => [0.9630, 0.9730].map(y => box(a, y - 0.0032, b, y + 0.0032, 0.001))), (x, y) => z(x, y) - 0.0012, { depth: 0.005, bevel: 0.0008 }), PAL.trim);
 }

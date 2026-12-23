@@ -66,7 +66,7 @@ export function normal(p) { const e = 4e-4, x = p[0], y = p[1], z = p[2], o = da
 /** Rear face of the dash */
 export function frontZ(x, y) { const p = [x, y, -0.66]; return -0.66 + land(p, [0, 0, 1]); }
 /** Points of the pad: x across, s from the foot of the glass (0) along the top (1) and over the brow (2) to the level where the rear face takes over */
-const BROW = Array.from({ length: 163 }, (_, i) => { const x = (i - 81) * 0.01; let y = 1.3285; if (Math.abs(x) > 0.6 || (x > 0.1 && x < 0.3)) for (; y > 1.18; y -= 0.002) { const z = frontZ(x, y); if (z > -1.05 && normal([x, y, z])[1] < 0.90) break; } return y; }).map((y, i, a) => Math.min(y, a[i - 1] ?? 9, a[i + 1] ?? 9));
+const BROW = Array.from({ length: 163 }, (_, i) => { const x = (i - 81) * 0.01; let y = 1.3285; const ok = () => { const z = frontZ(x, y); return z > -1.05 && normal([x, y, z])[1] < 0.90; }; if (Math.abs(x) > 0.6 || (x > 0.1 && x < 0.3)) { while (y > 1.18 && !ok()) y -= 0.004; if (y < 1.3285) for (let d = 0.002; d > 0.0002; d /= 2) { y += d; if (!ok()) y -= d; } } return y; }).map((y, i, a) => { const p = a[i - 1] ?? y, q = a[i + 1] ?? y; return Math.min(y, (p + 2 * y + q) / 4); });
 /** Height at which the rear face takes over from the pad */
 export const brow = x => { const u = clamp((x + 0.81) * 100, 0, 161.99), i = u | 0; return lerp(BROW[i], BROW[i + 1], u - i); };
 /** Middle of the fan over the brow: inside the body, so farther back at the ends, where the caps turn away */
@@ -130,7 +130,7 @@ const holds = (l, [x, y]) => { let c = false; for (let i = 0, j = l.length - 1; 
  * keep must not change faster than the distance does. open(x, y): true where the edge runs on under a neighbour and is not rolled.
  * The outline is followed first, then filled with triangles that are divided where the surface turns or a side is longer than max(x, y).
  */
-export function sheet(box, P, N, keep, { edge = roll(0.0016, 0.007), max = 0.030, bend = 0.970, tol = 0.00006, least = 0.0028, leaf = 0.0020, open } = {}) {
+export function sheet(box, P, N, keep, { edge = roll(0.0016, 0.007), max = 0.030, bend = 0.970, tol = 0.00010, least = 0.0036, leaf = 0.0020, open } = {}) {
   const r = edge ? edge[edge.length - 1][0] : 0, [bx0, by0, bx1, by1] = box, field = (x, y) => Math.min(keep(x, y) - r, x - bx0 - 1e-5, bx1 - x - 1e-5, y - by0 - 1e-5, by1 - y - 1e-5), lim = typeof max === 'number' ? () => max : max;
   const loops = trace([bx0 - 0.0007, by0 - 0.0007, bx1 + 0.0008, by1 + 0.0008], field, tol, leaf), outer = loops.filter(l => area(l) > 0).sort((a, b) => area(a) - area(b)), holes = outer.map(() => []); for (const l of loops) if (area(l) < 0) { const i = outer.findIndex(o => holds(o, l[0])); if (i >= 0) holes[i].push(l); }
   const X = [], Y = [], pos = [], nor = [], add = (x, y) => { const p = P(x, y), n = N(p, x, y); X.push(x); Y.push(y); pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); return X.length - 1; };

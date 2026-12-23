@@ -9,7 +9,9 @@ async function read(url, three) {
 }
 /** The memory of all arrays in the answer, to be handed over and not copied */
 const memory = (x, all = new Set()) => { if (ArrayBuffer.isView(x)) all.add(x.buffer); else if (x && typeof x === 'object') for (const k in x) memory(x[k], all); return all; };
-onmessage = async ({ data: [three, url, name, args] }) => {
+// Some of the modules imported here are workers in their own right and would take over `onmessage`: this file listens in another way and lets them assign it to nothing
+Object.defineProperty(self, 'onmessage', { set() {} });
+addEventListener('message', async ({ data: [three, url, name, args] }) => {
   if (!name) { file(url, three).then(u => import(u)).catch(() => {}); return; } // only a hint what will be wanted
   try { const out = await (await import(await file(url, three)))[name](...args); postMessage(out, [...memory(out)]); } catch (e) { setTimeout(() => { throw e; }); } // thrown late, it reaches the page, which then does the work itself
-};
+});

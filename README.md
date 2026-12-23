@@ -37,6 +37,7 @@ Time of day and distance to the storm are on the title screen. Press Esc to chan
 | W A S D or arrows | Drive |
 | Space | Handbrake |
 | Mouse | Look around, after clicking the view |
+| O | Outside view; the mouse circles the truck |
 | B | Look back while held |
 | V | Wipers |
 | H | Headlights |

@@ -22,15 +22,19 @@ const REFLECT = BODY_AMBIENT.replace(/vec3 ambientSpecular[^\n]*\n/, AROUND + /*
 float gGloss = -1.0;                                              /* share of a sharp reflection over the blurred one; -1: worked out from the roughness */
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){ vec3 c = around(P, R, rough); if (gGloss < 0.0) gGloss = 0.80*smoothstep(0.50, 0.42, rough); if (gGloss > 0.0) c = mix(c, around(P, R, 0.13), gGloss); return c*gCoat; }
 `);
+/** Flanks keep less dust than what lies flat */
+const CLEAN = 's.albedo = mix(s.albedo, vCol.rgb*(1.0 - 0.18*uWetBody), 0.6*(1.0 - sat(no.y*1.6)));';
+const SPLASH = '0.22*(n*0.35 + texture2D(tNoise, vT.zy*2.3).r*0.65 - 0.5)';                /* upper edge of the road dirt, n = fine noise */
 const FINISH = /* glsl */`
-      if (paint > 0.5 && vMat.y < 0.5 && inBed < 0.5) { s.albedo = mix(s.albedo, vCol.rgb*(1.0 - 0.18*uWetBody), 0.6*(1.0 - sat(no.y*1.6))); gCoat = 1.0; gGloss = 0.80*(1.0 - 0.75*sat(no.y))*(1.0 - 0.6*uWetBody) + 0.6*uWetBody; float in_ = smoothstep(35.0, 100.0, vUv.x); gSun *= 1.0 - in_; s.ao *= 1.0 - 0.93*in_; gCoat = 1.0 - 0.95*in_; }   /* little light gets into the shut lines */
+      if (paint > 0.5 && vMat.y < 0.5 && inBed < 0.5) { ${CLEAN} gCoat = 1.0; gGloss = 0.80*(1.0 - 0.75*sat(no.y))*(1.0 - 0.6*uWetBody) + 0.6*uWetBody; float n = texture2D(tNoise, vT.zy*vec2(9.0, 11.0)).r, low = (1.0 - smoothstep(0.42, 0.78, vT.y + ${SPLASH}))*(1.0 - 0.6*uWetBody); s.albedo = mix(s.albedo, vec3(0.20, 0.165, 0.12), low*0.34); s.roughness = mix(s.roughness, 0.7, low*0.6); gGloss *= 1.0 - low;   /* road dirt, as on the bed */
+        float in_ = smoothstep(35.0, 100.0, vUv.x); gSun *= 1.0 - in_; s.ao *= 1.0 - 0.93*in_; gCoat = (1.0 - 0.95*in_)*(1.0 - low*0.5); }   /* little light gets into the shut lines */
       s.ao *= mix(0.45, 1.0, smoothstep(0.28, 0.62, vT.y + 0.25*sat(-no.y)));     /* close over the road little sky is left */
 `;
 
 /** The same surroundings for a material that was made without them (the rear of the truck) */
 function lend(m, own) {
   if (m.name !== 'truck-body' || m.uniforms.tAround) return; Object.assign(m.uniforms, own);
-  m.fragmentShader = m.fragmentShader.replace(BODY_AMBIENT, () => REFLECT).replace(/gCoat = min\(coatMirror\([^;]*;/g, 'gCoat = 1.0;');
+  m.fragmentShader = m.fragmentShader.replace(BODY_AMBIENT, () => REFLECT).replace(/gCoat = min\(coatMirror\([^;]*;/g, 'gCoat = 1.0;').replace(/s\.albedo = base\*[^;]*;/, m => `${m} if (paint > 0.5 && vMat.y < 0.5) { ${CLEAN} }`).replace('0.16*(n - 0.5)', SPLASH);
 }
 
 /** Lamps. Local geometry: uv in metres over the glass */

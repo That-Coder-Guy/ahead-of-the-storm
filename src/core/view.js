@@ -5,6 +5,18 @@ import { EYE, HEADLAMPS, RAKE } from './dims.js';
 import { SHIFT } from './vehicle.js';
 import { PERIOD, MILE } from './world.js';
 
+// One headlamp, a rectangular sealed beam H6054: 65 W high, 35 W low, one filament at a time. [strength in 1000 candela, middle right, width, middle up, height] of
+// four lobes exp(-((h - m)/w)²), h and v sines of the angles. Fitted to the legal limits for this type (FMVSS 108, type B) within 3 % of the longer formula they were worked out with.
+const LOW = [[13.18, 4.28, 3.27, 0.102], [0.0387, 0.0098, 0.0009, 0], [0.0651, 0.1674, 0.3981, 0.688], [-0.0293, -0.0424, -0.0562, -0.004], [0.0225, 0.0304, 0.0498, 0.217]];
+const HIGH = [[32.36, 10.03, 2.07, 0.12], [0, 0, 0, 0], [0.0617, 0.1413, 0.3801, 0.688], [-0.0018, -0.0077, -0.0304, -0.004], [0.0366, 0.0494, 0.0688, 0.217]];
+const PEAK = 19.3, HOT = 300, GLASS = [1, 0.68, 0.42]; // 1000 candela where the low beam is brightest; what that is in units of the scene at night, at 1 m; colour, 3100 K to an eye half used to it
+/** The lamps by the hour. The night of the game is lifted several hundred times over a real one so that it can be driven in, and the lamps with it; by day they are what they are, 40 times weaker. */
+const lampGain = night => HOT * 40 ** (night - 1);
+function setBeam(on, night) {
+  const k = Math.min(1, Math.max(0, on - 1)), B = U.uBeam.value; for (let r = 0; r < 5; r++) for (let i = 0; i < 4; i++) { const a = LOW[r][i], b = HIGH[r][i]; B[r].setComponent(i, r === 0 ? (a + (b - a) * k) * Math.min(1, on) / PEAK : r === 2 || r === 4 ? 1 / (a + (b - a) * k) : a + (b - a) * k); }
+  const g = lampGain(night); U.uLamp.value.set(GLASS[0] * g, GLASS[1] * g, GLASS[2] * g, 0.68 * (1 - k));
+}
+
 export function createView(ctx) {
   const { car, camera } = ctx;
   // Pose: how the car stands on the road, at its centre of gravity. The truck matrix, truck space → render space, adds what is fixed: the body sits
@@ -41,7 +53,7 @@ export function createView(ctx) {
       U.uCarPos.value.copy(ctx.truck.position); U.uCarFwd.value.set(-Math.sin(car.yaw), 0, -Math.cos(car.yaw));
       for (let i = 0; i < 2; i++) U.uHeadPos.value[i].fromArray(HEADLAMPS[i]).applyMatrix4(ctx.truck.matrixWorld);
       U.uHeadDir.value.set(0, 0, -1).applyQuaternion(pose); // aimed at the road, whatever the rake
-      U.uTime.value = ctx.time;
+      setBeam(U.uHeadlight.value, U.uNight.value); U.uTime.value = ctx.time;
     },
   };
   return view;

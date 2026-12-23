@@ -195,7 +195,8 @@ async function boot() {
   const autoControls = dt => {
     const c = ctx.car, s = ctx.storm; const y = U.uSunDir.value.y, dark = y < 0.11 || s.rain > 0.12 || (s.s > -500 && s.s < 14000 && y < 0.6) || (s.s > -10000 && s.s < 14000 && y < 0.22);
     c.lights = c.lightMode === 'auto' ? (dark ? 1 : 0) : { off: 0, low: 1, high: 2 }[c.lightMode];
-    U.uHeadlight.value += (c.lights - U.uHeadlight.value) * (1 - Math.exp(-dt * 14));
+    c.drl = c.engineOn && !c.lights && c.handbrake < 0.1; // daytime running lamps: the low beam at a fraction, tail lamps and dash dark. By day nobody in the cab sees it
+    U.uHeadlight.value += ((c.lights || (c.drl && y < 0.02 ? 0.15 : 0)) - U.uHeadlight.value) * (1 - Math.exp(-dt * 14));
     U.uCabinLight.value += ((c.lights ? 1 : 0) - U.uCabinLight.value) * (1 - Math.exp(-dt * 5));
     c.wiperSpeed = c.wiperMode === 'auto' ? (s.rain > 0.45 ? 2 : s.rain > 0.12 ? 1 : s.rain > 0.015 ? 0.5 : 0) : { off: 0, low: 1, high: 2 }[c.wiperMode];
   };

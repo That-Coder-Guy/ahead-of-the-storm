@@ -65,64 +65,66 @@ export class Hits { // impacts scheduled inside one block, bucketed by sample; n
 
 export const smoothParams = (state, target, sr, n, tau) => { const k = 1 - Math.exp(-n / sr / tau); for (const key in target) state[key] = state[key] === undefined ? target[key] : state[key] + (target[key] - state[key]) * k; return state; };
 
-// ------------------------------------------------------------------------------------------------ V8
-// Cross-plane pushrod V8, firing order 1-8-4-3-6-5-7-2. Every firing sends a blow-down pulse into its bank's exhaust pipe.
-// Because the banks do not fire evenly (L R R L R L L R) and the two pipes differ in length, half-engine orders appear:
-// that uneven burble is what makes it a V8 and not a buzz. Then: pipe reflections → muffler → floor and firewall of the cab.
+// ------------------------------------------------------------------------------------------------ V6
+// 4.3 litre pushrod V6, 90 degrees, split crank pins and a balance shaft, firing order 1-6-5-4-3-2: one cylinder every 120 degrees, left and right bank by turns.
+// So there is no V8 burble but an even drone on three beats a turn (84 Hz at 65 mph), with a coarser one at half that, because the two manifolds reach the
+// one exhaust pipe at different lengths and never match quite. Then: Y piece → long pipe → muffler → floor and firewall of the cab.
 export class EngineKernel {
-  static params = { rpm: 680, load: 0, throttle: 0, run: 1, whine: 0 };
+  /** load 0..1: how full the cylinders are; whine: gear-tooth speed as road speed, whineA: how loud; cold 0..1: the clutch of the cooling fan still grips */
+  static params = { rpm: 625, load: 0, throttle: 0, run: 1, whine: 0, whineA: 0, cold: 0 };
   constructor(sr) {
-    this.sr = sr; this.rand = new Rand(17); this.p = {}; this.theta = 0; this.fired = -1; this.ticked = -1; this.rpm = 680;
+    this.sr = sr; this.rand = new Rand(17); this.p = {}; this.theta = 0; this.fired = -1; this.ticked = -1; this.rpm = 625;
     this.wander = new Wander(new Rand(5), sr / 128, [0.35, 1.7]);
-    this.bankOf = [0, 1, 1, 0, 1, 0, 0, 1];
-    this.strength = [1.04, 0.84, 1.10, 0.93, 1.06, 0.80, 1.16, 0.92];
-    this.runner = [0.0, 0.62, 0.30, 0.85, 0.12, 0.44, 0.71, 0.25].map(ms => Math.round(ms * 0.001 * sr)); // header length differences
-    this.side = [0, 1].map(i => ({ inject: new Delay(sr * 0.004), rise: 0, body: 0, pipe: new Delay(sr * 0.03), len: sr * [0.0113, 0.0137][i], lp: 0 }));
-    this.muffA = new Delay(sr * 0.01); this.muffB = new Delay(sr * 0.02); this.mufLp = new Svf(sr, 620, 0.8); this.tail = 0; this.dcX = 0; this.dc = 0;
-    this.cab = new Body(sr, [[52, 1.4, 0.55], [88, 2.0, 1.0, -0.1], [127, 2.6, 0.95, 0.2], [188, 2.8, 0.8, -0.25], [266, 2.6, 0.62, 0.3], [385, 2.2, 0.5, -0.3]]);
+    this.strength = [1.03, 0.98, 1.04, 0.95, 1.01, 0.99];                                   // in firing order; even numbers are the right bank
+    this.runner = [0.0, 0.35, 0.22, 0.10, 0.41, 0.28].map(ms => Math.round(ms * 0.001 * sr)); // cast manifolds: short, nearly alike
+    this.side = [0, 1].map(i => ({ inject: new Delay(sr * 0.004), rise: 0, body: 0, pipe: new Delay(sr * 0.01), len: sr * [0.0036, 0.0051][i], lp: 0 }));
+    this.pipe = new Delay(sr * 0.03); this.pipeLp = 0;
+    this.muffA = new Delay(sr * 0.01); this.muffB = new Delay(sr * 0.02); this.mufLp = new Svf(sr, 720, 0.75); this.dc = 0;
+    this.cab = new Body(sr, [[43, 1.6, 0.75], [82, 1.4, 0.72, -0.1], [131, 1.6, 0.40, 0.2], [186, 2.2, 0.85, -0.25], [262, 2.2, 0.90, 0.3], [385, 2.0, 0.75, -0.3]]);
     this.floor = new Svf(sr, 420, 0.6); this.block = new Modes(sr, [[540, 0.0035, 0.5, -0.1], [790, 0.0028, 0.42, 0.15], [1180, 0.002, 0.3, -0.2]]);
     this.tick = new Modes(sr, [[1650, 0.0022, 0.6, -0.15], [2550, 0.0016, 0.5, 0.2], [3900, 0.0011, 0.3, -0.1]]);
     this.intake = new Svf(sr, 240, 1.6); this.intake2 = new Svf(sr, 520, 0.9); this.inEnv = 0; this.fan = new Svf(sr, 500, 0.6); this.fanR = new Svf(sr, 500, 0.6);
-    this.whinePh = 0; this.shake = 0;
+    this.whinePh = 0; this.bladePh = 0;
   }
   process(L, R, n, target) {
-    const { sr, rand, side, cab, block, tick } = this, p = smoothParams(this.p, target, sr, n, 0.035);
-    const w = this.wander.tick(), run = Math.max(0, Math.min(1, p.run)), load = Math.max(0, Math.min(1, p.load * 0.6 + p.throttle * 0.4)), rpm = Math.max(120, p.rpm + w * (6 + 6 * (1 - load)));
+    const { sr, rand, side, cab, block, tick, pipe } = this, p = smoothParams(this.p, target, sr, n, 0.035);
+    const w = this.wander.tick(), run = Math.max(0, Math.min(1, p.run)), load = Math.max(0, Math.min(1, p.load * 0.7 + p.throttle * 0.3)), rpm = Math.max(120, p.rpm + w * (5 + 5 * (1 - load)));
     const step = rpm * 6 / sr;                                            // crank degrees per sample
     const overrun = Math.max(0, Math.min(1, (rpm - 1100) / 1200)) * Math.max(0, 1 - load * 9); // off throttle above idle: weak, irregular pulses
-    const amp = (0.34 + 1.15 * load + 0.10 * rpm / 3000) * (1 - 0.35 * overrun), vary = 0.10 + 0.30 * overrun * overrun - 0.05 * load;
-    const kRise = 1 - Math.exp(-1 / ((0.00055 - 0.0003 * load) * sr)), kBody = Math.exp(-1 / ((0.0009 + 9 / (rpm * 6)) * sr));
-    const kPipe = 1 - Math.exp(-2 * Math.PI * (650 + 900 * load) / sr), refl = 0.50 - 0.1 * load;
-    const near = 0.13 - 0.045 * load; // at idle the cab is quiet enough to hear the pipe itself
-    const drive = 0.9 + 1.5 * load, inKick = p.throttle * (0.25 + 0.75 * Math.min(1, rpm / 3200)), kIn = Math.exp(-1 / ((22 / (rpm * 6)) * sr));
-    this.intake.set(170 + rpm * 0.035, 1.5); this.intake2.set(420 + rpm * 0.09, 0.8); this.fan.set(320 + rpm * 0.14, 0.6); this.fanR.set(320 + rpm * 0.14, 0.6);
-    const fanA = 0.028 * Math.pow(rpm / 2500, 1.9), tickA = 0.010 + 0.010 * rpm / 3000, wh = 2 * Math.PI * (p.whine * 118) / sr, whA = Math.min(1, p.whine / 1.5) * 0.02;
+    const rough = Math.max(0, Math.min(1, (rpm - 3200) / 1600)), amp = (0.40 + 1.05 * load + 0.14 * rpm / 3000) * (1 - 0.35 * overrun), vary = 0.05 + 0.32 * overrun * overrun + 0.10 * rough + 0.05 * (1 - load) * Math.max(0, 1 - rpm / 1100);
+    const kRise = 1 - Math.exp(-1 / ((0.00060 - 0.0003 * load) * sr)), kBody = Math.exp(-1 / ((0.0008 + 8 / (rpm * 6)) * sr));
+    const kPipe = 1 - Math.exp(-2 * Math.PI * (560 + 800 * load) / sr), refl = 0.52 - 0.1 * load, long = sr * (0.0125 - 0.0014 * load); // hot gas carries sound faster
+    const near = 0.12 - 0.03 * load; // at idle the cab is quiet enough to hear the pipe itself
+    const drive = 0.9 + 1.4 * load + 0.5 * rough, inKick = p.throttle ** 0.6 * (0.2 + 0.8 * Math.min(1, rpm / 3200)), kIn = Math.exp(-1 / ((26 / (rpm * 6)) * sr));
+    this.intake.set(150 + rpm * 0.030, 1.5); this.intake2.set(390 + rpm * 0.08, 0.8); const spin = Math.min(rpm * 1.1, 2500 + 1700 * p.cold); this.fan.set(320 + spin * 0.14, 0.6); this.fanR.set(320 + spin * 0.14, 0.6);
+    const fanA = 0.026 * Math.pow(spin / 2500, 1.9) * (1 + 1.8 * p.cold), blade = 2 * Math.PI * spin / 60 * 5 / sr, tickA = 0.008 + 0.009 * rpm / 3000, wh = 2 * Math.PI * (p.whine * 118) / sr, whA = Math.min(1, p.whine / 1.5) * 0.02 * p.whineA;
     for (let i = 0; i < n; i++) {
       this.theta += step; if (this.theta >= 720) this.theta -= 720;
-      const k = Math.floor(this.theta / 90) & 7;
+      const k = Math.min(5, Math.floor(this.theta / 120));
       if (k !== this.fired) { // combustion
-        this.fired = k; const a = amp * this.strength[k] * Math.max(0.05, 1 + vary * rand.gauss()) * run; side[this.bankOf[k]].inject.add(1 + this.runner[k], a);
+        this.fired = k; const a = amp * this.strength[k] * Math.max(0.05, 1 + vary * rand.gauss()) * run; side[k & 1].inject.add(1 + this.runner[k], a);
         for (let m = 0; m < 3; m++) block.hit(m, a * (0.028 + 0.075 * load) * (0.6 + 0.8 * rand.next())); this.inEnv += run;
       }
-      const v = Math.floor(this.theta / 45); if (v !== this.ticked) { this.ticked = v; const a = tickA * (v & 1 ? 1 : 0.6) * (0.5 + rand.next()) * (v === 5 ? 1.7 : 1) * run; for (let m = 0; m < 3; m++) tick.hit(m, a * (0.6 + 0.8 * rand.next())); }
-      const white = rand.bi(); let gas = 0;
+      const v = Math.floor(this.theta / 60); if (v !== this.ticked) { this.ticked = v; const a = tickA * (v & 1 ? 1 : 0.6) * (0.5 + rand.next()) * (v === 5 ? 1.5 : 1) * run; for (let m = 0; m < 3; m++) tick.hit(m, a * (0.6 + 0.8 * rand.next())); }
+      const white = rand.bi(); let y2 = 0;
       for (let b = 0; b < 2; b++) {
-        const s = side[b]; const x = s.inject.take(); // the pulse sits in a tiny queue so header lengths matter
+        const s = side[b]; const x = s.inject.take(); // the pulse sits in a tiny queue so the lengths of the manifold matter
         s.body = s.body * kBody + x; s.rise += (s.body - s.rise) * kRise;
-        const pulse = s.rise * (1 + 0.42 * white);                        // hot turbulent gas
-        const back = s.pipe.read(s.len); s.lp += (back - s.lp) * kPipe; const y = pulse - s.lp * refl; s.pipe.write(y); gas += y * (b ? 0.72 : 1.28);
+        const pulse = s.rise * (1 + (0.36 + 0.3 * rough) * white);        // hot turbulent gas
+        const back = s.pipe.read(s.len); s.lp += (back - s.lp) * kPipe; const y = pulse - s.lp * 0.32; s.pipe.write(y); y2 += y * (b ? 0.76 : 1.24);
       }
+      const back = pipe.read(long); this.pipeLp += (back - this.pipeLp) * kPipe; let gas = y2 - this.pipeLp * refl; pipe.write(gas); // the one pipe under the floor
       gas = Math.tanh(gas * drive * 0.55) / drive * 1.8;
       const m1 = this.muffA.read(sr * 0.0024) * 0.42; this.muffA.write(gas - m1); const m2 = this.muffB.read(sr * 0.0061) * -0.38; this.muffB.write(gas + m1 * 0.8 + m2);
       const ex = this.mufLp.tick(gas + m1 + m2); this.dc += (ex - this.dc) * (2 * Math.PI * 24 / sr); const air = ex - this.dc; // tail pipe radiates changes, not DC
       this.floor.tick(air); cab.tick(air * 0.16, air * 0.16); block.tick(); tick.tick();
       this.inEnv *= kIn; const suck = inKick * (this.inEnv * (0.55 + 0.9 * white)); this.intake.tick(suck); this.intake2.tick(suck);
-      const moan = this.intake.bp * 0.22 + this.intake2.bp * 0.13; const f1 = this.fan.tick(white) * fanA * run, f2 = this.fanR.tick(rand.bi()) * fanA * run;
+      this.bladePh += blade; const chop = 1 + 0.35 * Math.sin(this.bladePh), moan = this.intake.bp * 0.20 + this.intake2.bp * 0.12; const f1 = this.fan.tick(white) * fanA * chop * run, f2 = this.fanR.tick(rand.bi()) * fanA * chop * run;
       this.whinePh += wh; const wn = whA ? Math.sin(this.whinePh) * whA + Math.sin(this.whinePh * 2.01) * whA * 0.3 : 0;
       const mid = this.floor.lp * near + this.floor.bp * near * 0.45 + moan + wn;
       L[i] = mid + cab.l + block.l + tick.l + f1; R[i] = mid + cab.r + block.rt + tick.rt + f2;
     }
-    if (this.whinePh > 1e4) this.whinePh %= 2 * Math.PI * 100;
+    if (this.whinePh > 1e4) this.whinePh %= 2 * Math.PI * 100; if (this.bladePh > 1e4) this.bladePh %= 2 * Math.PI;
   }
 }
 

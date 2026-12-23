@@ -12,7 +12,7 @@ uniform vec3 uSunDir, uMoonDir, uKeyDir, uKeyColor; uniform float uNight;
 uniform sampler2D tDome, tIrr, tSkyView, tCloudShadow, tNoise;
 uniform vec4 uCloudShadowRect; uniform vec3 uHaze;
 uniform vec4 uStorm, uWind; uniform vec3 uFlashPos[4]; uniform vec4 uFlashI, uFlashEye;
-uniform vec3 uCarPos, uCarFwd, uHeadPos[2], uHeadDir; uniform float uHeadlight, uCabinLight;
+uniform vec3 uCarPos, uCarFwd, uHeadPos[2], uHeadDir; uniform float uHeadlight, uCabinLight; uniform vec4 uBeam[5], uLamp;
 `;
 
 export const COMMON_GLSL = /* glsl */`
@@ -81,17 +81,18 @@ float cloudShadow(vec3 P){
   vec2 uv = (q - uCloudShadowRect.xy)/uCloudShadowRect.z + 0.5;
   return textureLod(tCloudShadow, uv, 0.0).r;
 }
-/* irradiance (perpendicular) from the truck's headlights at P, direction to lamp in Lout */
+/* Irradiance (perpendicular) from the truck's headlights at P, direction to the lamp in Lout. One sealed beam a side, H6054: four soft lobes, wide and tall
+   as uBeam says (core/view.js, where the figures come from). h, v: sine of the angle right of and above the axis, which spares every arc tangent.
+   Low beam: the hot spot lies a little to the right and below the horizon, and the light to the left is held down for those who come the other way. */
 vec3 headlightAt(vec3 P, int i, out vec3 Lout){
-  vec3 d = P - uHeadPos[i]; float r2 = dot(d, d); float r = sqrt(r2); d /= r; Lout = -d;
+  vec3 d = P - uHeadPos[i]; float r2 = dot(d, d); d *= inversesqrt(r2); Lout = -d;
   if (uHeadlight <= 0.001) return vec3(0.0);
   vec3 f = uHeadDir; float z = dot(d, f); if (z <= 0.02) return vec3(0.0);
-  float k = inversesqrt(f.x*f.x + f.z*f.z)/z, h = atan((d.z*f.x - d.x*f.z)*k), v = atan((d.y - f.y*z)*k), below = min(v + 0.028, 0.0)*11.0;  /* angles right of and above the beam's axis */
-  float low = (exp(-h*h*14.0) + 0.35*exp(-h*h*3.0))*exp(-below*below)*(1.0 - smoothstep(-0.022, 0.004 + 0.03*max(h, 0.0), v));
-  float high = exp(-(h*h*40.0 + v*v*90.0))*1.7;
-  float I = low*min(uHeadlight, 1.0) + high*max(uHeadlight - 1.0, 0.0) + 0.010*z*z*min(uHeadlight, 1.0);
+  float h = d.z*f.x - d.x*f.z, v = d.y - f.y*z; vec4 a = (h - uBeam[1])*uBeam[2], b = (v - uBeam[3])*uBeam[4], e = uBeam[0]*exp(-a*a - b*b);
+  float left = 1.0 - uLamp.w*(1.0 - smoothstep(-0.0244, 0.0175, h))*smoothstep(-0.0209, -0.0079, v);
+  float I = dot(e.xyz, vec3(left))*(1.0 + 0.10*sin(h*92.0 + 2.2*sin(h*39.0) + float(i)*2.1)) + e.w;   /* the flutes of the lens leave streaks */
   I *= smoothstep(0.02, 0.55, z);            /* the lamp bowl hides the filament long before 90 degrees: no edge beside the truck */
-  return vec3(1.0, 0.86, 0.66)*I*85.0/(r2 + 1.0);
+  return uLamp.rgb*(I/(r2 + 1.0));
 }
 
 /* ---- fog ---- */

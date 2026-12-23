@@ -81,9 +81,15 @@ export function wiperMotor() {
   const r = new Rand(31), lp = new Svf(RATE, 700, 0.7); const base = render(1, t => { const w = 2 * Math.PI * t; return Math.sin(w * 118) * 0.5 + Math.sin(w * 236 + 1) * 0.35 + Math.sin(w * 354 + 2) * 0.22 + Math.sin(w * 944) * 0.10 * (1 + 0.5 * Math.sin(w * 8)) + Math.sin(w * 1180 + 1) * 0.05; }, { fadeIn: 0, fadeOut: 0, peak: 0.5 });
   for (let i = 0; i < RATE; i++) base.ch[0][i] += lp.tick(r.bi()) * 0.03; return loopable(base, 0.05);
 }
-/** dual-tone electric horn, seamless loop: two buzzing diaphragms a minor third apart behind the grille */
+/** electric horn, seamless loop: the work truck has only one, a buzzing diaphragm behind the grille on a single note */
 export function horn() {
-  const f = [400, 480], H = 22, out = render(0.5, t => { let v = 0; for (let c = 0; c < 2; c++) for (let h = 1; h <= H; h++) { const w = f[c] * h; v += Math.sin(2 * Math.PI * w * t + h * h * (0.7 + c)) * Math.exp(-(((w - 2300) / 1500) ** 2)) * 0.9 + (h < 4 ? Math.sin(2 * Math.PI * w * t) * 0.28 / h : 0); } return v; }, { fadeIn: 0, fadeOut: 0, peak: 0.7 }); return out;
+  const f = 405, H = 22, out = render(0.4, t => { let v = 0; for (let h = 1; h <= H; h++) { const w = f * h; v += Math.sin(2 * Math.PI * w * t + h * h * 0.7) * Math.exp(-(((w - 2300) / 1500) ** 2)) * 0.9 + (h < 4 ? Math.sin(2 * Math.PI * w * t) * 0.28 / h : 0); } return v; }, { fadeIn: 0, fadeOut: 0, peak: 0.7 }); return out;
+}
+/** anti-lock brakes at work: the pump hums, the valves hammer eight times a second against the pedal; seamless half-second loop */
+export function antilock() {
+  const r = new Rand(61), knock = new Modes(RATE, [[74, 0.022, 1], [180, 0.012, 0.6], [410, 0.006, 0.35]]), lp = new Svf(RATE, 900, 0.7);
+  let n = 0;
+  return loopable(render(0.55, t => { if (t * 8 >= n) { n++; for (let k = 0; k < 3; k++) knock.hit(k, 0.8 + 0.3 * r.next()); } knock.tick(); const w = 2 * Math.PI * t; return knock.l + (Math.sin(w * 120) + 0.5 * Math.sin(w * 240 + 1)) * 0.10 + lp.tick(r.bi()) * 0.12; }, { fadeIn: 0, fadeOut: 0, peak: 0.6 }), 0.05);
 }
 /** something large going by: air first pushed, then torn; centre of the pass at 0.5 of the length */
 export function whoosh(seed) {
@@ -102,7 +108,7 @@ export function gustHit() {
 /** starter motor turning the engine over until it catches */
 export function starter() {
   const r = new Rand(77), m = new Svf(RATE, 900, 1.2), lp = new Svf(RATE, 260, 0.8), click = modes(r, 5, 500, 2600, 0.01, 0.004); let ph = 0, c = 0;
-  return render(0.95, (t, i) => { if (i === 10 || i === Math.round(0.87 * RATE)) for (let k = 0; k < 5; k++) click.hit(k, r.bi() * 0.5); click.tick(); const on = Math.min(1, Math.max(0, (t - 0.05) * 14)) * Math.min(1, Math.max(0, (0.87 - t) * 22)); c = 0.5 + 0.5 * Math.sin(2 * Math.PI * 12.5 * t); ph += 2 * Math.PI * (330 + 26 * c) * (0.9 + 0.1 * on) / RATE; const s = Math.sin(ph) + 0.6 * Math.sin(ph * 2 + 1) + 0.45 * Math.sin(ph * 3) + 0.3 * Math.sin(ph * 5); m.tick(s + r.bi() * 0.9); lp.tick(r.bi()); return click.l + on * (m.bp * 0.35 * (1.15 - 0.5 * c) + lp.lp * (1 - c) * 1.4); });
+  return render(0.95, (t, i) => { if (i === 10 || i === Math.round(0.87 * RATE)) for (let k = 0; k < 5; k++) click.hit(k, r.bi() * 0.5); click.tick(); const on = Math.min(1, Math.max(0, (t - 0.05) * 14)) * Math.min(1, Math.max(0, (0.87 - t) * 22)); c = 0.5 + 0.5 * Math.sin(2 * Math.PI * 10 * t); /* six cylinders at 200 rpm */ ph += 2 * Math.PI * (330 + 26 * c) * (0.9 + 0.1 * on) / RATE; const s = Math.sin(ph) + 0.6 * Math.sin(ph * 2 + 1) + 0.45 * Math.sin(ph * 3) + 0.3 * Math.sin(ph * 5); m.tick(s + r.bi() * 0.9); lp.tick(r.bi()); return click.l + on * (m.bp * 0.35 * (1.15 - 0.5 * c) + lp.lp * (1 - c) * 1.4); });
 }
 
 /** cross-fade the end into the start so the buffer loops without a click (shortens it by `seconds`) */

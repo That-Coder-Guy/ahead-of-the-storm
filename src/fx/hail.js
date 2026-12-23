@@ -55,7 +55,7 @@ void main(){
   if (fract(aSeed.w*7.77 + aSeed.x) > keep || a < 0.004) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   /* white ice: lit from above, darker below */
   vec3 direct = uKeyColor*cloudShadow(P)*0.16 + flashIrradiance(P, vec3(0.,1.,0.))*0.28;
-  direct += min(uHeadlight, 1.0)*vec3(0.030, 0.026, 0.020);  /* glow of the lit rain ahead */
+  direct += min(uHeadlight, 1.0)*uLamp.rgb*0.00012;  /* glow of the lit rain ahead */
   if (uHeadlight > 0.001) { vec3 L0, L1; direct += (headlightAt(P, 0, L0) + headlightAt(P, 1, L1))*0.26; }
   vCol = vec4((ambient(vec3(0.,1.,0.)) + direct)*0.72, a); vAmb = (ambient(normalize(vec3(-V.x, 0.25, -V.z)))*0.5 + domeRadiance(normalize(vec3(V.x, 0.3, V.z)), 5.0)*0.45 + direct*0.5)*0.70; vQ = vec3(position.x, (position.y*2.0 - 1.0)*(L + d)/d, L/d);
 }`;

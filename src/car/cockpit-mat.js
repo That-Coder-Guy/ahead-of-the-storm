@@ -50,7 +50,7 @@ export const INST_LIGHT = 'vec3(1.0, 0.72, 0.50)';
 const PARS = /* glsl */`
 uniform vec3 uSec[8]; uniform mat4 uTruckInv; uniform float uSunIn; uniform sampler2D tCabLight; uniform vec4 uOncoming;
 /* what the low beams make of the road and the ditch in front of the hood, seen from the cab */
-vec3 beamGlow(){ return vec3(1.0, 0.84, 0.62)*0.015*min(uHeadlight, 1.6); }
+vec3 beamGlow(){ return uLamp.rgb*0.6e-4*min(uHeadlight, 1.6); }
 float instLevel(){ return texelFetch(tCabLight, ivec2(9, 0), 0).r; }
 `;
 /** Light that is the same everywhere in the cab, worked out once a frame. */

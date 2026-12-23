@@ -71,6 +71,8 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 
 `node tools/truck-check.mjs` casts rays from the driver's eye at the real parts, compares the angles of 30 edges with the drawings, searches the cab for holes (only faces turned to the eye count, as in the game) and compares the GLSL twins. Run it after moving anything; it exits 1 when something is off.
 
+`node tools/drive-check.mjs` puts the physics on a flat road without a browser and prints acceleration, braking, shifts, steering and roll beside what the real truck does (exits 1 when out of range); `--soak 10 --seeds 4` lets the autopilot drive in every weather, `--hands 3` a person with keys or pad. Run it after touching vehicle.js. The headlamps are four lobes a beam, tables in view.js, sent as `uBeam`/`uLamp`; `uHeadlight` only says how far they are up.
+
 ## Modules
 Each exports `async function create(ctx)` returning `{ update(simDt, realDt)?, prewarm?() }`. simDt is 0 when paused. `ctx.quality` (see QUALITY in main.js) has per-feature multipliers; honour yours. `ctx.settings`, `ctx.state.time` (hours), `ctx.state.mode` 'menu'|'drive'|'paused', `ctx.state.skyJump` (increments when time/storm jump: reset temporal history), `ctx.bus`.
 

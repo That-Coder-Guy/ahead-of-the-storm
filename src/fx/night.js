@@ -17,7 +17,7 @@ void main(){
   vec3 W = P + normalize(cross(ax, V))*position.x*d*0.5 + ax*(position.y - 0.5)*(L + d);
   gl_Position = projectionMatrix*(viewMatrix*vec4(W, 1.0));
   vec3 L0, L1, E = headlightAt(P, 0, L0) + headlightAt(P, 1, L1); vec3 e = 1.0 - smoothstep(0.38, 0.5, abs(rel)/box);
-  vec3 hd = P - uHeadPos[0]; float beam = E.r*(dot(hd, hd) + 1.0)/85.0; E *= smoothstep(0.10, 0.40, beam);   /* only inside the beam proper: the stray light around it is too weak to show an insect */
+  vec3 hd = P - uHeadPos[0]; float beam = E.r*(dot(hd, hd) + 1.0)/uLamp.r; E *= smoothstep(0.10, 0.40, beam);   /* only inside the beam proper: the stray light around it is too weak to show an insect */
   float flicker = 0.55 + 0.45*sin(uTime*170.0 + aSeed.w*60.0), a = uAmount*e.x*e.z*min(1.0, dia*dia/(d*d)*3.0)*pow(d/(L + d), 0.45)*smoothstep(1.4, 3.5, dist);
   if (a < 0.002 || insideTruck(P)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   a *= smoothstep(0.015, 0.06, E.r); if (a < 0.002) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }

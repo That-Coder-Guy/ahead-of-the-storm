@@ -8,6 +8,7 @@ import { KERNELS, kernelSource, Rand } from './kernels.js';
 import { thunder, THUNDER_RANGE, SOUND_SPEED } from './thunder.js';
 import { tune } from './radio.js';
 import { roadX, crossDist, hash } from '../core/world.js';
+import { TRUCK } from '../core/vehicle.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -67,7 +68,7 @@ export class Rig {
     this.k = {}; for (const name in KERNELS) { this.k[name] = this.kernel(name); this.k[name].node.connect(B[name]); }
     this.buf = {}; for (const k in this.lib) this.buf[k] = Array.isArray(this.lib[k]) ? this.lib[k].map(b => this.toBuffer(b)) : this.toBuffer(this.lib[k]);
     const loop = (name, dest) => { const g = G(0); this.loop(this.buf[name]).connect(g).connect(dest); return g; };
-    this.loops = { crickets: loop('crickets', B.nature), frogs: loop('frogs', B.nature), dayInsects: loop('dayInsects', B.nature), grass: loop('grass', B.nature), motor: loop('motor', B.foley) };
+    this.loops = { crickets: loop('crickets', B.nature), frogs: loop('frogs', B.nature), dayInsects: loop('dayInsects', B.nature), grass: loop('grass', B.nature), motor: loop('motor', B.foley), antilock: loop('antilock', B.foley) };
     const grille = F('lowpass', 2100, 0.6); grille.connect(scene); this.loops.horn = loop('horn', grille);
 
     // ---- AM radio: narrow band, small paper cone, slightly overdriven
@@ -168,7 +169,7 @@ export class Rig {
   otherHorn(ev, game) {
     if (ev.x === undefined || this.horns.length >= 3) return; const { ac } = this, big = ev.type === 'semi', g = ac.createGain(), air = ac.createBiquadFilter(); g.gain.value = 0; air.type = 'lowpass'; air.Q.value = 0.5; air.frequency.value = 2500;
     const pan = ac.createStereoPanner ? ac.createStereoPanner() : ac.createGain(); g.connect(air).connect(pan).connect(this.outside);
-    const src = (big ? [0.62, 0.78] : [1.02]).map(k => { const s = this.loop(this.buf.horn); s.connect(g); return { s, k }; });
+    const src = (big ? [0.61, 0.735, 0.77, 0.925] : [1.0, 1.21]).map(k => { const s = this.loop(this.buf.horn); s.connect(g); return { s, k }; });
     this.horns.push({ id: ev.id, x: ev.x, z: ev.z, d: 0, v: 0, t: -this.locate(game.car, ev.x, ev.z).distance / SOUND_SPEED, end: 0.42 + (big ? 4.2 : 3.6), g, pan, air, src }); // it has to get here first
   }
   stepHorns(game, dt) {
@@ -201,9 +202,10 @@ export class Rig {
     if (paused || dt <= 0) return; if (this.tuneGen) this.stepRadio(); this.stepThunder(now); this.stepHorns(game, dt);
 
     // ---- engine (with a cold start when a drive begins)
-    let run = menu || car.engineOn === false ? 0 : 1, rpm = car.rpm; const c = now - (this.crankAt ?? -1e9);
-    if (run && c >= 0 && c < 2.4 && av < 2) { if (c < 0.80) { run = 0; rpm = 210; } else rpm = Math.max(car.rpm, 680 + 820 * ss(0.8, 1.05, c) * (1 - ss(1.15, 2.3, c))); }
-    K.engine.set('rpm', rpm); K.engine.set('throttle', menu ? 0 : car.throttle); K.engine.set('load', car.engineLoad); K.engine.set('run', run); K.engine.set('whine', car.gear < 0 && !menu ? av : 0);
+    if (car.cranking && !this.cranking) this.startEngine(now); this.cranking = car.cranking; // after a stall
+    let run = menu ? 0 : car.engineOn ? 1 : car.rpm > 250 ? 0.3 : 0, rpm = car.rpm; const c = now - (this.crankAt ?? -1e9); // a dying engine still coughs a few times
+    if (run && c >= 0 && c < 2.4 && av < 2) { if (c < 0.80) { run = 0; rpm = 210; } else rpm = Math.max(car.rpm, 625 + 800 * ss(0.8, 1.05, c) * (1 - ss(1.15, 2.3, c))); }
+    K.engine.set('rpm', rpm); K.engine.set('throttle', menu ? 0 : car.throttle); K.engine.set('load', car.engineLoad); K.engine.set('run', run); const w = car.gear < 0 ? 1 : car.gear === 1 ? 0.35 : car.gear === 2 ? 0.12 : 0; K.engine.set('whine', menu ? 0 : av * (car.gear === 1 ? 1.34 : 1)); K.engine.set('whineA', w); K.engine.set('cold', car.cold); // the low gears sing, reverse most
     if (this.gear !== undefined && (this.gear < 0) !== (car.gear < 0) && !menu) this.shot(this.buf.shifter, { gain: 0.5 }); this.gear = car.gear;
 
     // ---- tyres
@@ -227,7 +229,7 @@ export class Rig {
     K.rain.set('rain', storm.rain); K.rain.set('hail', storm.hail); K.rain.set('speed', Math.max(0, head));
 
     // ---- controls
-    const L = this.loops; this.to(L.horn.gain, car.horn ? 0.30 : 0, car.horn ? 0.012 : 0.03); this.to(L.motor.gain, this.wiping ? 0.022 : 0, 0.06); this.flasher(car.signal, now);
+    const L = this.loops; this.to(L.horn.gain, car.horn ? 0.30 : 0, car.horn ? 0.012 : 0.03); this.to(L.motor.gain, this.wiping ? 0.022 : 0, 0.06); this.to(L.antilock.gain, 0.30 * car.abs, 0.02); this.flasher(car.signal, now);
     this.nature(state.time, storm, W, av, now, menu);
   }
 
@@ -239,18 +241,18 @@ export class Rig {
   /** 0..1 how much of the truck runs on the milled grooves (same place as in src/road/highway.js) */
   rumbleStrip(car, fx, fz) {
     if (Math.abs(Math.abs(car.x - roadX(car.z)) - 3.9) > 1.7 || crossDist(car.z) < 10) return 0; let k = 0;
-    for (let i = 0; i < 4; i++) { const lf = i < 2 ? 1.55 : -1.8, ll = i & 1 ? 0.82 : -0.82, wx = car.x + fx * lf + fz * ll, wz = car.z + fz * lf - fx * ll, au = Math.abs(wx - roadX(wz)); if (((wz % 16) + 16) % 16 > 3.6) k += 0.5 * ss(3.60, 3.76, au) * (1 - ss(4.05, 4.21, au)); }
+    for (let i = 0; i < 4; i++) { const lf = i < 2 ? TRUCK.a : -TRUCK.b, ll = i & 1 ? 0.815 : -0.815, wx = car.x + fx * lf + fz * ll, wz = car.z + fz * lf - fx * ll, au = Math.abs(wx - roadX(wz)); if (((wz % 16) + 16) % 16 > 3.6) k += 0.5 * ss(3.60, 3.76, au) * (1 - ss(4.05, 4.21, au)); }
     return Math.min(1, k);
   }
 
   /** irregular tar seams: front axle then rear axle, spaced by wheelbase and speed */
   seams(car, av, fz, asphalt) {
-    const z = car.z + fz * 1.55, prev = this.seamZ; this.seamZ = z; if (prev === undefined || Math.abs(z - prev) > 8 || av < 1.5 || asphalt < 0.5) return;
+    const z = car.z + fz * TRUCK.a, prev = this.seamZ; this.seamZ = z; if (prev === undefined || Math.abs(z - prev) > 8 || av < 1.5 || asphalt < 0.5) return;
     const a = Math.min(z, prev), b = Math.max(z, prev);
     for (let k = Math.floor(a / SEAM_CELL); k <= Math.floor(b / SEAM_CELL); k++) {
       if (hash(k, 771) > 0.5) continue; const at = (k + hash(k, 772)) * SEAM_CELL; if (at < a || at >= b) continue;
       const gain = 0.30 * (0.25 + 0.9 * hash(k, 773) ** 2.5) * clamp(av / 24, 0.15, 1.2) * asphalt, rate = 0.85 + 0.3 * hash(k, 774) + av * 0.003;
-      this.shot(this.buf.seam, { gain, rate }); this.shot(this.buf.seam, { gain: gain * 0.8, rate: rate * 0.93, at: 3.35 / av });
+      this.shot(this.buf.seam, { gain, rate }); this.shot(this.buf.seam, { gain: gain * 0.8, rate: rate * 0.93, at: (TRUCK.a + TRUCK.b) / av });
     }
   }
 

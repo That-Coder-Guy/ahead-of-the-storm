@@ -72,7 +72,7 @@ export function createPuffs(ctx, env) {
       const { car, origin: o, storm } = ctx;
       if (dt > 0) {
         const s = Math.sin(car.yaw), c = Math.cos(car.yaw);
-        for (let i = 0; i < 2; i++) { const l = i ? -TRUCK.track : TRUCK.track, bx = car.x + s * (TRUCK.b + 0.25) - c * l, bz = car.z + c * (TRUCK.b + 0.25) + s * l; ownCarry[i] = wheel(bx, bz, car.vx, car.vz, car.surface[2 + i], dt, ownCarry[i], 1, surfaceIsLoose(car.surface[2 + i]) ? 0.02 : 0.10); }
+        for (let i = 0; i < 2; i++) { const l = i ? -TRUCK.trackR : TRUCK.trackR, bx = car.x + s * (TRUCK.b + 0.25) - c * l, bz = car.z + c * (TRUCK.b + 0.25) + s * l; ownCarry[i] = wheel(bx, bz, car.vx, car.vz, car.surface[2 + i], dt, ownCarry[i], 1, surfaceIsLoose(car.surface[2 + i]) ? 0.02 : 0.10); }
         for (const t of vehicles()) {
           if (!t || t.active === false || Math.abs(t.z - car.z) > 260) continue;
           const yaw = t.yaw ?? t.heading ?? 0, vx = t.vx ?? -Math.sin(yaw) * (t.speed || 0), vz = t.vz ?? -Math.cos(yaw) * (t.speed || 0), big = clamp01(((t.length || 5) - 5) / 12);

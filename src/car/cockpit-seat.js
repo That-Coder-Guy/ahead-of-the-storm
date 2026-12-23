@@ -20,7 +20,7 @@ function section(pts, marks) {
 }
 
 function bench(B) {
-  const cols = [0.739, 0.7385, 0.736, 0.731, 0.722, 0.708, 0.69, 0.665, 0.63, 0.59, 0.55, 0.525, 0.507].flatMap(x => [-x, x]); for (const c of GROUPS) { for (let i = -2; i <= 2; i++) for (const d of i < 2 ? [0, 0.06, 0.17, 0.33, 0.5, 0.67, 0.83, 0.94] : [0]) cols.push(c + (i + d) * PITCH); cols.push(c - 0.068, c + 0.068); }
+  const cols = [0.739, 0.7385, 0.736, 0.731, 0.722, 0.708, 0.69, 0.665, 0.63, 0.59, 0.55, 0.525, 0.507].flatMap(x => [-x, x]); for (const c of GROUPS) { for (let i = -2; i <= 2; i++) for (const d of i < 2 ? [0, 0.08, 0.26, 0.5, 0.74, 0.92] : [0]) cols.push(c + (i + d) * PITCH); cols.push(c - 0.068, c + 0.068); }
   for (const s of [-1, 1]) cols.push(s * 0.09, s * 0.125, s * 0.17, s * 0.22, s * 0.27, s * 0.315, s * 0.35);
   const xs = [...new Set(cols.map(x => +x.toFixed(5)))].sort((a, b) => a - b), nx = xs.length - 1, us = xs.map(x => x / (2 * HALF) + 0.5);
   /** Skin stretched over a section. f(x, row) → [out along the section's normal, metres to the nearest cross seam] */
@@ -50,11 +50,11 @@ function bench(B) {
 }
 /** Head restraint in vinyl: a rounded trapezoid, wider below than on top, its two shells joined by a seam round the edge. It sits almost on the backrest, its posts in black sleeves. */
 function headRest(B, s, plain) {
-  const out = fillet([[-0.180, 0.004, 0.030], [0.180, 0.004, 0.030], [0.168, 0.120, 0.12], [0.128, 0.188, 0.055], [-0.128, 0.188, 0.055], [-0.168, 0.120, 0.12]], { seg: 8, step: 0.018 }), c = [0, 0.092], T = 0.052, n = out.length;
+  const out = fillet([[-0.180, 0.004, 0.030], [0.180, 0.004, 0.030], [0.168, 0.120, 0.12], [0.128, 0.188, 0.055], [-0.128, 0.188, 0.055], [-0.168, 0.120, 0.12]], { seg: 6, step: 0.028 }), c = [0, 0.092], T = 0.052, n = out.length;
   const D = [1, 0.992, 0.97, 0.93, 0.87, 0.78, 0.64, 0.44, 0.22, 0], ring = (k, z) => out.map(([x, y]) => [lerp(c[0], x, k), lerp(c[1], y, k), z]);                             // front and back shells: domed, with a tight edge
   const g = outward(loft([...D.slice().reverse().map(k => ring(k, -T * Math.pow(1 - Math.pow(k, 5), 0.42) - 0.003)), ring(0.990, 0), ...D.map(k => ring(k, T * 0.9 * Math.pow(1 - Math.pow(k, 5), 0.42) + 0.003))])), uv = plain(g).attributes.uv.array;
   for (let j = 0; j < 2 * D.length + 1; j++) for (let i = 0; i < n; i++) uv[(j * n + i) * 2 + 1] = Math.min(FAR, Math.abs(j - D.length) * 0.006 + (Math.abs(j - D.length) > 1 ? 0.01 : 0));
-  B.add(g, PAL.seat, at(s * 0.431, 1.2935, 0.268, -0.14)); for (const x of [-0.075, 0.075]) B.add(roundBox(0.040, 0.022, 0.034, 0.006, { n: 1 }), PAL.seal, at(s * 0.431 + x, 1.291, 0.268));
+  B.add(g, PAL.seat, at(s * 0.431, 1.2935, 0.268, -0.14)); for (const x of [-0.075, 0.075]) B.add(roundBox(0.040, 0.022, 0.034, 0.006, { n: 1, seg: 2 }), PAL.seal, at(s * 0.431 + x, 1.291, 0.268));
 }
 /** flat panel in the plane x = const from a [z, y] outline */
 function plateYZ(o, x) { const g = plate(o, [], { depth: 0.002, bevel: 0.0005, seg: 1, max: 0.09 }), p = g.attributes.position.array, n = g.attributes.normal.array; for (let i = 0; i < p.length; i += 3) { const z = p[i], d = p[i + 2]; p[i] = x - d; p[i + 2] = z; const nz = n[i], nx = -n[i + 2]; n[i] = nx; n[i + 2] = nz; } return g; }
@@ -66,8 +66,8 @@ function belts(B) {
     B.add(strap([[s * 0.722, 1.468, 0.262], [s * 0.752, 1.32, 0.268], [s * 0.776, 1.05, 0.262], [s * 0.788, 0.84, 0.262], [s * 0.792, 0.69, 0.262]], [1, 0, 0]), PAL.belt);
     B.add(strap([[s * 0.716, 1.466, 0.250], [s * 0.738, 1.32, 0.240], [s * 0.758, 1.12, 0.222], [s * 0.766, 0.985, 0.206]], [1, 0, 0.15]), PAL.belt); B.add(strap([[s * 0.767, 0.968, 0.204], [s * 0.776, 0.86, 0.176], [s * 0.783, 0.76, 0.148], [s * 0.786, 0.695, 0.134]], [1, 0, 0.1]), PAL.belt);
     // guide with its cover, orange stop, tongue
-    B.add(roundBox(0.020, 0.074, 0.082, 0.009, { n: 3, seg: 4 }), PAL.trim, at(s * 0.728, 1.492, 0.268, 0, 0, s * 0.33)); B.add(roundBox(0.012, 0.012, 0.062, 0.0045, { n: 2 }), PAL.charcoal, at(s * 0.717, 1.466, 0.257, 0, 0, s * 0.33));
-    B.add(roundBox(0.0050, 0.011, 0.054, 0.002, { n: 2 }), PAL.buckle, at(s * 0.7595, 1.075, 0.2165, 0.12));
+    B.add(roundBox(0.020, 0.074, 0.082, 0.009, { n: 1, seg: 3 }), PAL.trim, at(s * 0.728, 1.492, 0.268, 0, 0, s * 0.33)); B.add(roundBox(0.012, 0.012, 0.062, 0.0045, { n: 1, seg: 2 }), PAL.charcoal, at(s * 0.717, 1.466, 0.257, 0, 0, s * 0.33));
+    B.add(roundBox(0.0050, 0.011, 0.054, 0.002, { n: 1, seg: 2 }), PAL.buckle, at(s * 0.7595, 1.075, 0.2165, 0.12));
     const T = at(s * 0.764, 0.975, 0.205, 0, -s * Math.PI / 2, 0).multiply(at(0, 0, 0, 0, 0, s * 0.9)); B.add(plate(roundRect(0.060, 0.026, 0.006), [roundRect(0.049, 0.006, 0.002, 0, 0.003, 2)], { depth: 0.0032, bevel: 0.0008, max: 0.03, back: true }), PAL.steel, T); B.add(plate(roundRect(0.026, 0.044, 0.004, 0, -0.033), [roundRect(0.012, 0.010, 0.002, 0, -0.040, 2)], { depth: 0.0026, bevel: 0.0007, max: 0.03, back: true }), PAL.steel, T);
     // retractor under a large moulded box on the sill, its front corner cut away
     B.add(plate(fillet([[0.105, 0.520, 0.012], [0.265, 0.520, 0.075], [0.318, 0.600, 0.05], [0.318, 0.690, 0.020], [0.215, 0.700, 0.030], [0.105, 0.640, 0.030]]).map(([z, y]) => [-s * z, y]), [], { depth: 0.085, bevel: 0.014, seg: 4, max: 0.05 }), PAL.trim, at(s * 0.752, 0, 0, 0, -s * Math.PI / 2)); B.add(lathe([[0.011, -0.002], [0.011, 0.002], [0.007, 0.005], [0, 0.006]], 18), PAL.trim, at(s * 0.780, 0.682, 0.134, 0, -s * Math.PI / 2));
@@ -75,9 +75,9 @@ function belts(B) {
   // three buckles on short stalks out of moulded wells in the cushion: the driver's, then a pair for the passenger and the middle seat
   for (const [x, lean] of [[-0.185, 0.10], [0.125, -0.12], [0.200, 0.06]]) {
     const y = 0.806, M = at(x, y, 0.028, -0.38, 0, lean); B.add(plate(fillet([[-0.036, -0.020, 0.018], [0.036, -0.020, 0.018], [0.028, 0.032, 0.022], [-0.028, 0.032, 0.022]]), [roundRect(0.040, 0.020, 0.008, 0, 0.004)], { depth: 0.010, bevel: 0.004, max: 0.03 }), PAL.buckleBody, at(x, y + 0.0045, 0.012, -Math.PI / 2 + 0.20)); B.add(facing(grid(1, 1, (u, v) => [lerp(-0.024, 0.024, u), 0, lerp(-0.016, 0.014, v)]), [0, 9, 0]), PAL.gap, at(x, y + 0.0005, 0.004, 0.20));
-    B.add(roundBox(0.022, 0.060, 0.005, 0.002, { n: 2 }), PAL.charcoal, M.clone().multiply(at(0, 0.010, 0)));
-    B.add(roundBox(0.046, 0.074, 0.026, 0.0065, { n: 3, seg: 4, deform: ([a, b, c]) => { const t = clamp(b / 0.074 + 0.5); return [a * lerp(0.80, 1.04, t), b, c * lerp(0.82, 1.06, t)]; } }), PAL.buckleBody, M.clone().multiply(at(0, 0.069, 0)));
-    B.add(roundBox(0.036, 0.0215, 0.012, 0.003, { n: 2, seg: 3 }), PAL.buckle, M.clone().multiply(at(0, 0.0975, -0.0092))); B.add(roundBox(0.030, 0.003, 0.0045, 0.001, { n: 1 }), PAL.gap, M.clone().multiply(at(0, 0.1055, 0.0060)));                   // button in front, slot for the tongue behind it
+    B.add(roundBox(0.022, 0.060, 0.005, 0.002, { n: 1, seg: 2 }), PAL.charcoal, M.clone().multiply(at(0, 0.010, 0)));
+    B.add(roundBox(0.046, 0.074, 0.026, 0.0065, { n: 2, seg: 3, deform: ([a, b, c]) => { const t = clamp(b / 0.074 + 0.5); return [a * lerp(0.80, 1.04, t), b, c * lerp(0.82, 1.06, t)]; } }), PAL.buckleBody, M.clone().multiply(at(0, 0.069, 0)));
+    B.add(roundBox(0.036, 0.0215, 0.012, 0.003, { n: 1, seg: 3 }), PAL.buckle, M.clone().multiply(at(0, 0.0975, -0.0092))); B.add(roundBox(0.030, 0.003, 0.0045, 0.001, { n: 1, seg: 1 }), PAL.gap, M.clone().multiply(at(0, 0.1055, 0.0060)));                   // button in front, slot for the tongue behind it
   }
 }
 

@@ -69,9 +69,9 @@ function drawSmall(P) {
 
 /** slope along x and y (±1), ink, share of the slope lost to smaller mips */
 function pack(heights, inks) {
-  const a = heights.getImageData(0, 0, W, H).data, b = inks.getImageData(0, 0, W, H).data, h = new Float32Array(W * H).map((_, i) => a[i * 4]), q = new Float32Array(W * H), out = new Uint8Array(W * H * 4), K = 0.00001 / (2 * MM); // the canvas holds 100 steps to the millimetre
-  for (let i = 2; i < q.length - 2; i++) q[i] = (h[i - 1] + h[i + 1]) * 0.24 + h[i] * 0.52; for (let i = W; i < q.length - W; i++) h[i] = (q[i - W] + q[i + W]) * 0.24 + q[i] * 0.52; // moulded edges are round
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, sx = (h[i + 1] - h[i - 1]) * K, sy = (h[i - W] - h[i + W]) * K; out[i * 4] = 127.5 + sx * 127; out[i * 4 + 1] = 127.5 + sy * 127; out[i * 4 + 2] = b[i * 4]; out[i * 4 + 3] = Math.min(255, (sx * sx + sy * sy) * 255); }
+  const a = heights.getImageData(0, 0, W, H).data, b = inks.getImageData(0, 0, W, H).data, h = new Float32Array(W * H), q = new Float32Array(W * H), out = new Uint8Array(W * H * 4), K = 0.00001 / (2 * MM); new Uint32Array(out.buffer).fill(0x00007f7f); // flat, no ink; the canvas holds 100 steps to the millimetre
+  for (let i = 0; i < h.length; i++) h[i] = a[i * 4]; for (let i = 2; i < q.length - 2; i++) q[i] = (h[i - 1] + h[i + 1]) * 0.24 + h[i] * 0.52; for (let i = W; i < q.length - W; i++) h[i] = (q[i - W] + q[i + W]) * 0.24 + q[i] * 0.52; // moulded edges are round
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, sx = (h[i + 1] - h[i - 1]) * K, sy = (h[i - W] - h[i + W]) * K, ss = sx * sx + sy * sy; if (b[i * 4]) out[i * 4 + 2] = b[i * 4]; if (ss > 1e-6) { out[i * 4] = 127.5 + sx * 127; out[i * 4 + 1] = 127.5 + sy * 127; out[i * 4 + 3] = Math.min(255, ss * 255); } }
   return out;
 }
 
@@ -81,7 +81,7 @@ function scales() {
   const h = new Float32Array(N * N), out = new Uint8Array(N * N * 4), M = 256 / N, [cx, cy] = CELL, at = (x, y) => h[(y & N - 1) * N + (x & N - 1)];
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const X = (i + 0.5) / N * cx, Y = (j + 0.5) / N * cy * 2; let best = 9, second = 9, dy = 0; // nearest and second nearest centre, wrapped
-    for (let r = -1; r <= 2; r++) for (let c = -1; c <= 2; c++) { const px = (c + (r & 1) * 0.5) * cx, py = r * cy, d = Math.hypot(X - px, Y - py); if (d < best) { second = best; best = d; dy = Y - py; } else if (d < second) second = d; }
+    for (let r = -1; r <= 2; r++) for (let c = -1; c <= 2; c++) { const px = (c + (r & 1) * 0.5) * cx, py = r * cy, d = Math.sqrt((X - px) ** 2 + (Y - py) ** 2); if (d < best) { second = best; best = d; dy = Y - py; } else if (d < second) second = d; }
     const rim = Math.min(1, (second - best) / 0.0022); h[j * N + i] = (0.00020 * (0.5 + dy / cy * 0.8) + 0.00012) * rim * (2 - rim);
   }
   const kx = N / (2 * cx), ky = N / (4 * cy); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const o = (j * N + i) * 4, sx = (at(i + 1, j) - at(i - 1, j)) * kx, sy = (at(i, j + 1) - at(i, j - 1)) * ky; out[o] = 127.5 + sx * 127; out[o + 1] = 127.5 + sy * 127; out[o + 2] = h[j * N + i] / 0.0003 * 255; out[o + 3] = Math.min(255, (sx * sx + sy * sy) * 255); }

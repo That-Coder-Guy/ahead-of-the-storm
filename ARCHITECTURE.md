@@ -61,7 +61,7 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 |---|---|
 | A dash | cockpit-dash.js, cockpit-panel-print.js (print of radio, heater, display, map), cockpit-radio.js (radio display, clock) |
 | B cluster | cockpit-gauges.js, cockpit-print.js (faces, tell-tales, digits) |
-| C controls and seat | cockpit-wheel.js (wheel, column, stalk, shifter), cockpit-seat.js (bench, belts, floor, pedals, firewall) |
+| C controls and seat | cockpit-wheel.js (wheel, column, stalk, shifter), cockpit-seat.js (bench, belts, floor, pedals, firewall), cockpit-touch.js (what lies in their surface: pressed and printed letters, seams, floor scales; a palette entry asks for it with a fraction added to its detail layer `l`, and vUv then means what is said there) |
 | D greenhouse and doors | cockpit-cab.js (pillars, seals, headliner, visors, rear panel, shell of the interior mirror), cockpit-door.js |
 | E front, mirrors, bed | cockpit-hood.js (hood, fenders, cowl, door mirrors, antenna), cockpit-mirror.js (the mirror glass), cockpit-bed.js (bed and its light) |
 | F outside | cockpit-exterior.js (roof and door skins, the body that casts the truck's shadow) |

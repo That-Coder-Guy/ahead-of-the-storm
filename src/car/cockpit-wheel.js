@@ -11,13 +11,13 @@ const RAD = Math.PI / 180, TAU = Math.PI * 2, WAVES = 54, mm = pts => pts.map(p 
 const PAD = { top: [[0, 42], [48, 41.8], [80, 41.6], [93, 40]], gapUp: [[93, 40], [102, 35], [108.5, 27], [112.5, 17], [113.8, 8.5]], side: [[113.8, 8.5], [109, 1], [104.5, -10], [101.5, -20], [99, -36], [98, -52], [99, -68], [102, -82], [105.6, -92]], gapLow: [[105.6, -92], [102.5, -99], [97, -105.5], [90.5, -110.5], [82.7, -114]], arch: [[82.7, -114], [75, -106], [66, -100.5], [55, -97.2], [38, -95.4], [0, -95]] };
 const UPPER = [[60, 33], [93, 41], [112, 44], [128, 51.5], [141, 60], [150, 70], [160, 85], [174, 60], [179, 20], [176, -8], [166, 2], [160, 15], [150, 22], [138, 19.5], [124, 13], [113.8, 8.5], [70, -4]];
 const LOWER = [[72, -72], [105.6, -92], [118, -97.6], [131, -97], [145, -88.5], [156, -73], [163, -56], [174, -52], [160, -92], [128, -128], [88, -157], [48, -174], [54, -166], [73, -157.5], [85.5, -146], [87.5, -131], [82.7, -114], [54, -90]];
-const spokes = [mm(UPPER), mm(LOWER)], padRight = mm([...PAD.top, ...PAD.gapUp.slice(1), ...PAD.side.slice(1), ...PAD.gapLow.slice(1), ...PAD.arch.slice(1)]), padEdge = [...padRight, [0, -0.04]];
+const flatten = o => Float64Array.from(o.flatMap(([x, y], i) => { const j = o[(i + o.length - 1) % o.length]; return [x, y, j[0] - x, j[1] - y]; })), spokes = [flatten(mm(UPPER)), flatten(mm(LOWER))], padRight = mm([...PAD.top, ...PAD.gapUp.slice(1), ...PAD.side.slice(1), ...PAD.gapLow.slice(1), ...PAD.arch.slice(1)]), padEdge = flatten([...padRight, [0, -0.04]]);
 
-/** Signed distance to an outline in the plane, negative inside. */
+/** Signed distance to an outline in the plane, negative inside; o holds each corner and the way to the one before. */
 function inside(o, x, y) {
-  let d = 1e9, s = 1; for (let i = 0, j = o.length - 1; i < o.length; j = i++) {
-    const ax = o[i][0], ay = o[i][1], ex = o[j][0] - ax, ey = o[j][1] - ay, wx = x - ax, wy = y - ay, t = Math.max(0, Math.min(1, (wx * ex + wy * ey) / (ex * ex + ey * ey))), qx = wx - ex * t, qy = wy - ey * t; d = Math.min(d, qx * qx + qy * qy);
-    const a = y >= ay, b = y < o[j][1], c = ex * wy > ey * wx; if ((a && b && c) || (!a && !b && !c)) s = -s;
+  let d = 1e9, s = 1; for (let i = 0; i < o.length; i += 4) {
+    const ex = o[i + 2], ey = o[i + 3], wx = x - o[i], wy = y - o[i + 1], t = Math.max(0, Math.min(1, (wx * ex + wy * ey) / (ex * ex + ey * ey))), qx = wx - ex * t, qy = wy - ey * t; d = Math.min(d, qx * qx + qy * qy);
+    const a = wy >= 0, b = wy < ey, c = ex * wy > ey * wx; if (a === b && b === c) s = -s;
   } return s * Math.sqrt(d);
 }
 const SPOKE = 0.0106;                                   // how round the edges of the spokes are
@@ -26,30 +26,32 @@ const reach = (line, x, y) => { let d = 1e9; for (let i = 1; i < line.length; i+
 const dome = (x, y) => -0.0015 - 0.0135 * (0.72 * (x / 0.113) ** 2 + 0.36 * ((y + 0.03) / 0.075) ** 2);
 
 // The rim and the spokes are one casting: both meshes are laid on the surface of one soft union of their shapes, so that no edge shows where they meet.
+const far = (a, b) => Math.sqrt(a * a + b * b);           // much quicker than Math.hypot, and asked for some hundred thousand times
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), ENDS = [15 * RAD, -47 * RAD];
 /** thickness of the rim: hollows for the fingers on its inside and back, fading where the spokes come in */
 function tubeAt(a, b) {
-  const m = a > Math.PI / 2 ? Math.PI - a : a < -Math.PI / 2 ? -Math.PI - a : a, near = Math.max(...ENDS.map(e => Math.exp(-((Math.abs(wrap(m - e)) / 0.30) ** 4)))), back = ss(-0.10, 0.75, -0.80 * Math.cos(b) - 0.60 * Math.sin(b));
-  return RIM.r - 0.0016 * back * (1 - near) * Math.pow(0.5 - 0.5 * Math.cos(a * WAVES), 0.7);
+  const m = a > Math.PI / 2 ? Math.PI - a : a < -Math.PI / 2 ? -Math.PI - a : a, near = Math.max(...ENDS.map(e => Math.exp(-((Math.abs(wrap(m - e)) / 0.30) ** 4)))), back = near > 0.999 ? 0 : ss(-0.10, 0.75, -0.80 * Math.cos(b) - 0.60 * Math.sin(b));
+  return back === 0 ? RIM.r : RIM.r - 0.0016 * back * (1 - near) * Math.pow(0.5 - 0.5 * Math.cos(a * WAVES), 0.7);
 }
-const rimField = (x, y, z) => { const R = Math.hypot(x, y); return Math.hypot(R - RIM.R, z) - tubeAt(Math.atan2(y, x), Math.atan2(z, R - RIM.R)); };
+const rimField = (x, y, z) => { const R = far(x, y); return far(R - RIM.R, z) - tubeAt(Math.atan2(y, x), Math.atan2(z, R - RIM.R)); };
 function spokeField(k, x, y, z) { // half: only x > 0
-  const R = Math.hypot(x, y), from = k ? 0.140 : 0.112, t = ss(from, 0.172, R), h = lerp(0.0120, 0.0092, t), front = lerp(dome(x, y) - 0.0003, 0.0012, t), e = SPOKE, q = inside(spokes[k], x, y) + e, w = Math.abs(z - front + h) - h + e;
-  const d = Math.min(Math.max(q, w), 0) + Math.hypot(Math.max(q, 0), Math.max(w, 0)) - e, c = 0.0014 - inside(padEdge, x, y), m = Math.max(0.0022 - Math.abs(d - c), 0) / 0.0022; return Math.max(d, c) + m * m * 0.0022 / 4; // ends at the pad with a small round edge
+  const R = far(x, y), from = k ? 0.140 : 0.112, t = ss(from, 0.172, R), h = lerp(0.0120, 0.0092, t), front = lerp(dome(x, y) - 0.0003, 0.0012, t), e = SPOKE, q = inside(spokes[k], x, y) + e, w = Math.abs(z - front + h) - h + e;
+  const d = Math.min(Math.max(q, w), 0) + far(Math.max(q, 0), Math.max(w, 0)) - e; if (d > -0.015 && Math.max(x - 0.1138, y - 0.042, -0.114 - y) > 0.020) return d; // well clear of the pad
+  const c = 0.0014 - inside(padEdge, x, y), m = Math.max(0.0022 - Math.abs(d - c), 0) / 0.0022; return Math.max(d, c) + m * m * 0.0022 / 4; // ends at the pad with a small round edge
 }
 function field(k, x, y, z) { x = Math.abs(x); const a = rimField(x, y, z), b = spokeField(k, x, y, z), K = 0.017, h = Math.max(K - Math.abs(a - b), 0) / K; return Math.min(a, b) - h * h * K / 4; }
-const E = 0.0002, slope = (f, x, y, z) => { const a = f(x + E, y - E, z - E), b = f(x - E, y - E, z + E), c = f(x - E, y + E, z - E), d = f(x + E, y + E, z + E); return [a - b - c + d, -a - b + c + d, -a + b - c + d].map(v => v / (4 * E)); };
+const E = 0.0002, slope = (f, [x, y, z]) => { const a = f(x + E, y - E, z - E), b = f(x - E, y - E, z + E), c = f(x - E, y + E, z - E), d = f(x + E, y + E, z + E), k = 0.25 / E; return [(a - b - c + d) * k, (d + c - a - b) * k, (b + d - a - c) * k]; };
 /** Pull a point onto the surface; returns its normal. */
 function settle(p, f, turns = 3) {
-  for (let i = 0; i < turns; i++) { const n = slope(f, ...p), v = f(...p), q = v / Math.max(0.2, n[0] ** 2 + n[1] ** 2 + n[2] ** 2); p[0] -= n[0] * q; p[1] -= n[1] * q; p[2] -= n[2] * q; }
-  const n = slope(f, ...p), l = Math.hypot(...n) || 1; return n.map(v => v / l);
+  let n; for (let i = 0; i < turns; i++) { n = slope(f, p); const v = f(p[0], p[1], p[2]); if (i && Math.abs(v) < 2.5e-5) break; const q = v / Math.max(0.2, n[0] ** 2 + n[1] ** 2 + n[2] ** 2); p[0] -= n[0] * q; p[1] -= n[1] * q; p[2] -= n[2] * q; if (i === turns - 1) n = slope(f, p); }
+  const l = Math.hypot(...n) || 1; return n.map(v => v / l);
 }
 
 function casting(W) {
   // rim
   const N = WAVES * 7, M = 20, g = outward(grid(N, M, (u, v) => { const a = u * TAU, b = v * TAU, r = tubeAt(wrap(a), wrap(b)), R = RIM.R + Math.cos(b) * r; return [Math.cos(a) * R, Math.sin(a) * R, Math.sin(b) * r]; }, { closeU: true, closeV: true }));
   const p = g.attributes.position.array, n = g.attributes.normal.array, deep = new Uint8Array(p.length / 3);
-  for (let i = 0; i < p.length; i += 3) { const x = Math.abs(p[i]), m = Math.atan2(p[i + 1], x), k = m > -0.25 ? 0 : 1; if (Math.abs(m - ENDS[k]) > 0.62) continue; const s = spokeField(k, x, p[i + 1], p[i + 2]); if (s > 0.018) continue; deep[i / 3] = s < -0.004; const q = [p[i], p[i + 1], p[i + 2]], f = (a, b, c) => field(k, a, b, c); n.set(settle(q, f), i); p.set(q, i); }
+  for (let i = 0; i < p.length; i += 3) { if (p[i] < -1e-6) continue; const x = p[i], m = Math.atan2(p[i + 1], x), k = m > -0.25 ? 0 : 1; if (Math.abs(m - ENDS[k]) > 0.62) continue; const s = spokeField(k, x, p[i + 1], p[i + 2]); if (s > 0.018) continue; deep[i / 3] = s < -0.004; const q = [p[i], p[i + 1], p[i + 2]], f = (a, b, c) => field(k, a, b, c); n.set(settle(q, f), i); p.set(q, i); const row = i / 3 % N, o = i + ((N * 1.5 - row) % N - row) * 3; if (o !== i) { const w = n.subarray(i, i + 3); p.set([-q[0], q[1], q[2]], o); n.set([-w[0], w[1], w[2]], o); deep[o / 3] = deep[i / 3]; } } // the left half is its mirror image
   const ix = Array.from(g.index.array), keep = []; for (let i = 0; i < ix.length; i += 3) if (!(deep[ix[i]] && deep[ix[i + 1]] && deep[ix[i + 2]])) keep.push(ix[i], ix[i + 1], ix[i + 2]); g.setIndex(keep); W.add(g, PAL.wheelRim);
   // spokes: rings across, from the pad to the middle of the rim
   const EDGE = [[mm([[93.5, 41.5], [112, 44], [128, 51.5], [141, 60], [150, 70], [156, 80], [161, 88]]), mm([[115.2, 8.8], [124, 13], [138, 19.5], [150, 22], [160, 15], [166, 2], [169, -10]])], [mm([[106.8, -92.4], [118, -97.6], [131, -97], [145, -88.5], [156, -73], [162, -58], [166, -48]]), mm([[83.2, -115.4], [87.5, -131], [85.5, -146], [73, -157.5], [56, -165.5], [44, -170], [36, -172]])]];

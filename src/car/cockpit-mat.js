@@ -57,7 +57,7 @@ float instLevel(){ return texelFetch(tCabLight, ivec2(9, 0), 0).r; }
 export function createCabLight() {
   const rt = makeRT(10, 1, { min: THREE.NearestFilter, mag: THREE.NearestFilter }), pass = new Pass(SKY_LIB + PARS.replace('float instLevel', 'float unused') + /* glsl */`
     uniform sampler2D tExpo; uniform float uSecAvg[8];
-    vec3 sector(int i){ return textureLod(tDome, dirToUV(uSec[i]), i == 1 ? 4.5 : 5.5).rgb + (i == 0 ? beamGlow() : i == 1 ? beamGlow()*0.30 : vec3(0.0)); }
+    vec3 sector(int i){ return textureLod(tDome, dirToUV(uSec[i]), i == 1 ? 4.5 : 5.5).rgb + (i == 0 ? beamGlow()*0.33 : i == 1 ? beamGlow()*0.10 : vec3(0.0)); /* of what the beams make of the road the hood hides the most from everything but the eye: the roof stays darker than the sky */ }
     void main(){ int i = int(gl_FragCoord.x);
       if (i < 8) { vec3 L = sector(i); gl_FragColor = vec4(L, lum(L)); return; }
       if (i == 9) { gl_FragColor = vec4(clamp(0.108*pow(exp(texelFetch(tExpo, ivec2(0), 0).r)/0.05, 0.62), 0.004, 0.7), 0.0, 0.0, 1.0); return; }
@@ -92,13 +92,14 @@ vec3 gN0, gB; float gSpec = 1.0, gBlue = 1.0;   /* unperturbed normal, bounced l
 ${WINDOW_MASK_GLSL}
 vec3 ambientDiffuse(vec3 P, vec3 N){
   float k = 1.0 + 1.25*dot(N - gN0, vD);                        /* relief shades against the main light direction */
-  return (vE*max(k, 0.15) + gB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(1.35, 1.0, uNight);     /* a driver's eyes open up to the shade in here a little more than one exposure can */
+  return (vE*max(k, 0.15) + gB*(0.95 + 0.50*N.y)*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(1.35, 1.0, uNight);     /* a driver's eyes open up to the shade in here a little more than one exposure can. What has bounced around comes from the pale roof more than from the black floor */
 }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){
   vec3 rt = mat3(uTruckInv)*R; float m = windowMask(vT, rt, rough); float vis = sat(vOpen*5.0 + 0.1);
   /* window glass and a camera balanced for the interior take the edge off a deep blue sky */
-  vec3 sky = m > 0.004 ? domeRadiance(R, 0.8 + rough*7.0) : vec3(0.0); if (rt.z < 0.0) sky += beamGlow()*0.6*smoothstep(0.12, -0.22, rt.y);
-  sky = mix(vec3(lum(sky)), sky, 0.62*gBlue); return mix(mix(vec3(lum(gB)), gB, gBlue)*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
+  vec3 sky = m > 0.004 ? domeRadiance(R, 0.8 + rough*7.0) : vec3(0.0); if (rt.z < 0.0) sky += beamGlow()*(0.6 - 0.42*rough)*smoothstep(0.12, -0.22, rt.y);
+  vec3 hue = vE + gB; hue = mix(hue/max(lum(hue), 1e-6), vec3(1.0), gBlue);       /* what black plastic mirrors takes the tint of the light in the cab, so at noon and at sunset it looks as neutral as the gray trim beside it */
+  sky = mix(lum(sky)*hue, sky, 0.62*gBlue); return mix(mix(lum(gB)*hue, gB, gBlue)*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
 }
 `;
 
@@ -157,7 +158,7 @@ const CABIN_SURFACE = /* glsl */`
   s.normal = normalize(vNc)*sign(dot(s.normal, vNc) + 1e-6);
   vec3 no = transpose(mat3(modelMatrix))*s.normal; gN0 = s.normal;   /* the matrices only turn: lengths stay */
   vec3 lp = vLocal; float layer = vMat.z, r4 = pow4(vMat.x), cav = 1.0; gB = texelFetch(tCabLight, ivec2(8, 0), 0).rgb;
-  gBlue = mix(0.12, 1.0, smoothstep(0.03, 0.20, lum(vCol.rgb)));   /* black plastic shows nothing but what it mirrors: a camera set for the gray cab around it sees charcoal, not navy */
+  gBlue = mix(0.12, 1.0, smoothstep(0.03, 0.20, lum(vCol.rgb)));   /* black plastic shows nothing but what it mirrors: a camera set for the gray cab around it sees charcoal, neither navy nor brown */
   float big = texture2D(tNoise, lp.xz*2.3 + lp.yy*vec2(1.7, 2.9)).r;
   if (layer < 3.5) { cav = detailNormal(lp, no, layer, vMat.w, r4); }
   s.normal = mat3(modelMatrix)*no;

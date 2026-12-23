@@ -31,7 +31,7 @@ function ridged(b, M, r, turn, line = 1) {
   const K = M.clone().multiply(at(0, 0, 0, 0, 0, turn)), w = 0.0136;
   b.add(roundBox(r * 1.93, w, 0.0175, 0.0062, { n: [8, 2, 2], seg: 4, deform: ([x, y, z]) => { const t = Math.abs(x) / r; return [x, y * (1 - 0.10 * t * t), z - (z > 0 ? 0.0030 * t * t : 0)]; } }), PAL.knob, K.clone().multiply(at(0, 0, 0.0118)));
   for (let i = -2; i <= 2; i++) for (const s of [-1, 1]) b.add(roundBox(0.0013, 0.0040, 0.0011, 0.0005, { n: 1, seg: 2 }), PAL.knob, K.clone().multiply(at(i * 0.0043, s * 0.0052, 0.0183, -s * 0.75)));
-  b.add(roundBox(r * 1.56, 0.0014, 0.0008, 0.0003, { n: [6, 1, 1], seg: 1, deform: ([x, y, z]) => [x, y, z - 0.0026 * (x / r) ** 2] }), PAL.print, K.clone().multiply(at(-r * 0.10 * line, -0.0026, 0.0201)));
+  b.add(roundBox(r * 1.56, 0.0020, 0.0008, 0.0003, { n: [6, 1, 1], seg: 1, deform: ([x, y, z]) => [x, y, z - 0.0026 * (x / r) ** 2] }), PAL.print, K.clone().multiply(at(-r * 0.10 * line, -0.0026, 0.0201)));
 }
 /** Radio knob: a soft black cap with a small pointer */
 function cap(b, x, y, r, turn) {

@@ -90,7 +90,7 @@ function ceiling(B) {
   B.add(facing(grid(across.length - 1, HEADER.length - 1, (u, v, i, j) => { const x = across[i], [z, y] = HEADER[j]; return [x, headerY(x, y, z), z]; }), [0, 1.2, -0.2]), PAL.trim);
   // the joint: over the header, then down the panel behind the seat to the rubber of the window
   const joint = HEADER.map(([z, y], i) => { const a = HEADER[Math.max(1, i) - 1], b = HEADER[Math.min(HEADER.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.0004; return [z + (b[1] - a[1]) / l, headerY(0.520, y, z) - (b[0] - a[0]) / l]; }).slice(1).filter(([z, y]) => z < rearZ(y) - 0.0004);
-  { const [, y] = joint[joint.length - 1]; for (let i = 1; i <= 9; i++) { const Y = lerp(y, REAR_WINDOW.y1 + 0.0045, i / 9), t = clamp((REAR_WINDOW.y1 + 0.011 - Y) / 0.007); joint.push([rearZ(Y) - 0.0004 + 0.007 * (1 - Math.sqrt(1 - t * t)), Y]); } }
+  { const [, y] = joint[joint.length - 1]; for (let i = 0; i <= 9; i++) { const Y = lerp(y, REAR_WINDOW.y1 + 0.0045, i / 9), t = clamp((REAR_WINDOW.y1 + 0.011 - Y) / 0.007); joint.push([rearZ(Y) - 0.0004 + 0.007 * (1 - Math.sqrt(1 - t * t)), Y]); } }
   for (const s of [-1, 1]) {
     B.add(sweep(joint.map(([z, y]) => [s * 0.520, y, z]), circle(0.0007, 6), { up: [1, 0, 0] }), PAL.joint);
     // coat hook: a broad flat tongue off the roll, turned up at its tip, a screw in its foot

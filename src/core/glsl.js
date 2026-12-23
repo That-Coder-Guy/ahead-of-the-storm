@@ -136,7 +136,7 @@ float pcf(highp sampler2DShadow t, vec3 c, float r){
 float shadowMaps(vec3 P, vec3 N){
   if (uShadowOn < 0.5) return 1.0;
 #ifdef CABIN
-  vec4 c = uShadowM2*vec4(P + N*0.004, 1.0); return pcf(tShadow2, c.xyz, 2.0);
+  vec4 c = uShadowM2*vec4(P + N*0.006, 1.0); return pcf(tShadow2, c.xyz, 3.0);   /* as soft as the sun leaves the edge of a roof a metre away */
 #else
   vec4 c = uShadowM0*vec4(P + N*0.05, 1.0);
   if (all(greaterThan(c.xyz, vec3(0.02))) && all(lessThan(c.xyz, vec3(0.98)))) return pcf(tShadow0, c.xyz, 1.8);

@@ -36,11 +36,12 @@ let M, relief;
 /** Everything that others can work on meanwhile: the driver compiles the programs, a worker draws the relief of the surfaces. */
 export function begin(ctx) {
   setDetail({ low: 0.5, medium: 0.7 }[ctx.quality.name] ?? 1); const { texture, ready } = createDetailTexture(ctx.renderer); C.tDetail.value = texture; relief = ready; ready.catch(() => {});
-  const antenna = createBodyMaterial({ transparent: true, uniforms: { uWhip: { value: new THREE.Vector2() } }, vertexPars: 'uniform vec2 uWhip; varying float vThin;', fragmentPars: 'varying float vThin;', surface: 'alpha = vThin;', vertexLocal: /* glsl */`
+  const antenna = createBodyMaterial({ transparent: true, uniforms: { uWhip: { value: new THREE.Vector2() } }, vertexPars: 'uniform vec2 uWhip; varying float vThin;', fragmentPars: 'varying float vThin;', surface: `alpha = vThin; /* wrapped in a wire spiral, one turn every 12 mm; far away it blurs to a dull black */
+    if (vLocal.y > 0.045) { float turn = 0.5 + 0.5*sin(vLocal.y*523.6 + atan(vLocal.z, vLocal.x)), fine = 1.0 - smoothstep(0.004, 0.011, fwidth(vLocal.y)); s.albedo = mix(vec3(0.016), mix(vec3(0.004), vec3(0.045), turn*turn), fine); s.roughness = mix(0.6, mix(0.8, 0.35, turn), fine); }`, vertexLocal: /* glsl */`
     /* a wire thinner than a pixel is drawn 1.4 pixels wide and see-through in proportion, so it neither dashes nor crawls */
     float bk = max(pos.y, 0.0)/${WHIP.toFixed(3)}; vThin = 1.0;
     if (pos.y > 0.045 && pos.y < ${(WHIP - 0.008).toFixed(4)}) { float w = -(modelViewMatrix*vec4(0.0, pos.y, 0.0, 1.0)).z, r = max(length(pos.xz), 1e-5), need = 1.4*w/(projectionMatrix[1][1]*uRes.y); if (need > r) { vThin = max(r/need, 0.25); pos.xz *= need/r; } }
-    pos.xz += uWhip*bk*bk; pos.y -= dot(uWhip, uWhip)*bk*0.6;` }); antenna.depthWrite = true;
+    pos.z += 0.10*max(pos.y, 0.0); pos.xz += uWhip*bk*bk; pos.y -= dot(uWhip, uWhip)*bk*0.6;` }); antenna.depthWrite = true;
   M = { cabin: createCabinMaterial(TOUCH), body: createBodyMaterial(), paint: createBodyMaterial({ paintOnly: true }), outside: createBodyMaterial({ cabin: false }), antenna, bake: bakeMaterials(), gauges: gaugeMaterials(), radio: radioMaterials(), mirrors: createMirrors(ctx),
     map: createCabinMaterial({ uniforms: { tPrint: { value: null } }, fragmentPars: 'uniform sampler2D tPrint;', side: THREE.DoubleSide, surface: 'vec3 pr = texture2D(tPrint, vUv*vec2(0.55, 0.52) + 0.2).rgb; pr *= pr*0.95; s.albedo = pr*0.62*mix(0.90, 1.0, smoothstep(0.0, 0.02, abs(vUv.x - 0.5)));' }) };
   const cast = [M.cabin, M.body, M.paint, M.outside, M.map];

@@ -194,7 +194,7 @@ vec3 noLamp(out vec3 L){ L = vec3(0.0); return vec3(0.0); }
 const BODY_AMBIENT = /* glsl */`
 float gCoat = 1.0, gBed = 0.0, gSun = 1.0;                        /* share of the mirrored sky kept, inside the bed, sun past the bed walls; set in the surface hook */
 vec3 ambientDiffuse(vec3 P, vec3 N){ return gBed > 0.5 ? ambient(normalize(N + vec3(0.0, 0.9, 0.0))) : ambient(N); }
-vec3 ambientSpecular(vec3 P, vec3 R, float rough){ R.y = max(R.y, 0.0); vec3 c = domeRadiance(normalize(R), 0.5 + rough*7.5); return mix(vec3(lum(c)), c, 0.60 + 0.40*gCoat)*gCoat; }
+vec3 ambientSpecular(vec3 P, vec3 R, float rough){ float down = smoothstep(0.04 + 0.1*rough, -0.06 - 0.3*rough, R.y); R.y = max(R.y, 0.02); vec3 c = domeRadiance(normalize(R), 0.5 + rough*7.5); c = mix(c, ambient(vec3(0.0, -1.0, 0.0)), down); /* below the horizon the coat mirrors the land */ return mix(vec3(lum(c)), c, 0.60 + 0.40*gCoat)*gCoat; }
 ${NEEDLESS}#define cloudShadow(P) (cloudShadow(P)*gSun)
 `;
 /** Bodywork outside the cab: hood, fenders, mirror shells, cowl, bed. Open-sky light, weathered paint, rain. Detail layer 5 = scuffed paint in the bed.
@@ -221,9 +221,9 @@ export function createBodyMaterial(extra = {}) {
       /* the limits lie clear of every face: on a face that is exactly at one, rounding would decide triangle by triangle */
       vec3 base = vCol.rgb; float inBed = step(${g(BED.z0 - 0.025)}, vT.z)*step(vT.z, ${g(BED.z1 + 0.018)})*step(abs(vT.x), ${g(BED.x + 0.030)})*step(vT.y, ${g(BED.rim - 0.003)})*step(${g(BED.floor - 0.03)}, vT.y);
       if (paint > 0.5 && vMat.y < 0.5) {
-        /* sun-tired clear coat on top panels: chalkier, paler; orange peel; washed-off dust film; bug specks */
-        float up = sat(no.y); float tired = up*up*smoothstep(0.30, 0.80, big*0.85 + mid*0.15)*(1.0 - scuffed);
-        base = mix(base, vec3(${PAL.chalk.c.join(', ')}), tired*0.45); rough = mix(rough, ${PAL.chalk.r.toFixed(2)}, tired*0.6);
+        /* sun-tired clear coat on top panels: chalkier, paler, in one broad fade down the middle (clouds of it would hide the creases); orange peel; washed-off dust film; bug specks */
+        float up = sat(no.y); float tired = up*up*(1.0 - smoothstep(0.15, 0.80, abs(vT.x) + (big - 0.5)*0.35))*(1.0 - scuffed);
+        base = mix(base, vec3(${PAL.chalk.c.join(', ')}), tired*0.34); rough = mix(rough, ${PAL.chalk.r.toFixed(2)}, tired*0.3);
         vec2 pe = texture2D(tNoise, vT.xz*7.0 + vT.yy*5.0).rg - 0.5; no = normalize(no + vec3(pe.x, 0.0, pe.y)*0.006);
         float film = vCol.a*(0.7 + 0.3*mid)*(0.35 + 0.65*up)*(1.0 - uWetBody); base = mix(base, vec3(0.27, 0.235, 0.18), film*mix(0.16, 0.30, scuffed)); rough = mix(rough, 0.55, film*0.25);
         float speck = smoothstep(0.985, 1.0, grit)*up*(1.0 - scuffed); base = mix(base, vec3(0.05, 0.045, 0.03), speck*0.5*vCol.a);
@@ -244,7 +244,7 @@ ${BED_WEAR}
       if (paint > 0.5 && vMat.y < 0.5) { float nv = max(abs(dot(s.normal, V)), 1e-3), e = envBRDF(vec3(0.04), s.roughness, nv).x; gCoat = min(coatMirror(nv, s.roughness, uWetBody)/max(e, 1e-4), 1.0); }
       /* the cowl lies in a trough between hood and glass and sees half the sky */
       float well = step(-1.225 + 0.21*vT.x*vT.x, vT.z)*step(abs(vT.x), 0.85)*(1.0 - smoothstep(1.222, 1.240, vT.y + 0.075*vT.x*vT.x))*step(vT.z, -0.94)*step(1.12, vT.y); s.ao = 1.0 - 0.55*well; s.specular = 1.0 - 0.8*well;
-      if (inBed > 0.5) { gBed = 1.0; s.ao = bedSky(vT, tn); gSun = bedSun(vT, normalize(mat3(uTruckInv)*uKeyDir)); gCoat *= s.ao*s.ao*0.6; }
+      if (inBed > 0.5) { gBed = 1.0; s.ao = bedSky(vT, tn); gSun = bedSun(vT, normalize(mat3(uTruckInv)*uKeyDir)); gCoat *= mix(s.ao*(0.25 + 0.75*s.ao), 0.35 + 0.65*s.ao, uWetBody); }
       ${extra.surface || ''}`,
   });
 }

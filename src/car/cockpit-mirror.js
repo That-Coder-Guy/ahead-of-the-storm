@@ -63,17 +63,54 @@ function warning(renderer) {
   const p = sheet(0.128, 0.016, 1024); p.ink('white'); p.text('OBJECTS IN MIRROR ARE CLOSER', 0, 0.0040, 0.0056, { weight: 600, space: 0.0003 }); p.text('THAN THEY APPEAR', 0, -0.0040, 0.0056, { weight: 600, space: 0.0003 }); return texture(p.c, renderer);
 }
 
+/* How steeply the rear camera looks down over the closed gate, and where that line meets the road */
+const DROP = (CAM[1] - BED.rim - 0.012) / (BODY.tail + 0.03 - CAM[2]), BEHIND = (CAM[1] + RAKE * CAM[2]) / (DROP - RAKE);
+
 /* What the door mirrors need: the road and everything on it from where they stand, and the side of the truck. */
 const OUTSIDE = /* glsl */`
 uniform sampler2D tFlank;
 const vec3 CAM = vec3(${CAM.map(f).join(', ')});
-/* A point seen from the rear camera, unless the bed hides it from there. A stretch of road that is hidden is made up from the road behind it, folded over: the lines stay where they belong */
-vec3 clearOfBed(vec3 p){ vec3 d = p - CAM; float drop = ${f(CAM[1] - BED.rim - 0.012)}, tail = ${f(BODY.tail + 0.03 - CAM[2])}, z = -d.y*tail/drop; if (d.y < 0.0 && d.z < z && abs(d.x)*drop < -d.y*(${f(BODY.halfWidth + 0.02)} - sign(d.x)*CAM.x)) d.z = z + 0.7*(z - d.z); return d; }
+/* The road seen from the rear camera. The bed hides a stretch of it, which is made up from the road behind that, folded over: the lines stay where they belong. Where a vehicle
+   stands on that road, it is taken from the other side of the centre line, or from the middle of that lane */
+float centre(float z){ vec2 q = uCarPos.xz - uCarFwd.xz*z; return (q.x - roadX(q.y))*uCarFwd.z; }
+bool taken(vec3 d, vec2 uv){ return textureLod(tRear, uv, 0.0).a*-(uRearRot*d).z > 1.22; }
+vec3 roadAt(vec3 p){
+  vec3 d = p - CAM; const float LOW = ${f(BEHIND)}; vec2 uv = rearUV(d);
+  if (d.y < 0.0 && d.z < LOW && -d.y > ${f(DROP)}*d.z && abs(d.x)*${f(CAM[1] - BED.rim)} < -d.y*(${f(BODY.halfWidth + 0.02)} - sign(d.x)*CAM.x)) {
+    d.z = LOW*1.07 + 0.3*(LOW - d.z); d.y = -CAM.y - ${f(RAKE)}*(d.z + CAM.z); float c = centre(d.z + CAM.z); d.x += c - centre(p.z); uv = rearUV(d);
+    if (taken(d, uv)) { d.x = 2.0*(c - CAM.x) - d.x; uv = rearUV(d); if (taken(d, uv)) { d.x = c - 2.6 - CAM.x; uv = rearUV(d); } }
+  }
+  return rearView(uv);
+}
+/* What a ray from this glass meets in the rear picture. There it runs along a straight line, evenly in w = 1/depth: from its near end in to the road or the sky it is
+   compared with the depths of the picture, and ends on the first face it goes through. Where it slips behind something it goes on; if it never comes out again, what it
+   would see is hidden from the rear camera and is made up from beside that thing, folded over its edge. T: metres to the end, for the shadow on the road */
 vec3 follow(vec3 p, vec3 r, out float T){
-  float fall = r.y + ${f(RAKE)}*r.z, far = fall < -4e-4 ? (p.y + ${f(RAKE)}*p.z)/-fall : 3000.0; T = min(far, 3000.0);
-  float z0 = -(uRearRot*(p - CAM)).z, rz = -(uRearRot*r).z;
-  for (int i = 0; i < 4; i++) { vec3 d = clearOfBed(p + r*T); float z = 1.0/max(textureLod(tRear, rearUV(d), 1.0).a, 3.4e-4); if (z < ${f(BODY.tail + 0.6 - CAM[2])}) break; float t = clamp((z - z0)/max(rz, 0.05), 3.0, 3000.0); T = mix(T, t, 0.8); }
-  return p + r*T;
+  vec3 q0 = uRearRot*(p - CAM), q = uRearRot*r; float rz = max(-q.z, 0.05), fall = r.y + ${f(RAKE)}*r.z, far = fall < -4e-4 ? (p.y + ${f(RAKE)}*p.z)/-fall : 1e5, z0 = -q0.z, end = 1.0/(z0 + rz*far); end *= smoothstep(0.004, 0.012, end); /* as the picture has it (core/pipeline.js) */
+  vec2 k = vec2(-0.5, 0.5)/uRearTan, A = q.xy/rz*k + 0.5, B = (q0.xy - q.xy*(z0/rz))*k, size = vec2(textureSize(tRear, 0)), last = size*vec2(0.996, 0.988), first = size*vec2(0.004, 0.012);
+  float state = 0.0, near = 0.4, front = near, edge = 0.0, a, w; const float STEPS = 40.0; T = far; /* state 1: behind something, 2: behind our own bed */
+  #define DEPTH(w) texelFetch(tRear, ivec2(clamp((A + B*(w))*size, first, last)), 0).a
+  #define SLACK (0.003 + 0.02*w)
+  #define OURS(w, a) (a > ${f(1 / (BODY.tail + 0.6 - CAM[2]))} && abs(CAM.x - (A.x + B.x*(w) - 0.5)/(k.x*a)) < 1.1)
+  for (float i = 0.0; i <= STEPS; i++) {
+    float s = 1.0 - i/STEPS; w = end*0.5 + (near - end*0.5)*s*s; a = DEPTH(w); if (OURS(w, a)) { state = 2.0; if (w <= end) break; front = w; continue; }
+    if (state == 2.0 && w <= end) break;
+    if (a < w) { front = w; state = 0.0; continue; }
+    if (state == 1.0 && a - w > SLACK) continue;
+    float lo = front, hi = w, ah = a; if (state == 0.0) {
+      for (int j = 0; j < 5; j++) { float m = 0.5*(lo + hi), am = DEPTH(m); if (am > m) { hi = m; ah = am; } else lo = m; }
+      if (ah - hi > SLACK) { state = 1.0; edge = lo; continue; }
+    } else if (state == 2.0) { /* the foot of a vehicle close behind us, below the edge of our gate */
+      for (int j = 0; j < 5; j++) { float m = 0.5*(lo + hi), am = DEPTH(m); if (OURS(m, am)) lo = m; else hi = m; }
+      vec2 foot = A + B*a; float rim = A.y + B.y*hi; if (abs(texelFetch(tRear, ivec2(clamp(vec2(foot.x, rim + 0.012)*size, first, last)), 0).a - a) > 2.0*SLACK) { state = 1.0; edge = a; continue; }   /* it passes beside it */
+      T = (1.0/a - z0)/rz; return rearView(vec2(foot.x, rim + 0.012 + 0.5*max(rim - foot.y, 0.0)));
+    }
+    w = a = hi; for (int j = 0; j < 2; j++) { float b = textureLod(tRear, A + B*a, 0.0).a; if (abs(b - a) < SLACK) a = b; } if (abs(DEPTH(a) - a) > SLACK) a = hi;   /* smooth from pixel to pixel */
+    T = (1.0/max(a, 1e-5) - z0)/rz; return rearView(A + B*a);
+  }
+  if (state == 2.0) return roadAt(p + r*min(far, 3000.0));
+  vec2 uv = A + B*end; if (state == 1.0) { float e = A.x + B.x*edge; e += sign(e - uv.x)*0.003; uv.x = e + (e - uv.x)*0.6; for (float j = 1.0; j < 12.0; j++) { if (texelFetch(tRear, ivec2(clamp(uv*size, first, last)), 0).a < end*1.3 + 0.006) break; uv.x += sign(e - A.x - B.x*end)*(mod(j, 2.0)*2.0 - 1.0)*j*0.01; } }
+  return rearView(uv);
 }
 /* half width of the body at a point beside it; behind the arch it narrows toward the lamp. sill = its lower edge */
 float flankX(vec3 p, out vec4 k){
@@ -130,7 +167,7 @@ export function createMirrors(ctx) {
         #ifndef DEPTH_ONLY
         varying vec3 vT, vRim; uniform sampler2D tRear, tWords; uniform mat4 uTruckInv; uniform mat3 uRearRot; uniform vec2 uRearTan; uniform vec3 uN, uX, uY; uniform float uCurve, uWetBody, uDropT, uSunIn;
         vec2 rearUV(vec3 d){ vec3 r = uRearRot*d; float z = max(-r.z, 0.05); vec2 uv = r.xy/(z*uRearTan)*0.5 + 0.5; return vec2(1.0 - clamp(uv.x, 0.004, 0.996), clamp(uv.y, 0.012, 0.988)); }
-        vec3 rearView(vec3 d){ vec2 uv = rearUV(d), px = 0.5/vec2(textureSize(tRear, 0));
+        vec3 rearView(vec2 uv){ uv = clamp(uv, vec2(0.004, 0.012), vec2(0.996, 0.988)); vec2 px = 0.5/vec2(textureSize(tRear, 0));
           return 0.25*(textureLod(tRear, uv + px, 0.0).rgb + textureLod(tRear, uv - px, 0.0).rgb + textureLod(tRear, uv + vec2(px.x, -px.y), 0.0).rgb + textureLod(tRear, uv + vec2(-px.x, px.y), 0.0).rgb); }
         ${inside ? '' : OUTSIDE}
         #endif`,
@@ -145,7 +182,7 @@ export function createMirrors(ctx) {
         #endif
         vec3 v = normalize((uTruckInv*vec4(uCamPos, 1.0)).xyz - vT), r = reflect(-v, n);
         #ifdef INSIDE
-          vec3 c = rearView(r);
+          vec3 c = rearView(rearUV(r));
           float t = (${f((RW.z0 + RW.z1) / 2)} - vT.z)/max(r.z, 0.05); vec2 h = vT.xy + r.xy*t; vec2 a = vec2((abs(h.x) - ${f(RW.half0 - 0.03)} + ${f((RW.half0 - RW.half1) / (RW.y1 - RW.y0))}*(h.y - ${f(RW.y0)}))*0.94, abs(h.y - ${f((RW.y0 + RW.y1) / 2)}) - ${f((RW.y1 - RW.y0) / 2 - 0.03)}) + ${f(RW.r)}; float d = length(max(a, 0.0)) + min(max(a.x, a.y), 0.0) - ${f(RW.r)};   /* a trapezoid */
           vec3 room = (ambient(vec3(0.,1.,0.))*0.05 + domeRadiance(uCarFwd, 5.0)*0.10 + uKeyColor*uSunIn*0.012)*(h.y > 1.70 ? vec3(${PAL.headliner.c.join(', ')}) : vec3(${PAL.trim.c.join(', ')})); room = mix(vec3(lum(room)), room, 0.6);
           room *= smoothstep(0.0, 0.016, d)*0.75 + 0.25;                                                /* rubber seal */
@@ -155,8 +192,8 @@ export function createMirrors(ctx) {
           vec3 vinyl = room*${f(PAL.seat.c[1] / PAL.trim.c[1])}*(0.55 + 0.45*smoothstep(0.0, -0.05, sd)); c = mix(c, vinyl, 1.0 - smoothstep(-0.002, 0.003, sd));
         #else
           /* our own flank, else the road from where this glass sees it */
-          vec3 h, c; vec4 k; bool own = flank(vT, r, h, k); float T; vec3 to = follow(vT, r, T); vec3 l = mat3(uTruckInv)*uKeyDir; c = rearView(clearOfBed(to));
-          float shade = T < 14.0 && r.y < 0.0 ? bodyShade(to, l) : 0.0; if (shade > 0.0) { vec3 A = ambient(vec3(0.0, 1.0, 0.0)), K = uKeyColor/PI*max(uKeyDir.y, 0.0)*cloudShadow(uCarPos); c *= mix(vec3(1.0), A/(A + K), shade); }
+          vec3 h, c; vec4 k; bool own = flank(vT, r, h, k); float T; c = follow(vT, r, T); vec3 l = mat3(uTruckInv)*uKeyDir;
+          float shade = T < 14.0 && r.y < 0.0 ? bodyShade(vT + r*T, l) : 0.0; if (shade > 0.0) { vec3 A = ambient(vec3(0.0, 1.0, 0.0)), K = uKeyColor/PI*max(uKeyDir.y, 0.0)*cloudShadow(uCarPos); c *= mix(vec3(1.0), A/(A + K), shade); }
           vec3 body = flankColour(h, k, r, max(length(dFdx(r)), length(dFdy(r)))); if (own) c = body;
         #endif
         #ifdef WORDS

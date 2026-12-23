@@ -4,7 +4,11 @@ import { table } from '../core/dims.js';
 import { ARCH_REAR } from '../core/body-lines.js';
 import { curve, lerp, clamp, ss } from './cockpit-geo.js';
 
-const rows = t => table(t.slice().sort((a, b) => a[0] - b[0]));
+/** A smooth line through the points of a table, without overshoot: straight pieces would show as facets in the shine */
+function rows(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0]), n = p.length, d = p.slice(1).map((q, i) => (q[1] - p[i][1]) / Math.max(q[0] - p[i][0], 1e-9)), m = p.map((_, i) => { if (!i) return d[0]; if (i === n - 1) return d[n - 2]; const a = d[i - 1], b = d[i]; if (a * b <= 0) return 0; const h0 = p[i][0] - p[i - 1][0], h1 = p[i + 1][0] - p[i][0], w0 = 2 * h1 + h0, w1 = h1 + 2 * h0; return (w0 + w1) / (w0 / a + w1 / b); });
+  return x => { if (x <= p[0][0]) return p[0][1]; if (x >= p[n - 1][0]) return p[n - 1][1]; let i = 0; while (x > p[i + 1][0]) i++; const h = p[i + 1][0] - p[i][0], t = (x - p[i][0]) / h, t2 = t * t, t3 = t2 * t; return p[i][1] * (2 * t3 - 3 * t2 + 1) + m[i] * h * (t3 - 2 * t2 + t) + p[i + 1][1] * (3 * t2 - 2 * t3) + m[i + 1] * h * (t3 - t2); };
+}
 /** Half width of the smooth skin by height [y, x], without groove, channel and flare: at the cab, through the arch, ahead of the lamp */
 const FRONT = rows([[1.211, 0.8925], [1.170, 0.9075], [1.140, 0.9165], [1.095, 0.931], [1.049, 0.945], [0.992, 0.955], [0.934, 0.961], [0.872, 0.9655], [0.809, 0.967], [0.757, 0.965], [0.707, 0.962], [0.647, 0.962], [0.585, 0.957], [0.533, 0.947], [0.504, 0.937], [0.474, 0.927], [0.431, 0.903], [0.415, 0.890], [0.380, 0.868]]);
 const MIDDLE = rows([[1.211, 0.889], [1.170, 0.909], [1.143, 0.917], [1.112, 0.928], [1.081, 0.938], [1.053, 0.945], [1.025, 0.951], [0.993, 0.9555], [0.961, 0.9585], [0.923, 0.961], [0.885, 0.9615], [0.844, 0.962], [0.776, 0.961], [0.715, 0.959], [0.638, 0.956], [0.541, 0.943], [0.486, 0.926], [0.455, 0.912], [0.420, 0.893], [0.380, 0.868]]);
@@ -16,10 +20,14 @@ export const hemFront = table([[0.410, 0.428], [1.284, 0.380]]), hemRear = table
 /** Tail lamp: height, front end, and m = metres outward from the gap beside the gate, along the skin. INNER: the wall of that gap */
 export const LAMP = { y0: 0.816, y1: 1.171, z: 2.840, m: 0.010 }, INNER = 0.806;
 
-/** The wheel arch as a smooth line [z, y], its highest point, and its two flanks by height */
-export const arch = curve(ARCH_REAR.map(([z, y]) => [z, y, 0]), 72).map(([z, y]) => [z, y]), crown = Math.max(...arch.map(p => p[1]));
-const top = arch.findIndex(p => p[1] === crown);
-export const TOP_Z = arch[top][0], archFront = rows(arch.slice(0, top + 1).map(([z, y]) => [y, z])), archRear = rows(arch.slice(top).map(([z, y]) => [y, z]));
+/** The wheel arch as a smooth line [z, y], with more points where the channel runs into it */
+export const arch = (() => { const f = curve(ARCH_REAR.map(([z, y]) => [z, y, 0]), 900), out = [f[0].slice(0, 2)]; let run = 0; for (let i = 1; i < f.length; i++) { const [z, y] = f[i]; run += Math.hypot(z - f[i - 1][0], y - f[i - 1][1]); if (run > (y > 0.635 && y < 0.735 ? 0.006 : 0.020) || i === f.length - 1) { out.push([z, y]); run = 0; } } return out; })();
+/** Away from the opening, at each of those points; along the lower edge at both ends */
+export const archOut = arch.map(([, y], i) => { const a = arch[Math.max(0, i - 1)], b = arch[Math.min(arch.length - 1, i + 1)], s = i < arch.length / 2 ? -1 : 1, k = ss(0.56, 0.42, y); let z = a[1] - b[1], h = b[0] - a[0]; const l = Math.hypot(z, h); z = lerp(z / l, s, k); h = lerp(h / l, 0.05, k); const m = Math.hypot(z, h); return [z / m, h / m]; });
+/** The band around it, in which the flare lies, is a strip of its own; the rest of the skin begins at its outer edge. Highest point of that edge, and its two flanks by height */
+export const BAND = 0.112; const edge = arch.map(([z, y], i) => [z + archOut[i][0] * (BAND - 0.012), y + archOut[i][1] * (BAND - 0.012)]), crown = Math.max(...edge.map(p => p[1])), top = edge.findIndex(p => p[1] === crown);
+export const CROWN = crown, TOP_Z = edge[top][0], bandFront = table(edge.slice(0, top + 1).map(([z, y]) => [y, z]).sort((a, b) => a[0] - b[0])), bandRear = table(edge.slice(top).map(([z, y]) => [y, z]).sort((a, b) => a[0] - b[0]));
+/** Distance to the arch */
 export const archGap = (z, y) => { let b = 1e9; for (let i = 1; i < arch.length; i++) { const [az, ay] = arch[i - 1], ez = arch[i][0] - az, ey = arch[i][1] - ay, t = clamp(((z - az) * ez + (y - ay) * ey) / (ez * ez + ey * ey)); b = Math.min(b, Math.hypot(z - az - ez * t, y - ay - ey * t)); } return b; };
 
 /** Belt groove: the sheet steps in under a sharp edge at y 1.168 and swells out again. Lower channel: soft on top, a crisp round shoulder below */
@@ -39,5 +47,5 @@ export function corner(m, y, off = 0, plain = false) {
   if (m < bend) { const a = m / r; return [X - r + Math.sin(a) * (r + off), y, zr - r + Math.cos(a) * (r + off)]; }
   const z = zr - r - (m - bend); return [bedSkin(z, y, plain) + off, y, z];
 }
-/** Heights of the rows of the skin: close together at the pressed lines, the crown of the arch and the flare */
-export const ROWS = [0.444, 0.462, 0.48, 0.505, 0.53, 0.555, 0.58, 0.605, 0.63, 0.645, 0.650, 0.653, 0.656, 0.659, 0.664, 0.674, 0.688, 0.700, 0.711, 0.722, 0.735, 0.75, 0.765, 0.78, 0.793, 0.805, 0.814, 0.822, 0.829, 0.834, 0.838, 0.841, crown, 0.847, 0.852, 0.858, 0.865, 0.873, 0.882, 0.892, 0.904, 0.918, 0.935, 0.96, 0.99, 1.02, 1.05, 1.075, 1.10, 1.12, 1.135, 1.142, 1.150, 1.157, 1.163, 1.1665, 1.1678, 1.1692, 1.171, 1.176, 1.186, 1.198, 1.211];
+/** Heights of the rows of the skin: close together at the pressed lines */
+export const ROWS = [0.444, 0.462, 0.48, 0.505, 0.53, 0.555, 0.58, 0.605, 0.63, 0.645, 0.650, 0.653, 0.656, 0.659, 0.664, 0.674, 0.688, 0.700, 0.711, 0.722, 0.735, 0.76, 0.785, 0.81, 0.835, 0.86, 0.88, 0.90, 0.915, 0.927, 0.935, 0.940, CROWN, 0.948, 0.965, 0.99, 1.02, 1.05, 1.075, 1.10, 1.12, 1.135, 1.142, 1.150, 1.157, 1.163, 1.1665, 1.1678, 1.1692, 1.171, 1.176, 1.186, 1.198, 1.211].sort((a, b) => a - b);

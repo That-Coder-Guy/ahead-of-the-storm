@@ -64,6 +64,7 @@ A 1997 Chevrolet C1500 Work Truck: regular cab, 8-foot bed, Victory Red, gray vi
 | C controls and seat | cockpit-wheel.js (wheel, column, stalk, shifter), cockpit-seat.js (bench, belts, floor, pedals, firewall), cockpit-touch.js (what lies in their surface: pressed and printed letters, seams, floor scales; a palette entry asks for it with a fraction added to its detail layer `l`, and vUv then means what is said there) |
 | D greenhouse and doors | cockpit-cab.js (pillars, seals, headliner, visors, rear panel, shell of the interior mirror), cockpit-door.js |
 | E front, mirrors, bed | cockpit-hood.js (hood, fenders, cowl, door mirrors, antenna), cockpit-mirror.js (the mirror glass), cockpit-bed.js (bed and its light) |
+| F back half and wheels | cockpit-tail.js (bed sides, gate, lamps, bumper, underside, wheels), cockpit-tail-shape.js (the skin of the bed as functions, also for the shadow body), cockpit-tail-print.js; loaded only with `cam=` |
 | F outside | cockpit-exterior.js (roof and door skins, the body that casts the truck's shadow) |
 | F2 only with `cam=` | cockpit-shell.js (cab, doors, fenders, sills), cockpit-face.js (grille, lamps, front bumper), cockpit-shell-mat.js (a cube of the surroundings that paint, chrome and lamps mirror; lamp glass; the sky's shadow on the road), cockpit-skin.js (panels cut from a smooth surface, with rolled edges). `showOutside()` in cockpit.js fetches them and puts them in the cockpit's scene in place of the driver's painted skins; in the game nothing of it is loaded |
 | G glass | glass*.js |

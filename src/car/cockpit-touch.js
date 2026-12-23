@@ -4,8 +4,9 @@ import * as THREE from 'three';
 import { FONT, CPU } from './cockpit-sheet.js';
 
 /** Fractions added to the detail layer of a palette entry (the texture array rounds them off): what vUv means on that part.
-    PRINT: a place on the sheet below. SEAMS: metres to the nearest seam that runs along / across. FLOOR: metres on the unrolled mat. */
-export const PRINT = 0.1, SEAMS = 0.2, FLOOR = 0.3;
+    PRINT: a place on the sheet below. SEAMS: metres to the nearest seam that runs along / across. FLOOR: metres on the unrolled mat.
+    HOLES: those of the headliner, which are drawn in cockpit-mat.js. The mode is the fraction rounded to tenths, so stay clear of .05, .15 .. */
+export const PRINT = 0.1, SEAMS = 0.2, FLOOR = 0.3, HOLES = 0.38;
 
 const MM = 0.0003, W = 1024, H = 896;                   // metres per pixel, size of the sheet
 /** Where each print lies, in pixels: left, top, width, height */
@@ -108,8 +109,8 @@ float patch_(vec2 p, vec2 c, vec2 h, float r, float w){ vec2 q = abs(p - c) - h 
 /* a row of stitches: dark thread on a line at distance d, dashes along s; finer than a pixel they melt into an even tone */
 float stitch(float d, float s, float px){ float k = smoothstep(0.0045, 0.0011, px)*0.5, dash = 0.5 + k*2.0*(smoothstep(0.18, 0.30, abs(fract(s*222.0) - 0.5)) - 0.5); return dash*sat(1.0 - (abs(d) - 0.00035)/max(px, 0.0004))*min(1.0, 0.0007/max(px, 0.0004)); }`,
   relief: /* glsl */`
-  { float mode = floor(fract(vMat.z)*10.0 + 0.5); vec4 du = vec4(dFdx(vUv), dFdy(vUv)); vec3 dPx = dFdx(P), dPy = dFdy(P); float px = max(length(dPx), length(dPy)); gN0 = s.normal;
-  gBlue = mix(0.12, 1.0, smoothstep(0.03, 0.20, lum(s.albedo)));   /* black plastic shows nothing but what it mirrors: a camera set for the gray cab around it sees charcoal, not navy */
+  { float mode = floor(fract(vMat.z)*10.0 + 0.5);   /* no layer may lie on a border: rounding would decide pixel by pixel */
+    vec4 du = vec4(dFdx(vUv), dFdy(vUv)); vec3 dPx = dFdx(P), dPy = dFdy(P); float px = max(length(dPx), length(dPy)); gN0 = s.normal;
   if (mode == 1.0) {
     vec4 t = textureGrad(tTouch, vUv, du.xy, du.zw); vec2 g = t.xy*2.0 - 1.0; g *= step(0.012, abs(g));
     s.normal = press(s.normal, P, g*1.6, du*vec4(${(W * MM).toFixed(4)}, ${(-H * MM).toFixed(4)}, ${(W * MM).toFixed(4)}, ${(-H * MM).toFixed(4)}));

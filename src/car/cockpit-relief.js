@@ -27,14 +27,19 @@ function worley(cells, seed, warp) { // returns F2 − F1 in cell units
   }
   return out;
 }
+/** The same field pushed about by up to k pixels */
+function warped(f, seed, k) {
+  const u = valueNoise(26, seed), v = valueNoise(26, seed + 1), W = N - 1;
+  return f.map((_, i) => { const x = i % N + (u[i] - 0.5) * k + N, y = (i / N | 0) + (v[i] - 0.5) * k + N, X = x | 0, Y = y | 0, s = x - X, t = y - Y, a = (Y & W) * N, b = (Y + 1 & W) * N, c = X & W, d = X + 1 & W; return (f[a + c] * (1 - s) + f[a + d] * s) * (1 - t) + (f[b + c] * (1 - s) + f[b + d] * s) * t; });
+}
 
 const byte = v => (v <= 0 ? 0 : v >= 1 ? 255 : v * 255 + 0.5 | 0);
 
 export function relief() {
   const H = [];
-  { // 0: vinyl: pebbled cells separated by soft creases, with a few longer wrinkles (metres)
-    const w = worley(34, 11, 0.9), n = valueNoise(96, 12), l = worley(9, 14, 1.4);
-    H.push(w.map((d, i) => { const t = Math.min(1, d / 0.42); const s = t * t * (3 - 2 * t); const L = Math.min(1, l[i] / 0.10); return 0.00016 * s + 0.00003 * n[i] + 0.00005 * L; }));
+  { // 0: vinyl and moulded skin: soft wrinkles that wander, under a millimetre apart, deeper here than there (metres)
+    const a = warped(valueNoise(62, 11), 13, 26), b = warped(valueNoise(104, 12), 15, 18), d = valueNoise(22, 17), crease = (v, w) => { const t = Math.min(1, Math.abs(v - 0.5) / w); return t * t * (3 - 2 * t); };
+    H.push(a.map((v, i) => (0.6 + 0.8 * d[i]) * (0.000070 * crease(v, 0.20) + 0.000030 * crease(b[i], 0.22))));
   }
   { // 1: spark-eroded plastic
     const a = valueNoise(128, 21), b = valueNoise(64, 22), c = valueNoise(200, 23); H.push(a.map((v, i) => 0.000045 * v + 0.00004 * b[i] + 0.00002 * c[i]));

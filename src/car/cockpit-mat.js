@@ -69,7 +69,7 @@ export function createCabLight() {
 const CABIN_VERT = /* glsl */`
 attribute vec4 aCol, aMat;
 #ifndef DEPTH_ONLY
-varying vec4 vCol, vMat; varying vec3 vT, vB; varying float vCloud; centroid varying vec3 vE, vD, vNc; centroid varying float vOpen;
+varying vec4 vCol, vMat; varying vec3 vT; varying float vCloud; centroid varying vec4 vEo; centroid varying vec3 vD, vNc;
 ${PARS}
 attribute vec4 aW0, aW1;
 #endif`;
@@ -78,24 +78,27 @@ const CABIN_VWORLD = /* glsl */`
   vCol = aCol; vMat = aMat; vT = (uTruckInv*wp).xyz; vNc = wn;
   { vec3 E = vec3(0.0), D = vec3(0.0); float o = 0.0, dl = 1e-5;
     for (int i = 0; i < 8; i++) { float w = i < 4 ? aW0[i] : aW1[i - 4]; vec4 L = texelFetch(tCabLight, ivec2(i, 0), 0); E += w*L.rgb; D += w*L.a*uSec[i]; dl += w*L.a; o += w; }
-    vE = mix(vec3(lum(E)), E, 0.68); vD = D/dl; vOpen = o; vB = texelFetch(tCabLight, ivec2(8, 0), 0).rgb; vCloud = cloudShadow(wp.xyz); }
+    vEo = vec4(mix(vec3(lum(E)), E, 0.68), o); vD = D/dl; vCloud = cloudShadow(wp.xyz); }
 #endif`;
 
 // Reflections: which window does the mirror ray leave through? Everything else is dim interior.
 const CABIN_AMBIENT = /* glsl */`
 ${PARS}
-varying vec3 vT, vB; varying float vCloud; centroid varying vec3 vE, vD; centroid varying float vOpen;   /* centroid: on slivers thinner than a pixel the light would shoot far past its values at the corners and leave white specks */
-vec3 gN0; float gSpec = 1.0, gBlue = 1.0;   /* unperturbed normal, a share of the reflections and of their colour; set in the surface hook */
+varying vec3 vT; varying float vCloud; centroid varying vec4 vEo; centroid varying vec3 vD;   /* centroid: on slivers thinner than a pixel the light would shoot far past its values at the corners and leave white specks */
+/* light through the windows and, in its fourth part, how open the place is. In one, because Intel's driver hands on wrong values when a cabin material has two varyings more than these */
+#define vE max(vEo.rgb, 0.0)
+#define vOpen clamp(vEo.a, 0.0, 1.0)
+vec3 gN0, gB; float gSpec = 1.0, gBlue = 1.0;   /* unperturbed normal, bounced light, a share of the reflections and of their colour; set in the surface hook */
 ${WINDOW_MASK_GLSL}
 vec3 ambientDiffuse(vec3 P, vec3 N){
   float k = 1.0 + 1.25*dot(N - gN0, vD);                        /* relief shades against the main light direction */
-  return (vE*max(k, 0.15) + vB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(1.35, 1.0, uNight);     /* a driver's eyes open up to the shade in here a little more than one exposure can */
+  return (vE*max(k, 0.15) + gB*(0.22 + 0.78*sqrt(sat(vOpen*1.6))))*mix(1.35, 1.0, uNight);     /* a driver's eyes open up to the shade in here a little more than one exposure can */
 }
 vec3 ambientSpecular(vec3 P, vec3 R, float rough){
   vec3 rt = mat3(uTruckInv)*R; float m = windowMask(vT, rt, rough); float vis = sat(vOpen*5.0 + 0.1);
   /* window glass and a camera balanced for the interior take the edge off a deep blue sky */
   vec3 sky = m > 0.004 ? domeRadiance(R, 0.8 + rough*7.0) : vec3(0.0); if (rt.z < 0.0) sky += beamGlow()*0.6*smoothstep(0.12, -0.22, rt.y);
-  sky = mix(vec3(lum(sky)), sky, 0.62*gBlue); return mix(vB*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
+  sky = mix(vec3(lum(sky)), sky, 0.62*gBlue); return mix(mix(vec3(lum(gB)), gB, gBlue)*0.55*(0.3 + 0.7*vis), sky*0.93, m*vis);
 }
 `;
 
@@ -153,12 +156,13 @@ vec3 oncoming(vec3 P, vec3 N, vec3 V, vec3 albedo, float metal, float rough){
 const CABIN_SURFACE = /* glsl */`
   s.normal = normalize(vNc)*sign(dot(s.normal, vNc) + 1e-6);
   vec3 no = transpose(mat3(modelMatrix))*s.normal; gN0 = s.normal;   /* the matrices only turn: lengths stay */
-  vec3 lp = vLocal; float layer = vMat.z, r4 = pow4(vMat.x), cav = 1.0;
+  vec3 lp = vLocal; float layer = vMat.z, r4 = pow4(vMat.x), cav = 1.0; gB = texelFetch(tCabLight, ivec2(8, 0), 0).rgb;
+  gBlue = mix(0.12, 1.0, smoothstep(0.03, 0.20, lum(vCol.rgb)));   /* black plastic shows nothing but what it mirrors: a camera set for the gray cab around it sees charcoal, not navy */
   float big = texture2D(tNoise, lp.xz*2.3 + lp.yy*vec2(1.7, 2.9)).r;
   if (layer < 3.5) { cav = detailNormal(lp, no, layer, vMat.w, r4); }
   s.normal = mat3(modelMatrix)*no;
-  if (layer > 0.4 && layer < 0.5) { big = mix(0.5, big, 0.15); cav = mix(0.65, cav, 0.45); }   /* the moulded skin of the dash and doors is one even tone, its grain hardly shaded */
-  if (layer > 0.3 && layer < 0.4) cav -= 3.0*holes(lp.xz);
+  if (layer < 0.5) { cav = mix(0.65, cav, 0.35); if (layer > 0.4) big = mix(0.5, big, 0.15); }   /* vinyl is one even tone, its grain shows by its shading; the moulded skin of the dash and doors more so */
+  if (layer > 0.3 && layer < 0.4) cav -= 2.0*holes(lp.xz);
   s.albedo = vCol.rgb*mix(0.78, 1.06, cav)*(0.94 + 0.12*big); s.metalness = vMat.y;
   s.roughness = steadyRough4(normalize(vNor), min(r4*pow4(0.90 + 0.22*big), 1.0));
   /* dust settles on upward faces and survives in the relief */

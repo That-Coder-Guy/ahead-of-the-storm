@@ -1,7 +1,7 @@
 // Colours (linear) and finishes of the 1997 Work Truck: Victory Red gone chalky, gray vinyl inside. Estimated from photos in neutral light,
 // hue better than brightness. r: roughness, m: metalness, l: detail layer, s: relief strength, d: how much dust it holds.
 import { LAYER_VINYL, LAYER_PLASTIC, LAYER_CLOTH, LAYER_FELT, LAYER_SMOOTH, LAYER_SKIN } from './cockpit-geo.js';
-import { PRINT, SEAMS, FLOOR } from './cockpit-touch.js';
+import { PRINT, SEAMS, FLOOR, HOLES } from './cockpit-touch.js';
 const V = LAYER_VINYL, P = LAYER_PLASTIC, C = LAYER_CLOTH, F = LAYER_FELT, S = LAYER_SMOOTH;
 const RED = [0.287, 0.016, 0.018], CHARCOAL = [0.0265, 0.0258, 0.0258]; // photos say .027 .028 .033, but under a blue sky: the plastic itself is neutral
 export const PAL = {
@@ -12,7 +12,7 @@ export const PAL = {
   latch: { c: [0.028, 0.037, 0.052], r: 0.40, l: P, s: 0.4, d: 0.1 },             // release of the glove door
   seat: { c: [0.305, 0.296, 0.283], r: 0.42, l: V + SEAMS, s: 0.5, d: 0 },         // vinyl bench and head restraints
   belt: { c: [0.280, 0.270, 0.260], r: 0.85, l: C, s: 0.5, d: 0.1 },
-  headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V + 0.35, s: 0.6, d: 0 },    // vinyl; the fraction asks for its holes (cockpit-mat.js)
+  headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V + HOLES, s: 0.6, d: 0 },    // vinyl; the fraction asks for its holes (cockpit-mat.js)
   visor: { c: [0.232, 0.222, 0.216], r: 0.95, l: F, s: 1.0, d: 0 },               // covered in cloth of the trim's colour
   doorCarpet: { c: [0.200, 0.194, 0.192], r: 1.0, l: F, s: 2.4, d: 0.2 },         // fuzzy lower face of the doors
   mesh: { c: [0.045, 0.044, 0.045], r: 0.75, l: C, s: 2.0, d: 0.3 },             // speaker cloth

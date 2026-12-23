@@ -121,15 +121,15 @@ function buildFuelDoor(B) {
 
 // ------------------------------------------------------------------------------------------- underneath
 function buildUnder(D) {
-  // tubs over the rear wheels: they go in to the wall of the bed's wheel house
-  const T = [[1.262, 0.43], [1.278, 0.55], [1.300, 0.742], [1.342, 0.814], [1.402, 0.886], [1.460, 0.940], [1.522, 0.988], [1.60, 1.003], [1.765, 1.004], [1.93, 1.003], [2.042, 0.961], [2.100, 0.909], [2.150, 0.855], [2.194, 0.799], [2.232, 0.742], [2.258, 0.55], [2.275, 0.45]];   // just above its sheet, which covers it in the bed
+  // tubs over the rear wheels, just under the wheel houses of the bed and like them round in plan at both ends; the floor is open there
+  const T = [[1.262, 0.43], [1.285, 0.58], [1.3225, 0.720], [1.3265, 0.738], [1.365, 0.799], [1.422, 0.868], [1.477, 0.921], [1.535, 0.970], [1.578, 0.985], [1.65, 0.987], [1.765, 0.987], [1.88, 0.987], [1.947, 0.985], [1.996, 0.967], [2.027, 0.943], [2.083, 0.892], [2.130, 0.840], [2.172, 0.786], [2.2035, 0.738], [2.2075, 0.720], [2.250, 0.55], [2.275, 0.45]], wallX = z => { const d = clamp(0.090 - Math.min(z - 1.318, 2.212 - z), 0, 0.090); return 0.7355 - Math.sqrt(0.0905 ** 2 - d * d); };
   for (const s of [-1, 1]) {
-    D.add(facing(grid(T.length - 1, 3, (u, v, i) => { const [z, y] = T[i]; return [s * Math.min(lerp(0.645, 0.945, v), bedSkin(z, Math.max(y, 0.45)) - 0.013), y, z]; }), [s * 0.8, 0.5, 1.765]), PAL.well);
-    D.add(facing(grid(T.length - 1, 1, (u, v, i, j) => [s * 0.645, j ? T[i][1] : Math.min(T[i][1], 0.62), T[i][0]]), [s * 3, 0.7, 1.765]), PAL.well);
+    D.add(facing(grid(T.length - 1, 3, (u, v, i) => { const [z, y] = T[i]; return [s * Math.min(lerp(wallX(z), 0.945, v), bedSkin(z, Math.max(y, 0.45)) - 0.013), y, z]; }), [s * 0.8, 0.5, 1.765]), PAL.well);
+    D.add(facing(grid(T.length - 1, 1, (u, v, i, j) => [s * wallX(T[i][0]), j ? T[i][1] : Math.min(T[i][1], 0.62), T[i][0]]), [s * 3, 0.7, 1.765]), PAL.well);
     // the backs of the outer skin, seen from below and past the wheels
     for (const [a, b, hem] of [[0.405, 1.262, hemFront], [2.280, 2.86, hemRear]]) D.add(facing(grid(8, 6, (u, v) => { const z = lerp(a, b, u), y = lerp(hem(z) + 0.002, 0.735, v); return [s * (bedSkin(z, Math.max(y, 0.45), true) - 0.030), y, z]; }), [0, 0.6, 1.5]), PAL.well);
   }
-  for (const [z0, z1, w] of [[0.41, 1.30, 0.94], [1.30, 2.225, 0.646], [2.225, 2.90, 0.94]]) D.add(facing(grid(4, 3, (u, v) => [lerp(-w, w, u), 0.722, lerp(z0, z1, v)]), [0, -4, 1.6]), PAL.well);
+  { const zs = [0.41, 0.70, 1.0, 1.3224, 1.3226, 1.335, 1.355, 1.38, 1.41, 1.60, 1.90, 2.12, 2.15, 2.175, 2.195, 2.2074, 2.2076, 2.50, 2.90]; D.add(facing(grid(4, zs.length - 1, (u, v, i, j) => { const z = zs[j], w = z > 1.3225 && z < 2.2075 ? wallX(z) + 0.001 : 0.94; return [lerp(-w, w, u), 0.722, z]; }), [0, -4, 1.6]), PAL.well); }
   D.add(facing(grid(4, 4, (u, v) => [lerp(-0.90, 0.90, u), lerp(0.70, 1.20, v), 0.402]), [0, 0.8, -3]), PAL.gap); D.add(facing(grid(4, 4, (u, v) => [lerp(-0.93, 0.93, u), lerp(0.40, 1.15, v), 0.392]), [0, 0.8, 9]), PAL.well);   // the back of the cab under the bed: nobody ever washed it
   for (const s of [-1, 1]) D.add(facing(grid(1, 4, (u, v) => [s * 0.002, lerp(0.40, 1.20, v), lerp(0.370, 0.404, u)]), [s * 9, 0.8, 0.39]), PAL.gap);   // no daylight across the truck through that slit
   for (const z of [0.480, 0.957, 1.382, 1.905, 2.427]) D.add(roundBox(z > 1.3 && z < 2.2 ? 1.22 : 1.80, 0.046, 0.049, 0.006, { n: 1 }), PAL.well, at(0, 0.699, z));
@@ -221,7 +221,7 @@ const SKIN = /* glsl */`${OPEN}
   s.ao *= 1.0 - 0.45*smoothstep(0.62, 0.42, vT.y)*max(-tn.y, 0.0); if (tn.z < -0.5 && vT.y < 0.72) { s.ao *= 0.12; gCoat = 0.0; }`;
 
 const LENS = /* glsl */`${OPEN}
-  float kind = floor(vMat.w + 0.5); vec2 q = vUv; vec3 glow = vec3(0.0), red = vec3(1.0, 0.018, 0.008); s.albedo = vCol.rgb; s.roughness = mix(max(vMat.x, 0.17), 0.07, uWetBody); gCoat = 1.0;
+  float kind = floor(vMat.w + 0.5); vec2 q = vUv; vec3 glow = vec3(0.0), red = vec3(1.0, 0.018, 0.008); s.albedo = vCol.rgb; s.roughness = mix(max(vMat.x, 0.27), 0.08, uWetBody); gCoat = 1.0;
   if (kind < 2.5) { gCoat = mix(0.15, 1.0, smoothstep(0.001, 0.006, min(min(q.x - 0.010, vT.z - 2.840), min(q.y - 0.816, 1.171 - q.y)))); /* tail lamp: a dark strip inboard, prisms above, a square grid below, the clear pane for reversing */
     float strip = 1.0 - smoothstep(0.0285, 0.0300, q.x), clear = step(0.0355, q.x)*step(q.x, 0.0910)*step(0.8445, q.y)*step(q.y, 0.8800), rim = step(0.0325, q.x)*step(q.x, 0.0940)*step(0.8415, q.y)*step(q.y, 0.8830)*(1.0 - clear), foot = 1.0 - smoothstep(0.8405, 0.8415, q.y), lit = (1.0 - strip)*(1.0 - foot);
     float upper = smoothstep(1.0335, 1.0345, q.y), px = length(fwidth(q)); vec2 c = fract(q/vec2(0.0062, 0.0046)) - 0.5; float soft = 1.0 - smoothstep(0.0012, 0.0045, px);
@@ -286,7 +286,7 @@ export function createTail(ctx, mirrored = {}) {
   // the inside of the bed as the mirrors know it, without its simple outer skin, trimmed to the round corners
   buildBed(inner); inner.parts = inner.parts.filter(p => p[1] !== PAL.paint);
   for (const [g] of inner.parts) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i += 3) { const z = p[i + 2] = Math.min(p[i + 2], 2.886); if (z < 2.78 || p[i + 1] < 1.17 || Math.abs(p[i]) < INNER) continue; let lo = 0, hi = 0.2; for (let k = 0; k < 18; k++) { const m = (lo + hi) / 2; if (corner(m, 1.211)[2] > z) lo = m; else hi = m; } p[i] = Math.sign(p[i]) * Math.min(Math.abs(p[i]), Math.max(corner(lo, 1.211)[0] - 0.004, INNER)); } }
-  mesh(body, skinMat); mesh(lens, lensMat); mesh(under, underMat); mesh(inner, outside({ surface: 'if (abs(vT.x) > 0.627 && vT.y < 0.748 && abs(tn.z) < 0.1 && abs(vT.z - 1.768) < 0.468) discard;' }));   // the floor runs on through the wheel houses, where one would see it from outside
+  mesh(body, skinMat); mesh(lens, lensMat); mesh(under, underMat); mesh(inner, outside({ surface: 'if (vT.y < 0.748 && abs(tn.z) < 0.1 && abs(vT.z - 1.765) < 0.447) { float d = max(0.090 - (0.447 - abs(vT.z - 1.765)), 0.0); if (abs(vT.x) > 0.7175 - sqrt(0.00819 - d*d)) discard; }' }));   // the floor runs on through the wheel houses, where one would see it from outside
 
   // the wheels stand on the road, which leans the other way under the body
   const road = new THREE.Group(), right = new Builder(), left = new Builder(), rolling = wheelMat(uSpin, WHEELS.hubY); road.rotation.x = RAKE; group.add(road);

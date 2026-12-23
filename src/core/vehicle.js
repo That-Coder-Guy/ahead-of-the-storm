@@ -48,8 +48,13 @@ const FRONT = 6.5, REAR = 8.2, tyre = (a, B, mu, N, used) => -mu * N * Math.sqrt
 const slipFor = (g, B, mu) => Math.tan(Math.asin(Math.min(0.995, g)) / 1.45) / B * Math.sqrt(mu); // its inverse: the slip angle that uses the share g of the grip
 /** The front wheels give way when they are pushed sideways (rubber bushings, the axle steering itself): radians per g */
 const GIVE = 0.061;
-/** Road-wheel angle for a steady curve. acc: sideways acceleration, + left. This is why an old pickup needs a good third of a turn where a car needs a nudge. */
-const steerFor = (v, acc, mu) => { const s = Math.sign(acc), g = Math.abs(acc) / (mu * G); return s * Math.min(LOCK, BASE * Math.abs(acc) / Math.max(v * v, 1) + slipFor(g, FRONT, mu) - slipFor(g, REAR, mu) + GIVE * Math.abs(acc) / G); };
+/** Road-wheel angle for a steady curve. acc: sideways acceleration, + left. This is why an old pickup needs a good third of a turn where a car needs a nudge.
+    front, rear: what each axle has to hold besides, against a side wind and the crown of the road, m/s² to the left; most: what the tyres are asked for at the most. */
+const steerFor = (v, acc, mu, front = 0, rear = front, most = 9) => {
+  const f = clamp(acc + front, -most, most), r = clamp(acc + rear, -most, most), slip = (a, B) => Math.sign(a) * slipFor(Math.abs(a) / (mu * G), B, mu);
+  return clamp(BASE * acc / Math.max(v * v, 1) + slip(f, FRONT) - slip(r, REAR) + GIVE * f / G, -LOCK, LOCK);
+};
+const STAND = 400; // sideways and lengthways stiffness of tyres that stand, 1/s²: they give 7 mm on a grade of 30 %
 const CASTOR = 0.17; // the front wheels want to roll where the truck goes: when it swings round faster than asked, they turn against it, radians per rad/s
 const pedal = (cur, to, up, dn, dt) => cur + clamp(to - cur, -dn * dt, up * dt);
 
@@ -81,8 +86,9 @@ export function createVehicle(ctx) {
     suspension: [0, 0, 0, 0],
     collide: null,       // set by props: (x, z, r) => [{x,z,r,type:'hard'|'soft',id}]
   };
-  let shiftT = 0, steerIn = 0, lastV = [0, 0, 0], stall = 0, crashAt = -1e9, ratio = GEARS[0] * FINAL, from = ratio, give = 0, pull = 0, push = 0, lockWait = 0, dry = false, strain = false, held = 0, shove = 0, mu = 0.8; // dry: no fuel; held: what the cruise control has added; mu: sideways grip of the front wheels, as the driver feels it; shove: how the wind and the crown push the truck to the left, m/s²
+  let shiftT = 0, steerIn = 0, lastV = [0, 0, 0], stall = 0, crashAt = -1e9, ratio = GEARS[0] * FINAL, from = ratio, give = 0, pull = 0, push = 0, lockWait = 0, dry = false, strain = false, held = 0, shove = 0, twist = 0, mu = 0.8; // dry: no fuel; held: what the cruise control has added; mu: sideways grip of the front wheels, as the driver feels it; shove: how the wind and the crown push the truck to the left, m/s²; twist: what the wind asks of the front axle beyond its share, because it pushes ahead of the centre of gravity
   ctx.bus.on('start', e => { car.cold = e?.rolling ? 0 : 1; });
+  const rest = [0, 0, 0];                             // how far the tyres of the standing truck are bent: forward, left (m), turned (rad)
   const facing = () => (Math.cos(car.yaw) >= 0 ? 1 : -1); // 1 westbound (−Z), −1 eastbound
 
   /** Back into the right-hand lane at `z`, pointing along the road. dir: 1 west, −1 east; by default the way the truck already faces. */
@@ -90,7 +96,7 @@ export function createVehicle(ctx) {
     // not on top of another vehicle: back up until there is room to pull out around it
     const list = ctx.traffic || []; for (let k = 0; k < 6; k++) { const v = list.find(o => (o.z - z) * -dir > -o.length / 2 - 9 && (o.z - z) * -dir < o.length / 2 + 26 && o.dir === -dir); if (!v) break; z = v.z + dir * (v.length / 2 + 30); }
     car.z = z; car.x = roadX(z) + dir * ROAD.laneWidth * 0.5; car.yaw = roadYaw(z) + (dir > 0 ? 0 : Math.PI); car.y = groundHeight(car.x, z);
-    car.vx = car.vz = car.vy = car.yawRate = car.pitchRate = car.rollRate = 0; car.pitch = car.roll = 0; car.speed = 0; car.gear = 1; ratio = from = GEARS[0] * FINAL; car.steer = steerIn = give = pull = push = held = shove = 0; car.lockup = lockWait = 0; car.rpm = IDLE; lastV = [0, 0, 0];
+    car.vx = car.vz = car.vy = car.yawRate = car.pitchRate = car.rollRate = 0; car.pitch = car.roll = 0; car.speed = 0; car.gear = 1; ratio = from = GEARS[0] * FINAL; car.steer = steerIn = give = pull = push = held = shove = twist = 0; rest.fill(0); car.lockup = lockWait = 0; car.rpm = IDLE; lastV = [0, 0, 0];
     car.engineOn = true; car.cranking = false; stall = 0; ap.lane = ap.want = 1; ap.stuck = ap.trim = 0;
   };
   car.setSpeed = v => { car.vx = -Math.sin(car.yaw) * v; car.vz = -Math.cos(car.yaw) * v; car.speed = v; lastV = [car.vx, 0, car.vz]; car.gear = v < 7 ? 1 : v < 14 ? 2 : v < 19 ? 3 : 4; ratio = from = GEARS[car.gear - 1] * FINAL; car.lockup = v > LOCK_AT ? 1 : 0; car.rpm = Math.max(IDLE, v / TRUCK.wheelR * ratio * RPM); shiftT = 0; };
@@ -141,12 +147,13 @@ export function createVehicle(ctx) {
     const v = Math.abs(car.speed);
     // Keys and stick ask for a curve, not for a wheel angle: how hard the truck turns follows them evenly although the wheel has to go ever further. Keys know only
     // all or nothing, so the end of their travel is a curve the tyres can hold on this road; a stick may ask for more and plough on. At a crawl it is the full lock.
+    // Hands hold a wheel against side wind and the crown of the road without a thought. A key that is up cannot, so that much is held for it; not on the bank of a ditch.
     const most = Math.min((input.analog ? 0.96 : 0.80) * mu * G, Math.max(v * v, 1) * LOCK / BASE), was = car.steer;
     if (inp.steerDirect !== undefined) { car.steer += clamp(inp.steerDirect - car.steer, -0.5 * dt, 0.5 * dt); steerIn = clamp(car.yawRate * car.speed / most, -1, 1); }
     else {
       const rate = input.analog ? 9 : (inp.steer === 0 ? 2.4 : Math.sign(inp.steer) !== Math.sign(steerIn) ? 4 : 3.6 - 2.4 * Math.abs(steerIn)); // a tap must do something, holding the key goes on slowly
-      steerIn += clamp(inp.steer - steerIn, -rate * dt, rate * dt); const over = car.yawRate - steerIn * most / Math.max(v, 1), catching = v > 6 && over * car.yawRate > 0 ? Math.sign(over) * clamp((Math.abs(over) - 0.035) * CASTOR, 0, 0.14) : 0;
-      car.steer = was + clamp(steerFor(v, steerIn * most, mu) - catching - was, -0.95 * dt, 0.95 * dt); // nobody turns the wheel faster than two and a half times a second
+      steerIn += clamp(inp.steer - steerIn, -rate * dt, rate * dt); const hold = (1 - car.offroad) * clamp((v - 2) / 4, 0, 1), over = car.yawRate - steerIn * most / Math.max(v, 1), catching = v > 6 && over * car.yawRate > 0 ? Math.sign(over) * clamp((Math.abs(over) - 0.035) * CASTOR, 0, 0.14) : 0;
+      car.steer = was + clamp(steerFor(v, steerIn * most, mu, -hold * (shove + twist / TRUCK.b), -hold * (shove - twist / TRUCK.a), Math.max(most, mu * G * 0.8)) - catching - was, -0.95 * dt, 0.95 * dt); // nobody turns the wheel faster than two and a half times a second
     }
     car.steeringWheel = car.steer * STEERING;
     // brake pedal doubles as reverse when stopped
@@ -234,11 +241,15 @@ export function createVehicle(ctx) {
     const e = 1.2, gx = (groundHeight(car.x + fx * e, car.z + fz * e) - groundHeight(car.x - fx * e, car.z - fz * e)) / (2 * e), gl = (groundHeight(car.x + lx * e, car.z + lz * e) - groundHeight(car.x - lx * e, car.z - lz * e)) / (2 * e);
     const grav = Fz > 1000 ? T.mass * G : 0;
     let Ff = FxF * Math.cos(car.steer) - FyF * Math.sin(car.steer) * lowK + FxR + Af - roll * dirU - grav * gx, Fl = (FyF * Math.cos(car.steer) + FyR) * lowK + Al - grav * gl;
-    shove += ((Al - grav * gl) / T.mass - shove) * Math.min(1, h * 5);
+    shove += ((Al - grav * gl) / T.mass - shove) * Math.min(1, h * 5); twist += (Al * 0.25 / T.mass - twist) * Math.min(1, h * 5);
     let Mz = (T.a * FyF * Math.cos(car.steer) - T.b * FyR) * lowK + Al * 0.25;
     if (lowK < 1) { // static friction + no-slip steering at low speed
-      const hold = 1 - lowK; Fl += -v * T.mass * 12 * hold; const want = u * Math.tan(car.steer) / BASE; Mz += (want - car.yawRate) * T.Iz * 18 * hold;
-      if (au < 0.25 && (car.brake > 0.05 || car.handbrake || (car.throttle < 0.02 && Math.abs(gx) < 0.03))) Ff -= u * T.mass * 25;
+      const hold = 1 - lowK, grip = (muF * NF + muR * NR) / T.mass, want = u * Math.tan(car.steer) / BASE, foot = car.throttle < 0.02 && (au < 0.25 || u < 0 === car.gear > 0), stands = foot || car.brake > 0.05 || car.handbrake > 0; // with no pedal down a foot rests on the brake, also when the truck starts to roll against its gear
+      // tyres that stand are springs, not syrup, or the truck would creep down every slope: they bend until they hold it, or it slides
+      if (stands && au < 0.25 && Math.abs(v) < 0.25) { rest[0] += u * h; rest[1] += v * h; rest[2] += car.yawRate * h; } else rest.fill(0);
+      const room = Math.max(0, (foot || car.brake > 0.05 ? grip : capR / T.mass) - Math.abs(FxF + FxR) / T.mass) * (au < 0.25 ? 1 : 0.35); rest[0] = clamp(rest[0], -room / STAND, room / STAND); rest[1] = clamp(rest[1], -grip / STAND, grip / STAND);
+      if (foot || (stands && au < 0.25)) Ff -= clamp(u * 40 + rest[0] * STAND, -room, room) * T.mass;
+      Fl -= clamp((v - T.b * want) * 40 + rest[1] * STAND, -grip, grip) * T.mass * hold; Mz += ((want - car.yawRate) * (stands ? 40 : 18) - rest[2] * STAND) * T.Iz * hold;
     }
     const lift = Fz < 1500; if (lift) { Ff = Af; Fl = Al; Mz = 0; }
     const Mx = T.mass + 37; car.vx += (fx * Ff / Mx + lx * Fl / T.mass) * h; car.vz += (fz * Ff / Mx + lz * Fl / T.mass) * h; // 37: the wheels have to be spun up too

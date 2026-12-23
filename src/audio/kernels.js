@@ -3,6 +3,9 @@
 //
 // Every kernel: static params = {name: default}, new Kernel(sampleRate), process(L, R, n, p) which overwrites L and R.
 // Parameter changes are smoothed inside, so the game can simply write targets once per frame.
+//
+// `out` is where the listener is: 0 in the cab, 1 some metres behind the truck. What only the cab makes of a sound (panels, floor, leaks) fades with it. At 0
+// every factor made of it is exactly 1 or 0, so the cab sounds, sample by sample, as if the parameter did not exist.
 
 export class Rand { // xorshift32: fast noise that never repeats audibly
   constructor(seed) { this.s = (seed * 2654435761) | 1; }
@@ -63,15 +66,20 @@ export class Hits { // impacts scheduled inside one block, bucketed by sample; n
   push(at, bank, mode, amp) { if (this.n >= this.cap) return; const i = this.n++; this.bank[i] = bank; this.mode[i] = mode; this.amp[i] = amp; this.next[i] = this.head[at]; this.head[at] = i; }
 }
 
-export const smoothParams = (state, target, sr, n, tau) => { const k = 1 - Math.exp(-n / sr / tau); for (const key in target) state[key] = state[key] === undefined ? target[key] : state[key] + (target[key] - state[key]) * k; return state; };
+export const smoothParams = (state, target, sr, n, tau) => {
+  const k = 1 - Math.exp(-n / sr / tau), out = state.out; for (const key in target) state[key] = state[key] === undefined ? target[key] : state[key] + (target[key] - state[key]) * k;
+  if (out !== undefined && out !== target.out) { const o = out + (target.out - out) * (1 - Math.exp(-n / sr / 0.07)); state.out = Math.abs(o - target.out) < 1e-4 ? target.out : o; } // the ear moves at one pace for all kernels: rig.js uses the same 0.07 s
+  return state;
+};
 
 // ------------------------------------------------------------------------------------------------ V6
 // 4.3 litre pushrod V6, 90 degrees, split crank pins and a balance shaft, firing order 1-6-5-4-3-2: one cylinder every 120 degrees, left and right bank by turns.
 // So there is no V8 burble but an even drone on three beats a turn (84 Hz at 65 mph), with a coarser one at half that, because the two manifolds reach the
 // one exhaust pipe at different lengths and never match quite. Then: Y piece → long pipe → muffler → floor and firewall of the cab.
 export class EngineKernel {
-  /** load 0..1: how full the cylinders are; whine: gear-tooth speed as road speed, whineA: how loud; cold 0..1: the clutch of the cooling fan still grips */
-  static params = { rpm: 625, load: 0, throttle: 0, run: 1, whine: 0, whineA: 0, cold: 0 };
+  /** load 0..1: how full the cylinders are; whine: gear-tooth speed as road speed, whineA: how loud; cold 0..1: the clutch of the cooling fan still grips;
+      front 0..1: how far round the truck the listener outside stands, 0 behind the tail pipe, 1 ahead of the grille */
+  static params = { rpm: 625, load: 0, throttle: 0, run: 1, whine: 0, whineA: 0, cold: 0, out: 0, front: 0 };
   constructor(sr) {
     this.sr = sr; this.rand = new Rand(17); this.p = {}; this.theta = 0; this.fired = -1; this.ticked = -1; this.rpm = 625;
     this.wander = new Wander(new Rand(5), sr / 128, [0.35, 1.7]);
@@ -79,7 +87,7 @@ export class EngineKernel {
     this.runner = [0.0, 0.35, 0.22, 0.10, 0.41, 0.28].map(ms => Math.round(ms * 0.001 * sr)); // cast manifolds: short, nearly alike
     this.side = [0, 1].map(i => ({ inject: new Delay(sr * 0.004), rise: 0, body: 0, pipe: new Delay(sr * 0.01), len: sr * [0.0036, 0.0051][i], lp: 0 }));
     this.pipe = new Delay(sr * 0.03); this.pipeLp = 0;
-    this.muffA = new Delay(sr * 0.01); this.muffB = new Delay(sr * 0.02); this.mufLp = new Svf(sr, 720, 0.75); this.dc = 0;
+    this.muffA = new Delay(sr * 0.01); this.muffB = new Delay(sr * 0.02); this.mufLp = new Svf(sr, 720, 0.75); this.dc = 0; this.tail = new Svf(sr, 260, 0.5); this.rasp = new Svf(sr, 1300, 0.5);
     this.cab = new Body(sr, [[43, 1.6, 0.75], [82, 1.4, 0.72, -0.1], [131, 1.6, 0.40, 0.2], [186, 2.2, 0.85, -0.25], [262, 2.2, 0.90, 0.3], [385, 2.0, 0.75, -0.3]]);
     this.floor = new Svf(sr, 420, 0.6); this.block = new Modes(sr, [[540, 0.0035, 0.5, -0.1], [790, 0.0028, 0.42, 0.15], [1180, 0.002, 0.3, -0.2]]);
     this.tick = new Modes(sr, [[1650, 0.0022, 0.6, -0.15], [2550, 0.0016, 0.5, 0.2], [3900, 0.0011, 0.3, -0.1]]);
@@ -94,10 +102,11 @@ export class EngineKernel {
     const rough = Math.max(0, Math.min(1, (rpm - 3200) / 1600)), amp = (0.40 + 1.05 * load + 0.14 * rpm / 3000) * (1 - 0.35 * overrun), vary = 0.05 + 0.32 * overrun * overrun + 0.10 * rough + 0.05 * (1 - load) * Math.max(0, 1 - rpm / 1100);
     const kRise = 1 - Math.exp(-1 / ((0.00060 - 0.0003 * load) * sr)), kBody = Math.exp(-1 / ((0.0008 + 8 / (rpm * 6)) * sr));
     const kPipe = 1 - Math.exp(-2 * Math.PI * (560 + 800 * load) / sr), refl = 0.52 - 0.1 * load, long = sr * (0.0125 - 0.0014 * load); // hot gas carries sound faster
-    const near = 0.12 - 0.03 * load; // at idle the cab is quiet enough to hear the pipe itself
+    const near = (0.12 - 0.03 * load) * (1 - p.out); // at idle the cab is quiet enough to hear the pipe itself
     const drive = 0.9 + 1.4 * load + 0.5 * rough, inKick = p.throttle ** 0.6 * (0.2 + 0.8 * Math.min(1, rpm / 3200)), kIn = Math.exp(-1 / ((26 / (rpm * 6)) * sr));
     this.intake.set(150 + rpm * 0.030, 1.5); this.intake2.set(390 + rpm * 0.08, 0.8); const spin = Math.min(rpm * 1.1, 2500 + 1700 * p.cold); this.fan.set(320 + spin * 0.14, 0.6); this.fanR.set(320 + spin * 0.14, 0.6);
     const fanA = 0.026 * Math.pow(spin / 2500, 1.9) * (1 + 1.8 * p.cold), blade = 2 * Math.PI * spin / 60 * 5 / sr, tickA = 0.008 + 0.009 * rpm / 3000, wh = 2 * Math.PI * (p.whine * 118) / sr, whA = Math.min(1, p.whine / 1.5) * 0.02 * p.whineA;
+    const cabA = 1 - p.out, bay = 1 - p.out * (0.75 - 0.65 * p.front), tailA = p.out * (1 - 0.55 * p.front), burble = tailA * 0.36, raspA = tailA * (0.07 + 0.11 * load); // outside: the open end of the pipe, and little of what the hood covers
     for (let i = 0; i < n; i++) {
       this.theta += step; if (this.theta >= 720) this.theta -= 720;
       const k = Math.min(5, Math.floor(this.theta / 120));
@@ -121,8 +130,9 @@ export class EngineKernel {
       this.inEnv *= kIn; const suck = inKick * (this.inEnv * (0.55 + 0.9 * white)); this.intake.tick(suck); this.intake2.tick(suck);
       this.bladePh += blade; const chop = 1 + 0.35 * Math.sin(this.bladePh), moan = this.intake.bp * 0.20 + this.intake2.bp * 0.12; const f1 = this.fan.tick(white) * fanA * chop * run, f2 = this.fanR.tick(rand.bi()) * fanA * chop * run;
       this.whinePh += wh; const wn = whA ? Math.sin(this.whinePh) * whA + Math.sin(this.whinePh * 2.01) * whA * 0.3 : 0;
-      const mid = this.floor.lp * near + this.floor.bp * near * 0.45 + moan + wn;
-      L[i] = mid + cab.l + block.l + tick.l + f1; R[i] = mid + cab.r + block.rt + tick.rt + f2;
+      let pipeEnd = 0; if (tailA) { this.tail.tick(air); this.rasp.tick(gas * (1 + 0.8 * white)); pipeEnd = (this.tail.lp * 0.4 + this.tail.bp) * burble + this.rasp.bp * raspA; } // a small opening gives off the bass badly, the rush of the gas well
+      const mid = this.floor.lp * near + this.floor.bp * near * 0.45 + moan * bay + wn * bay;
+      L[i] = mid + cab.l * cabA + block.l * bay + tick.l * bay + f1 * bay + pipeEnd; R[i] = mid + cab.r * cabA + block.rt * bay + tick.rt * bay + f2 * bay + pipeEnd;
     }
     if (this.whinePh > 1e4) this.whinePh %= 2 * Math.PI * 100; if (this.bladePh > 1e4) this.bladePh %= 2 * Math.PI;
   }
@@ -130,7 +140,7 @@ export class EngineKernel {
 
 // ------------------------------------------------------------------------------------------------ tyres on the road
 export class RoadKernel {
-  static params = { speed: 0, asphalt: 1, gravel: 0, grass: 0, wet: 0, slip: 0, strip: 0, bump: 0 };
+  static params = { speed: 0, asphalt: 1, gravel: 0, grass: 0, wet: 0, slip: 0, strip: 0, bump: 0, out: 0 };
   constructor(sr) {
     this.sr = sr; this.p = {}; const r = this.rand = new Rand(91);
     this.low = [new Svf(sr, 90, 0.8), new Svf(sr, 90, 0.8)]; this.roar = [new Svf(sr, 700, 0.6), new Svf(sr, 700, 0.6)]; this.hiss = [new Svf(sr, 3600, 0.5), new Svf(sr, 3600, 0.5)];
@@ -147,11 +157,12 @@ export class RoadKernel {
   process(L, R, n, target) {
     const { sr, rand: r } = this, p = smoothParams(this.p, target, sr, n, 0.05), v = Math.abs(p.speed), x = v / 27, w = this.slow.tick(), dt = n / sr; // x = 1 at 60 mph
     if (v < 0.02 && Math.abs(target.speed) < 0.02) { this.idle = (this.idle || 0) + dt; if (this.idle > 0.6) { L.fill(0); R.fill(0); return; } } else this.idle = 0; // parked: nothing to compute
-    const wetA = p.wet * p.asphalt, move = Math.min(1, v / 1.5);
-    const lowA = Math.pow(x, 1.05) * (0.40 * p.asphalt + 1.15 * p.gravel + 1.9 * p.grass) * (1 + 0.12 * w) * (1 + Math.min(2.5, p.bump * 1.8));
-    const roarA = Math.pow(x, 1.7) * (0.135 * p.asphalt * (1 - 0.25 * p.wet) + 0.12 * p.gravel + 0.05 * p.grass), hissA = Math.pow(x, 1.6) * (0.02 * p.asphalt + 0.20 * wetA + 0.04 * p.gravel);
+    const wetA = p.wet * p.asphalt, move = Math.min(1, v / 1.5), o = p.out, cabA = 1 - o, under = 1 - 0.8 * o, wells = 1 - 0.5 * o; // no floor to drum on, no wheel wells around the ear: what is left is the tread itself, around 1 kHz
+    const lowA = Math.pow(x, 1.05) * (0.40 * p.asphalt + 1.15 * p.gravel + 1.9 * p.grass) * (1 + 0.12 * w) * (1 + Math.min(2.5, p.bump * 1.8)) * under;
+    const roarA = Math.pow(x, 1.7) * (0.135 * p.asphalt * (1 - 0.25 * p.wet) + 0.12 * p.gravel + 0.05 * p.grass), hissA = Math.pow(x, 1.6) * (0.02 * p.asphalt * (1 - 0.6 * o) + 0.20 * wetA + 0.04 * p.gravel) * (1 + 0.1 * o);
+    const patchA = roarA * (1 - 0.6 * o), humA = roarA * 1.7 * o; // in the open the noise of a tyre peaks near 1 kHz and falls off quickly above
     const swA = Math.pow(Math.min(1.5, x), 0.8) * 0.36 * p.grass;
-    for (let c = 0; c < 2; c++) { this.low[c].set(70 + 55 * Math.min(1.4, x), 0.8); this.roar[c].set(430 + 330 * Math.min(1.4, x), 0.55); this.hiss[c].set(1700 + 1100 * Math.min(1.2, x), 0.5); }
+    for (let c = 0; c < 2; c++) { this.low[c].set(70 + 55 * Math.min(1.4, x), 0.8); this.roar[c].set(430 + 330 * Math.min(1.4, x) + 280 * o, 0.55); this.hiss[c].set((1700 + 1100 * Math.min(1.2, x)) * (1 - 0.2 * o), 0.5); }
     // scattered impacts for this block
     const loose = p.gravel, crunchRate = loose * v * 62 * dt; let k = r.poisson(crunchRate); const cg = 0.24 * (0.45 + 0.55 * Math.min(1.3, x)), hits = this.hits; hits.n = 0;
     while (k-- > 0) { const e = r.next(); hits.push(r.next() * n | 0, 0, r.next() * 22 | 0, cg * (0.15 + 1.6 * e * e * e * e)); }
@@ -177,8 +188,8 @@ export class RoadKernel {
         for (let c = 0; c < 2; c++) { const o = this.squeal[c]; o.ph += 2 * Math.PI * (o.f + 130 * p.slip + 60 * w) * (1 + this.fmN * 0.55) / sr; if (o.ph > 6.2831853) o.ph -= 6.2831853; const q = o.ph / 3.14159265 - 1; const s = o.y.tick(q + 0.5 * n0) && o.y.bp; if (c) sr_ += s; else sl += s; }
       }
       this.scrub.tick(n1); const scr = this.scrub.bp * sc * 0.30, sqA = this.stick * 0.085; const mid = tr + buzz + scr;
-      L[i] = mid + lo0 * 0.55 + this.cab.l + this.roar[0].bp * roarA + this.hiss[1].bp * hissA + this.swish[0].bp * swA * this.swishEnv[0] + (this.crunch.l + this.ping.l + this.thump.l + this.drops.l) * move + (sl + sr_ * 0.5) * sqA;
-      R[i] = mid + lo1 * 0.55 + this.cab.r + this.roar[1].bp * roarA + this.hiss[0].bp * hissA + this.swish[1].bp * swA * this.swishEnv[1] + (this.crunch.rt + this.ping.rt + this.thump.rt + this.drops.rt) * move + (sr_ + sl * 0.5) * sqA;
+      L[i] = mid + lo0 * 0.55 + this.cab.l * cabA + this.roar[0].bp * patchA + this.hiss[1].bp * hissA + this.swish[0].bp * swA * this.swishEnv[0] + (this.crunch.l + this.ping.l * wells + this.thump.l * under + this.drops.l * wells) * move + (sl + sr_ * 0.5) * sqA + this.roar[0].lp * humA;
+      R[i] = mid + lo1 * 0.55 + this.cab.r * cabA + this.roar[1].bp * patchA + this.hiss[0].bp * hissA + this.swish[1].bp * swA * this.swishEnv[1] + (this.crunch.rt + this.ping.rt * wells + this.thump.rt * under + this.drops.rt * wells) * move + (sr_ + sl * 0.5) * sqA + this.roar[1].lp * humA;
     }
     if (this.treadPh > 1e5) this.treadPh %= 2 * Math.PI; if (this.stripPh > 1e5) this.stripPh %= 2 * Math.PI;
   }
@@ -188,7 +199,7 @@ export class RoadKernel {
 // air = airspeed over the cab (m/s), side = crosswind share −1..1, gust = 0..1 turbulence, swell = the gust phase the
 // truck is being pushed by (so you hear the shove), gap = leaks that whistle, dust = blown grit on the paint
 export class WindKernel {
-  static params = { air: 0, side: 0, gust: 0, swell: 0, gap: 0, dust: 0 };
+  static params = { air: 0, side: 0, gust: 0, swell: 0, gap: 0, dust: 0, out: 0 };
   constructor(sr) {
     this.sr = sr; this.p = {}; this.r = [new Rand(311), new Rand(719)]; const pair = (f, q) => [new Svf(sr, f, q), new Svf(sr, f, q)];
     this.pink = [new Float64Array(3), new Float64Array(3)]; this.body = pair(300, 0.5); this.buffet = pair(38, 0.9); this.edge = pair(1500, 0.7); this.grit = pair(5200, 0.7);
@@ -200,17 +211,18 @@ export class WindKernel {
   process(L, R, n, target) {
     const { sr } = this, p = smoothParams(this.p, target, sr, n, 0.08); const slow = this.g[0].tick(), fast = this.g[1].tick();
     const turb = 0.05 + 0.45 * p.gust + 0.12 * Math.abs(p.side); const air = Math.max(0, p.air * (1 + 0.60 * p.gust * p.swell + turb * 0.55 * slow) + turb * 1.6 * fast), x = air < 27 ? air / 27 : 1 + (air / 27 - 1) * 0.22; // ears saturate: 120 mph must not bury everything else
-    const loud = 0.115 * Math.pow(x, 2.1) + 0.012 * Math.min(1, x * 3), buff = (0.10 + 0.75 * p.gust + 0.4 * Math.abs(p.side)) * 0.27 * Math.pow(x, 1.7), edge = 0.050 * Math.pow(x, 2.9), pan = Math.max(-0.35, Math.min(0.35, p.side * 0.4));
-    for (let c = 0; c < 2; c++) { this.body[c].set(170 + 620 * Math.min(1.8, x), 0.55); this.buffet[c].set(24 + 16 * Math.min(1.8, x), 0.8); this.edge[c].set(900 + 1300 * Math.min(1.7, x), 0.8); this.flut[c].tick(); }
+    const o = p.out, wide = 1 + 0.8 * o; // open air rushes: higher and softer than the roar of a cab, nothing drums, nothing whistles
+    const loud = (0.115 * Math.pow(x, 2.1) + 0.012 * Math.min(1, x * 3)) * (1 - 0.35 * o), buff = (0.10 + 0.75 * p.gust + 0.4 * Math.abs(p.side)) * 0.27 * Math.pow(x, 1.7) * (1 - 0.7 * o), edge = 0.050 * Math.pow(x, 2.9), pan = Math.max(-0.35, Math.min(0.35, p.side * 0.4));
+    for (let c = 0; c < 2; c++) { this.body[c].set((170 + 620 * Math.min(1.8, x)) * wide, 0.55); this.buffet[c].set(24 + 16 * Math.min(1.8, x), 0.8); this.edge[c].set(900 + 1300 * Math.min(1.7, x), 0.8); this.flut[c].tick(); }
     const beat = 0.5 + 0.7 * p.gust, fl = [Math.max(0.2, 1 + turb * beat * this.flut[0].v), Math.max(0.2, 1 + turb * beat * this.flut[1].v)]; // the body panels drum when a gust hits
-    for (const k of this.leak) { const w = k.w.tick(); k.y.set(k.f * (0.45 + 0.6 * Math.min(1.7, x) + 0.07 * w + 0.10 * turb * slow), k.q); const on = Math.max(0, Math.min(1, (air - 15) / 14)) * Math.max(0, Math.min(1, k.g.tick() * 0.9 + 0.15)); k.e = on * k.a * p.gap; }
-    const gritRate = p.dust * (0.2 + x) * 2600 / sr;
+    for (const k of this.leak) { const w = k.w.tick(); k.y.set(k.f * (0.45 + 0.6 * Math.min(1.7, x) + 0.07 * w + 0.10 * turb * slow), k.q); const on = Math.max(0, Math.min(1, (air - 15) / 14)) * Math.max(0, Math.min(1, k.g.tick() * 0.9 + 0.15)); k.e = on * k.a * p.gap * (1 - o); }
+    const gritRate = p.dust * (0.2 + x) * 2600 / sr, gritA = 0.085 * (1 - 0.6 * o);
     for (let i = 0; i < n; i++) {
       let o0 = 0, o1 = 0, wh = 0;
       for (let c = 0; c < 2; c++) {
         const r = this.r[c], w = r.bi(), b = this.pink[c]; b[0] = 0.99765 * b[0] + w * 0.0990460; b[1] = 0.96300 * b[1] + w * 0.2965164; b[2] = 0.57000 * b[2] + w * 1.0526913; const pk = (b[0] + b[1] + b[2] + w * 0.1848) * 0.3;
         this.body[c].tick(pk); this.buffet[c].tick(w); this.edge[c].tick(w); if (r.next() < gritRate) this.grain[c] = r.bi() * (0.2 + r.next()); else this.grain[c] *= 0.6; this.grit[c].tick(this.grain[c]); if (!c) wh = w;
-        const y = this.body[c].lp * loud * 2.6 * fl[c] + this.buffet[c].lp * buff * 2.2 - this.edge[c].bp * edge * fl[c] + this.grit[c].bp * 0.085; if (c) o1 = y; else o0 = y;
+        const y = this.body[c].lp * loud * 2.6 * fl[c] + this.buffet[c].lp * buff * 2.2 - this.edge[c].bp * edge * fl[c] + this.grit[c].bp * gritA; if (c) o1 = y; else o0 = y;
       }
       let l = o0 * (1 - pan) + o1 * 0.25, rr = o1 * (1 + pan) + o0 * 0.25;
       for (const k of this.leak) if (k.e > 1e-5) { k.y.tick(wh); const s = k.y.bp * k.e * 8.0; l += s * (1 - k.pan) * 0.5; rr += s * (1 + k.pan) * 0.5; }
@@ -223,7 +235,7 @@ export class WindKernel {
 // Each drop is an individual strike on a random spot, which excites a few of that panel's modes. A handful per second are
 // separate ticks; a couple of thousand per second fuse into the roar by themselves.
 export class RainKernel {
-  static params = { rain: 0, hail: 0, speed: 0 };
+  static params = { rain: 0, hail: 0, speed: 0, out: 0 };
   constructor(sr) {
     this.sr = sr; this.p = {}; const r = this.rand = new Rand(1213);
     const bank = (count, f0, f1, d0, d1, g0, g1, spread) => new Modes(sr, Array.from({ length: count }, (_, i) => { const t = (i + r.next() * 0.8) / count, f = f0 * Math.pow(f1 / f0, t); return [f, d0 * Math.pow(d1 / d0, t), g0 * Math.pow(g1 / g0, t), r.bi() * spread]; }));
@@ -231,7 +243,7 @@ export class RainKernel {
     this.hood = bank(12, 210, 1500, 0.034, 0.008, 0.40, 0.16, 0.5);    // farther away, behind glass
     this.glass = bank(16, 1150, 5200, 0.0040, 0.0012, 0.55, 0.40, 0.8); // windshield: thick and dead, just ticks
     this.steel = bank(26, 230, 6200, 0.050, 0.010, 0.42, 0.36, 0.9);   // hail makes the panels ring
-    this.body = [new Svf(sr, 900, 0.5), new Svf(sr, 900, 0.5)]; this.top = [new Svf(sr, 2600, 0.5), new Svf(sr, 2600, 0.5)]; this.slow = new Wander(new Rand(77), sr / 128, [0.4, 1.5]); this.banks = [this.roof, this.hood, this.glass, this.steel]; this.hits = new Hits();
+    this.body = [new Svf(sr, 900, 0.5), new Svf(sr, 900, 0.5)]; this.top = [new Svf(sr, 2600, 0.5), new Svf(sr, 2600, 0.5)]; this.slow = new Wander(new Rand(77), sr / 128, [0.4, 1.5]); this.ear = 0; this.banks = [this.roof, this.hood, this.glass, this.steel]; this.hits = new Hits();
   }
   size() { const e = this.rand.next(); return 0.10 + 0.35 * e + 1.35 * Math.pow(e, 9); } // most drops are small, a few are fat
   process(L, R, n, target) {
@@ -245,14 +257,16 @@ export class RainKernel {
       k = r.poisson(dens * 0.55 * run * dt); while (k-- > 0) hits.push(r.next() * n | 0, 2, r.next() * 16 | 0, this.size() * g * 1.1 * (0.7 + 0.3 * run));
     }
     if (p.hail > 0.004) { let k = r.poisson((3 + 34 * p.hail) * dt); while (k-- > 0) { const e = r.next(), a = (0.045 + 0.10 * e + 0.42 * Math.pow(e, 7)) * Math.min(1, 0.5 + p.hail); hits.push(r.next() * n | 0, r.next() < 0.33 ? 4 : 5, r.next() * 16 | 0, a); } }
-    const ra = 0.105 * Math.pow(rain, 1.45), ta = 0.050 * Math.pow(rain, 1.5) * (0.8 + 0.2 * run);
+    // outside it falls on road and grass all round: thousands of small splashes that fuse into a bright rush. The truck is one more drum, some metres off
+    const o = p.out, shell = 1 - 0.8 * o, ring = 1 - 0.6 * o, ticks = 1 - 0.45 * o; if (o !== this.ear) { this.ear = o; for (let c = 0; c < 2; c++) { this.body[c].set(900 + 500 * o, 0.5); this.top[c].set(2600 + 1000 * o, 0.5); } }
+    const ra = 0.105 * Math.pow(rain, 1.45) * (1 + 0.3 * o), ta = 0.050 * Math.pow(rain, 1.5) * (0.8 + 0.2 * run) * (1 + 0.35 * o);
     for (let i = 0; i < n; i++) {
       for (let h = hits.head[i]; h >= 0; h = hits.next[h]) {
         const id = hits.bank[h], ice = id > 3, bank = this.banks[ice ? id - 2 : id], m = hits.mode[h], a = hits.amp[h], s = r.next() < 0.5 ? -a : a, N = bank.n; bank.hit(m, s); bank.hit((m + 1 + (r.next() * 5 | 0)) % N, s * (0.3 + 0.6 * r.next())); bank.hit((m * 3 + 2) % N, s * 0.4 * r.bi());
         if (ice) { for (let q = 0; q < 6; q++) bank.hit(r.next() * N | 0, s * r.bi() * 0.9); roof.hit(r.next() * 8 | 0, s * 0.8); if (bank === glass) { glass.hit(m, s * 2.2); steel.hit(3, s * 0.3); } }
       }
       hits.head[i] = -1; roof.tick(); hood.tick(); glass.tick(); steel.tick(); const a = r.bi(), b = r.bi(); this.body[0].tick(a); this.body[1].tick(b); this.top[0].tick(a); this.top[1].tick(b);
-      L[i] = roof.l + hood.l + glass.l + steel.l + this.body[0].bp * ra + this.top[0].bp * ta; R[i] = roof.rt + hood.rt + glass.rt + steel.rt + this.body[1].bp * ra + this.top[1].bp * ta;
+      L[i] = roof.l * shell + hood.l * shell + glass.l * ticks + steel.l * ring + this.body[0].bp * ra + this.top[0].bp * ta; R[i] = roof.rt * shell + hood.rt * shell + glass.rt * ticks + steel.rt * ring + this.body[1].bp * ra + this.top[1].bp * ta;
     }
   }
 }

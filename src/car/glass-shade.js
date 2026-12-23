@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { U } from '../core/uniforms.js';
 import { WORLD_LIB, SKY_LIB } from '../core/glsl.js';
-import { DASH, HOOD, BED, MAP, padY } from '../core/dims.js';
+import { HOOD, BED } from '../core/dims.js';
 import { HOOD_GLSL } from '../core/body-lines.js';
 import { WINDOW_GLSL } from './glass-geometry.js';
+import { FRIT_GLSL, TINT_GLSL, BAND_GLSL, PAD_GLSL } from './glass-pane.js';
 import { BLADES } from './glass-wipers.js';
 import { C, COAT_GLSL } from './cockpit-mat.js';
 import { PAL } from './cockpit-palette.js';
@@ -26,22 +27,8 @@ void main(){
     : `vHood *= ${rgb(PAL.bed.c.map(x => x * 0.6))};`}
 }`;
 
-/** Black ceramic border, 1 = solid: a thin line on top, 20 mm at the sides, 30 at the bottom, lower corners rounded, the edge fading out in dots */
-const FRIT = /* glsl */`float frit(vec2 uv){
-  vec2 e = vec2((1.0 - abs(uv.x*2.0 - 1.0))*(984.0 - 235.0*uv.y) - 20.0, uv.y*705.0 - 30.0), q = min(e - 115.0, 0.0);   /* mm inside the border */
-  float d = min(q.x < 0.0 && q.y < 0.0 ? 115.0 - length(q) : min(e.x, e.y), (1.0 - uv.y)*705.0 - 8.0); return smoothstep(5.0, -1.0, d); }`;
-
-/** What laminated glass lets through: a breath of green, darker at grazing angles, blue shade band on top (paler in red light: pink morning
-    clouds would turn leaf green behind it, which no eye used to that light sees), ceramic border.
-    Needs frit() and vPos, vN, vUv. Everything outside the pane is seen through this, the water and dirt included. */
-const TINT_FN = windshield => /* glsl */`
-vec3 glassTint(){
-  float c = abs(dot(normalize(vPos - uCamPos), normalize(vN))), path = 1.0/sqrt(1.0 - (1.0 - c*c)*0.43), x = 1.0 - c;
-  vec3 t = pow(vec3(0.80, 0.88, 0.84), vec3(path))*(1.0 - 1.0*x*x*x*x*x);
-${windshield ? /* glsl */`  /* the blue band at the top. Three numbers measured under a blue sky turn the orange clouds of an evening neon green; the dye lets through more red than that sky contained to show it */
-  t *= mix(vec3(1.0), mix(vec3(0.005, 0.156, 0.283), vec3(0.066, 0.108, 0.205), smoothstep(0.20, 0.75, 1.0 - uKeyColor.b/max(uKeyColor.r, 1e-4))), smoothstep(0.82, 0.90, vUv.y))*mix(1.0, 0.012, frit(vUv));` : ''}
-  return t;
-}`;
+/** Everything outside the pane is seen through this, the water and dirt included. */
+const TINT_FN = windshield => [TINT_GLSL, ...(windshield ? [FRIT_GLSL, BAND_GLSL] : [])].join('\n'), TINTED = windshield => windshield ? 'glassTint(abs(dot(d, N)), vUv, px)' : 'greenGlass(abs(dot(d, N)))';
 
 const HOOD_MASK = /* glsl */`/* The truck's own hood is not in the exterior frame. Where a ray from o along d (truck space) meets it: distance past the nose, distance from the middle, 1 if it does */
 ${HOOD_GLSL}
@@ -132,15 +119,15 @@ ${WORLD_LIB}
 uniform float uWetBody;
 ${COAT_GLSL}
 ${LENS(taps)}
-${FRIT}
 ${windshield ? '' : WINDOW_GLSL}
 ${TINT_FN(windshield)}
+${windshield ? PAD_GLSL : ''}
 uniform float uFog, uDirt, uWet, uWater;${windshield ? ' uniform sampler2D tGlare;' : ''}
 void main(){
   vec3 d = normalize(vPos - uCamPos), T = normalize(vT), N = normalize(vN), B = cross(T, N); T = cross(N, B);
   vec2 uv = uRect.xy + vUv*uRect.zw, mm = vUv*uRect.zw*uSize*1000.0;
   mat3 toTruck = transpose(mat3(modelMatrix));
-  vec2 gx = dFdx(vUv), gy = dFdy(vUv);
+  vec2 gx = dFdx(vUv), gy = dFdy(vUv);${windshield ? ' float px = length(vec2(gx.x + gy.x, gx.y + gy.y)*uSize)*1000.0;' : ''}
   float sunSeen = vSun; vec3 amb = vAmb;
   vec4 o = vec4(0.0); float smear = 0.0;                                            /* premultiplied, alpha = what it hides */
   #define OVER(rgb, al) { float A_ = (al); o = vec4((rgb)*A_, A_) + o*(1.0 - A_); }
@@ -167,21 +154,11 @@ ${windshield ? '' : '  dirt.b = 0.0;   /* no wipers here */\n'}  float dust = (d
   o.rgb += lit*dust*0.13; o.a += (1.0 - o.a)*dust*0.08;
   float bug = dirt.g*mix(1.0, 0.55, uWet); OVER((uKeyColor*sh*fwd*0.10 + amb*0.42)*vec3(0.62, 0.55, 0.34), bug*0.62)
   /* ---- all of the above sits on the outside, so it is seen through the tinted glass just like the road */
-  vec3 T_ = glassTint(); o.rgb *= T_;
+  vec3 T_ = ${TINTED(windshield)}; o.rgb *= T_;
 ${windshield ? /* glsl */`
   o.rgb += textureLod(tGlare, gl_FragCoord.xy/uRes, 0.0).rgb*0.0035*(0.35 + smear + dirt.b*1.5);
   /* ---- the dash top mirrored in the inside of the glass */
-  vec3 dt = toTruck*d, nt = toTruck*N, rt = reflect(dt, nt);
-  float fall = rt.y - 0.17*rt.z; if (fall < -0.03) {   /* the pad slopes down to the glass */
-    float t = (${f(padY(0))} + 0.17*vTruck.z - vTruck.y)/fall; vec3 q = vTruck + rt*t; float in_ = smoothstep(${f(DASH.frontZ)} - 0.02, ${f(DASH.frontZ)} + 0.05, q.z)*(1.0 - smoothstep(${f(DASH.backZ)} - 0.05, ${f(DASH.backZ)} + 0.03, q.z))*step(0.0, t);
-    float cosi = abs(dot(dt, nt)), x5 = pow(1.0 - cosi, 5.0), F = 2.0*(0.043 + 0.957*x5);
-    vec3 up = normalize(mat3(modelMatrix)*vec3(0.0, 1.0, 0.0)), P = (modelMatrix*vec4(q, 1.0)).xyz;
-    float grain = 0.85 + 0.3*textureLod(tNoise, q.xz*3.0, 1.0).r, vent = 1.0 - 0.6*smoothstep(0.024, 0.018, abs(q.z + 0.874))*smoothstep(0.392, 0.385, abs(q.x));   /* defroster */
-    float sky = max(dot(up, uKeyDir), 0.0)*vSun, lit_ = in_*sky > 0.0 ? shadowMaps(P, up)*sky : 0.0;
-    vec2 mp = mat2(${f(Math.cos(MAP.turn))}, ${f(Math.sin(MAP.turn))}, ${f(-Math.sin(MAP.turn))}, ${f(Math.cos(MAP.turn))})*(q.xz - vec2(${f(MAP.x)}, ${f(MAP.z)})); mp = abs(mp) - vec2(${f(MAP.w / 2)}, ${f(MAP.h / 2)}); float map = smoothstep(0.004, -0.002, max(mp.x, mp.y));   /* the folded road map lying on the dash */
-    vec3 dash = mix(${rgb(PAL.trim.c)}*grain*vent, vec3(0.44, 0.43, 0.38)*(0.7 + 0.6*textureLod(tNoise, q.xz*vec2(2.0, 9.0), 1.0).g), map)*(vUp*0.75 + uKeyColor*lit_/PI + vFlashUp*0.2);
-    o.rgb += (dash*in_ + amb*0.006)*F;
-  }` : /* glsl */`
+  o.rgb += padMirrored(vTruck, toTruck*d, toTruck*N, vUp + vFlashUp*0.3, vSun);` : /* glsl */`
   o.rgb += amb*0.004;`}
   /* ---- breath on the inside when the rain turns the glass cold: it starts in the corners */
   if (uFog > 0.001) {
@@ -189,7 +166,7 @@ ${windshield ? /* glsl */`
     float n = textureLod(tNoise, mm/2600.0, 0.0).r; float fog = smoothstep(0.30, 1.35, edge*0.9 + (n - 0.5)*0.5 + uFog*0.45)*uFog*(0.93 + 0.14*textureLod(tNoise, mm/60.0, 0.0).a);
     OVER(mix(textureLod(tExterior, mix(gl_FragCoord.xy/uRes, vec2(0.5), 0.25), 7.5).rgb, amb, 0.6)*mix(vec3(1.0), T_, 0.7), clamp(fog*0.7, 0.0, 0.55))
   }
-${windshield ? `  o *= 1.0 - frit(vUv);   /* the ceramic border is on the inside, it hides all of this */
+${windshield ? `  o *= 1.0 - frit(vUv, px);   /* the ceramic border is on the inside, it hides all of this */
 ` : ''}  o = clamp(o, vec4(0.0), vec4(400.0, 400.0, 400.0, 1.0)); if (!(o.r + o.g + o.b + o.a >= 0.0)) o = vec4(0.0);
   ${dual ? 'gl_FragColor = vec4(o.rgb, 1.0); behind = vec4(T_*(1.0 - o.a), 1.0);' : 'gl_FragColor = o;'}
 }`;
@@ -217,10 +194,9 @@ void main(){
 }`;
 
 const TINT = windshield => /* glsl */`
-varying vec3 vPos, vN; varying vec2 vUv; uniform vec3 uCamPos;
-${FRIT}
+varying vec3 vPos, vN; varying vec2 vUv; uniform vec3 uCamPos, uKeyColor;
 ${TINT_FN(windshield)}
-void main(){ gl_FragColor = vec4(glassTint(), 1.0); }`;
+void main(){ vec3 d = normalize(vPos - uCamPos), N = normalize(vN); float px = length(fwidth(vUv)*vec2(1570.0, 720.0)); gl_FragColor = vec4(${TINTED(windshield)}, 1.0); }`;
 
 const TINT_VERT = 'varying vec3 vPos, vN; varying vec2 vUv; void main(){ vUv = uv; vN = mat3(modelMatrix)*normal; vPos = (modelMatrix*vec4(position, 1.0)).xyz; gl_Position = projectionMatrix*(modelViewMatrix*vec4(position, 1.0)); }';
 
@@ -247,7 +223,7 @@ export function createGlassMaterials(water, { windshield, taps, rect, dirt, shar
   const main = dual ? new THREE.RawShaderMaterial({ ...look, glslVersion: THREE.GLSL3, vertexShader: RAW.vert + vert, fragmentShader: RAW.frag + frag, blendDst: STAND_IN })
     : new THREE.ShaderMaterial({ ...look, vertexShader: vert, fragmentShader: frag, blendDst: THREE.OneMinusSrcAlphaFactor });
   if (dual) main.onBeforeRender = blendTwo;
-  const tint = !dual && new THREE.ShaderMaterial({ name: 'glass-tint', uniforms: { uCamPos: U.uCamPos }, vertexShader: TINT_VERT, fragmentShader: TINT(windshield), ...base, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
+  const tint = !dual && new THREE.ShaderMaterial({ name: 'glass-tint', uniforms: { uCamPos: U.uCamPos, uKeyColor: U.uKeyColor }, vertexShader: TINT_VERT, fragmentShader: TINT(windshield), ...base, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
   const glare = windshield && new THREE.ShaderMaterial({ name: 'windshield-glare', uniforms: { ...U, ...own, uFull: { value: new THREE.Vector2(1, 1) } }, vertexShader: VERT(true), fragmentShader: GLARE, side: THREE.DoubleSide, blending: THREE.NoBlending, depthTest: false, depthWrite: false });
   return { main, tint, glare };
 }

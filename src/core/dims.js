@@ -53,8 +53,8 @@ export function windshieldPoint(u, v) {
 export const GLASS_SIZE = [1.57, 0.72];
 
 /** Wipers. A blade is the straight segment pivot + offset·n(t) + s·d(t), s in [r0, r1], with d = (cos t, sin t), n = (−sin t, cos t) and
- *  t = park + sweep·phase, in metres on the unrolled glass (uv·GLASS_SIZE). pivot in uv. They park pointing at the passenger's side. */
+ *  t = park + sweep·phase; r0 and r1 hold when parked (bladeEnds in glass-wipers.js has them for other angles), in metres on the unrolled glass (uv·GLASS_SIZE). pivot in uv. They park pointing at the passenger's side. */
 export const WIPERS = [
   { pivot: [0.117, -0.054], offset: 0.126, r0: 0.208, r1: 0.645, park: 0.062, sweep: 1.40 },
-  { pivot: [0.558, -0.062], offset: 0.142, r0: 0.228, r1: 0.665, park: -0.028, sweep: 1.40 },
+  { pivot: [0.558, -0.062], offset: 0.138, r0: 0.228, r1: 0.642, park: -0.055, sweep: 1.40 },
 ];

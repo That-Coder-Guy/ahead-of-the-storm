@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { noiseTex } from '../core/uniforms.js';
 import { Pass, makeRT } from '../core/pass.js';
+import { BLADE_ENDS_GLSL } from './glass-wipers.js';
 
 const HASH = /* glsl */`
 float h11(float p){ p = fract(p*0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
@@ -23,11 +24,12 @@ vec4 h41(vec2 p){ vec4 q = fract(vec4(p.xyxy)*vec4(0.1031, 0.1030, 0.0973, 0.109
 `;
 
 const WIPER_GLSL = /* glsl */`
-uniform vec4 uWiper[2];     /* pivot (m), where the blade starts and ends along its line */
+uniform vec4 uWiper[2];     /* pivot (m), the shortest and longest reach along the line of the blade */
+${BLADE_ENDS_GLSL}
 uniform vec2 uWiperOff;     /* how far that line passes from the pivot */
 uniform vec4 uWiperMove[2]; /* angle before, angle now, direction (+1 up, −1 down, 0 still), water pushed ahead 0..1 */
 uniform vec2 uWiperFlex;    /* how far the blade ends trail the middle, before / now (m, signed) */
-float bladeAngle(float a, float flex, float s, vec4 w){ float x = (s - w.z)/(w.w - w.z)*2.0 - 1.0; return a - flex*x*x/max(s, 0.05); }
+float bladeAngle(float a, float flex, float s, vec2 w){ float x = (s - w.x)/(w.y - w.x)*2.0 - 1.0; return a - flex*x*x/max(s, 0.05); }
 `;
 
 /* the blades' directions before and now, and how far their ends stray from them */
@@ -68,7 +70,7 @@ ${wipers ? /* glsl */`
     vec2 p = m - w.xy; float o = i == 0 ? uWiperOff.x : uWiperOff.y; vec4 b = i == 0 ? vBlade0 : vBlade1;                      /* far ahead of the blade or behind its last place? sin x <= x, so nothing it can touch is left out */
     if ((b.z*p.y - b.w*p.x - o)*mv.z > 0.013 + vSlack || (b.x*p.y - b.y*p.x - o)*mv.z < -0.0023 - vSlack) continue;
     float r = sqrt(max(dot(p, p) - o*o, 1e-6)); if (r < w.z - 0.004 || r > w.w + 0.006) continue;   /* place along the blade when it gets here, and its angle then */
-    float a = atan(p.y, p.x) - atan(o, r), a0 = bladeAngle(mv.x, uWiperFlex.x, r, w), a1 = bladeAngle(mv.y, uWiperFlex.y, r, w);
+    float a = atan(p.y, p.x) - atan(o, r); w.zw = bladeEnds(i, a); float a0 = bladeAngle(mv.x, uWiperFlex.x, r, w.zw), a1 = bladeAngle(mv.y, uWiperFlex.y, r, w.zw);
     float half_ = 0.0022/r, past = (a - a1)*mv.z;               /* past > 0: still ahead of the blade */
     float edge = smoothstep(w.z - 0.004, w.z, r)*(1.0 - smoothstep(w.w, w.w + 0.0015, r));
     bool swept = past <= half_ && (a - a0)*mv.z >= -half_; if (!swept && (past <= 0.0 || past*r > 0.0128)) continue;   /* nowhere near the blade */

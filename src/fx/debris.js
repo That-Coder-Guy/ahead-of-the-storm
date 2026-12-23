@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { createWorldMaterial } from '../core/material.js';
 import { LAYER } from '../core/pipeline.js';
 import { groundHeight, hash } from '../core/world.js';
+import { BODY } from '../core/dims.js';
+import { SHIFT } from '../core/vehicle.js';
 import { FX_VERT_LIB, TRUCK_GLSL, quadGeometry, randoms, fxMaterial, addMesh, ORDER, mod, sstep } from './common.js';
 
 const BOX = [38, 9, 48], BITS = 520;
@@ -88,7 +90,7 @@ export function createDebris(ctx, env) {
         const g = groundHeight(w.x, w.z) + w.r * 0.86, sp = Math.hypot(w.vx, w.vz);
         if (w.y < g) { w.y = g; w.vy = Math.max(-w.vy * 0.45, 0) + (rnd() < 0.25 ? sp * 0.16 * rnd() : 0); }
         const s = Math.sin(car.yaw), c = Math.cos(car.yaw), dx = w.x - car.x, dz = w.z - car.z, fwd = -dx * s - dz * c, lat = dx * c - dz * s; // bounces off the truck
-        if (Math.abs(lat) < 0.95 + w.r && Math.abs(fwd) < 2.75 + w.r && w.y - car.y < 1.3) { w.vy = 3.2; w.vx += Math.sign(lat || 1) * c * 5 + car.vx * 0.5; w.vz += car.vz * 0.5 - Math.sign(lat || 1) * s * 5; w.y += 0.35; }
+        if (Math.abs(lat) < 0.95 + w.r && fwd < -BODY.nose - SHIFT + w.r && fwd > -BODY.tail - SHIFT - w.r && w.y - car.y < 1.3) { w.vy = 3.2; w.vx += Math.sign(lat || 1) * c * 5 + car.vx * 0.5; w.vz += car.vz * 0.5 - Math.sign(lat || 1) * s * 5; w.y += 0.35; }
         axis.set(w.vz, 0, -w.vx).normalize(); dq.setFromAxisAngle(axis, sp / w.r * 0.8 * dt); w.q.premultiply(dq);
         if (dt > 0 && ((dx * W[0] + dz * W[1]) / (V || 1) > 45 || Math.abs(dx) > 90 || Math.abs(dz) > 320 || V < 4)) { w.on = false; continue; }
         mesh.setMatrixAt(live++, m4.compose(P.set(w.x - o.x, w.y, w.z - o.z), w.q, S.setScalar(w.r)));

@@ -312,8 +312,7 @@ export function createVolume(ctx, noise3) {
       fogOff.value.set(mod(o.x - drift.x * 0.5, FOG_CELL), ctx.time * 0.15, mod(o.z - drift.z * 0.5, FOG_CELL));
       const moist = rain + fog > 0;
       main.mesh.visible = aim(main, camera, Math.tan(camera.fov * Math.PI / 360), camera.aspect, pipeline.width, moist);
-      const rc = pipeline.rearCam; // same pose the pipeline will give it this frame
-      rc.position.set(car.x - o.x, car.y + 1.62, car.z - o.z).addScaledVector(U.uCarFwd.value, -0.4); rc.rotation.set(-0.02 - car.pitch, car.yaw + Math.PI, 0, 'YXZ'); rc.updateMatrixWorld();
+      const rc = pipeline.poseRear();
       rear.mesh.visible = aim(rear, rc, Math.tan(rc.fov * Math.PI / 360), rc.aspect, U.tRear.value.image.width, moist);
     },
     prewarm() { const r = ctx.renderer; masking.render(r, mask); for (const v of [main, rear, whole]) { const was = v.count.value; v.count.value = SLICES; fill(v); v.count.value = 1; fill(v); v.count.value = was; } },

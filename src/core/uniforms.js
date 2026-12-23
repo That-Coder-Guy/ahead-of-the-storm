@@ -90,7 +90,7 @@ export const U = {
   uFlashEye: u(V4(1, 0, 1, 0)),          // lightning for an eye used to the dark: gain and roll-off of what it lights, gain and roll-off of the glow in the clouds (atmosphere.js)
   uFlashI: u(V4()),                  // intensity of each flash channel now, 0 when dark
   // ---- the truck
-  uCarPos: u(V3()),                  // render space, ground point under the truck centre
+  uCarPos: u(V3()),                  // render space, the origin of truck space: on the road, 1.55 m behind the front axle
   uCarFwd: u(V3(0, 0, -1)),
   uHeadPos: u([V3(), V3()]),
   uHeadDir: u(V3(0, 0, -1)),

@@ -5,6 +5,7 @@ import { SKY_LIB } from './glsl.js';
 import { Pass, makeRT } from './pass.js';
 import { createDefaultSky } from './sky-default.js';
 import { createPost } from './post.js';
+import { MIRROR, EYE } from './dims.js';
 
 /** Object layers. Everything defaults to MAIN. */
 export const LAYER = { MAIN: 0, NO_MIRROR: 1, MIRROR_ONLY: 2, SHADOW0: 10 };
@@ -64,7 +65,7 @@ export function createPipeline(ctx) {
     return { i, rt, cam, half, depth, ahead, stage, list: [], dark: false, stale: true, M: U['uShadowM' + i].value };
   };
   const sr = ctx.quality.shadowRes;
-  const cascades = [makeCascade(0, sr, 48, 400, 26), makeCascade(1, sr, 380, 2400, 230), makeCascade(2, Math.min(sr, 2048), 2.1, 8, 0)];
+  const cascades = [makeCascade(0, sr, 48, 400, 26), makeCascade(1, sr, 380, 2400, 230), makeCascade(2, Math.min(sr, 2048), 1.8, 8, 0.98)];
   const saved = [], shadows = {
     /** Register an object (and its children) as a shadow caster. Materials must come from createWorldMaterial or carry userData.depth. */
     add(obj, { near = true, far = true, cabin = false } = {}) {
@@ -102,7 +103,7 @@ export function createPipeline(ctx) {
   }
 
   const tmp = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), side = new THREE.Vector3(0, 0, 1), dir = new THREE.Vector3(), o = new THREE.Vector3();
-  const aim = c => { const p = U.uCarPos.value; return c.i === 2 ? tmp.set(p.x, p.y + 1.15, p.z).addScaledVector(U.uCarFwd.value, 0.55) : tmp.copy(p).addScaledVector(U.uCarFwd.value, c.ahead); };
+  /* the last one holds the cab, the hood and the mirrors: z −2.4 .. 0.4 */ const aim = c => { const p = U.uCarPos.value; tmp.copy(p).addScaledVector(U.uCarFwd.value, c.ahead); if (c.i === 2) tmp.y += 1.12; return tmp; };
   const shown = m => { for (; m; m = m.parent) if (!m.visible) return false; return true; };
   function renderShadows() {
     dir.copy(U.uKeyDir.value); let lit = U.uKeyColor.value.y > 1e-5;
@@ -169,6 +170,9 @@ export function createPipeline(ctx) {
   const copy = new THREE.Mesh(bg.geometry, new THREE.ShaderMaterial({ name: 'copy', uniforms: U, depthWrite: false, vertexShader: 'void main(){ gl_Position = vec4(position.xy, 1.0, 1.0); }', fragmentShader: 'uniform sampler2D tExterior; void main(){ gl_FragColor = vec4(texelFetch(tExterior, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }' }));
   copy.frustumCulled = false; copy.renderOrder = 1000; cockpit.add(copy);
 
+  // The rear view is taken from where the driver's eye would be behind the interior mirror, so that the bed and the road shift against each other as they do in glass
+  const behind = new THREE.Vector3(...MIRROR.center).addScaledVector(new THREE.Vector3(...MIRROR.look), -Math.hypot(...MIRROR.center.map((x, i) => x - EYE[i])));
+
   const pipe = {
     domeRT, irrRT, bg, shadows, scale: 1, sky: null, post, rearCam,
     dark: () => cascades.map(c => c.dark), get width() { return W; }, get height() { return H; },
@@ -180,6 +184,8 @@ export function createPipeline(ctx) {
       frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); frustum.planes[4].constant += 2; frustum.planes[5].constant += 2; // the camera's near plane is that of the outside view: mirrors are closer
       return mirrors.some(m => frustum.intersectsObject(m));
     },
+    /** Puts the rear camera where it belongs this frame: level across the road. The mirrors look its picture up by direction */
+    poseRear() { rearCam.position.copy(behind).applyMatrix4(ctx.truck.matrixWorld); rearCam.rotation.set(-0.02 - ctx.car.pitch, ctx.car.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld(); return rearCam; },
     setSky(s) { pipe.sky = s; bg.material = s.background; },
     resize() {
       const s = renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -201,10 +207,7 @@ export function createPipeline(ctx) {
       paintFill();
       renderShadows();
       const looking = pipe.mirrorInView(); if (looking && (ctx.frame % (ctx.quality.mirror ? 2 : 3) === 0 || ctx.test || !looked)) {
-        const c = ctx.car;
-        rearCam.position.set(c.x - ctx.origin.x, c.y + 1.62, c.z - ctx.origin.z).addScaledVector(U.uCarFwd.value, -0.4);
-        rearCam.rotation.set(-0.02 - c.pitch, c.yaw + Math.PI, 0, 'YXZ'); rearCam.updateMatrixWorld();
-        cp.copy(rearCam.position); U.uMirror.value = 1; U.uRes.value.set(rear.width, rear.height);
+        pipe.poseRear(); cp.copy(rearCam.position); U.uMirror.value = 1; U.uRes.value.set(rear.width, rear.height);
         renderer.setRenderTarget(rearRaw); renderer.clear(); renderer.render(scene, rearCam); flip.render(renderer, rear); // mirror image
         cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
       } looked = looking;

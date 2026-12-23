@@ -35,9 +35,9 @@ void main(){
   keep *= (0.35 + 1.1*smoothstep(0.35, 0.65, n))*mix(1.0, 0.45, smoothstep(0.8, 0.3, abs(abs(u - 1.8) - 0.85))*step(u, 3.6));
 #else
   float c = uTime*(1.1 + 0.5*aSeed.z) + aSeed.w*37.0, k = floor(c), t = (c - k)/(1.1 + 0.5*aSeed.z), vy; vec2 r = hash22(aSeed.xy*419.0 + k*vec2(0.417, 1.913));
-  float h = hop(t, 1.3 + 2.2*fract(aSeed.x*17.0), vy); vec3 q = vec3((r.x*2.0 - 1.0)*0.76, mix(1.10, 1.03, r.y) + h + dia*0.5, mix(-1.16, -2.5, r.y));
+  float h = hop(t, 1.3 + 2.2*fract(aSeed.x*17.0), vy); vec3 q = vec3((r.x*2.0 - 1.0)*0.80, h + dia*0.5, mix(-1.22, -2.2, r.y)); q.y += hoodTop(q.xz);
   vec3 w = transpose(mat3(uTruck))*(uVel*0.35 - uCamVel); q.xz += (vec2(aSeed.z - 0.5, 0.2)*1.4 + w.xz*0.35*min(t, 0.4))*t;   /* the slipstream carries them back over the cab */
-  if (q.z > -0.95 + max(q.y - 1.12, 0.0) || abs(q.x) > 0.80 || h <= 0.0) vis = 0.0;
+  if (q.z > -1.13 + 1.24*max(q.y - 1.25, 0.0) || abs(q.x) > 0.84 || h <= 0.0) vis = 0.0;
   P = (uTruck*vec4(q, 1.0)).xyz; v = uCamVel + mat3(uTruck)*vec3(0.0, vy, 0.0);
 #endif
   float dist = distance(P, uCamPos), px = pixelAt(dist); vec3 V = (P - uCamPos)/dist, tail = (v - uCamVel)*uExposure;

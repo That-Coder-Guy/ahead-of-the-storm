@@ -1,6 +1,9 @@
 // Shared GLSL: uniform declarations, sky lookups, storm field, fog, shadows and the one surface-lighting model.
 import { WORLD_GLSL } from './world.js';
 import { PRECIP_NOISE_SCALE } from './storm-consts.js';
+import { ROOF, CAB, RAKE } from './dims.js';
+
+const f2 = x => x.toFixed(2);
 
 export const UNIFORMS_GLSL = /* glsl */`
 #define PI 3.14159265359
@@ -173,14 +176,14 @@ vec3 directLight(Surface s, vec3 V, vec3 L, vec3 E){
 /* Lightning reaches the cabin only through the glass: follow the ray to the cab wall and see whether it leaves above the sill. */
 vec3 flashInCab(vec3 P, vec3 N){
   if (uFlashI.x + uFlashI.y + uFlashI.z + uFlashI.w <= 0.0) return vec3(0.0);
-  vec3 q = P - uCarPos, rt = vec3(-uCarFwd.z, 0.0, uCarFwd.x); vec3 p = vec3(dot(q, rt), q.y, dot(q, uCarFwd));
-  float inside = step(abs(p.x), 0.82)*step(p.y, 1.84)*step(-0.95, p.z)*step(p.z, 1.03);
+  vec3 q = P - uCarPos, rt = vec3(-uCarFwd.z, 0.0, uCarFwd.x); vec3 p = vec3(dot(q, rt), q.y, dot(q, uCarFwd)); p.y += p.z*${RAKE};   /* the body leans forward */
+  float inside = step(abs(p.x), 0.89)*step(p.y, ${f2(ROOF.y)})*step(${f2(-CAB.backZ)}, p.z)*step(p.z, 1.12);
   float e = 0.0;
   for (int i = 0; i < 4; i++) {
     float I = i==0?uFlashI.x:i==1?uFlashI.y:i==2?uFlashI.z:uFlashI.w; if (I <= 0.0) continue;
     vec3 d = uFlashPos[i] - P; float r2 = dot(d, d); d *= inversesqrt(r2); vec2 h = vec2(dot(d, rt), dot(d, uCarFwd));
-    float t = min((h.x > 0.0 ? 0.84 - p.x : -0.84 - p.x)/(abs(h.x) < 1e-3 ? 1e-3 : h.x), (h.y > 0.0 ? 1.05 - p.z : -0.97 - p.z)/(abs(h.y) < 1e-3 ? 1e-3 : h.y));
-    float y = p.y + d.y*max(t, 0.0); float open = smoothstep(1.06, 1.20, y)*(1.0 - smoothstep(1.66, 1.82, y));
+    float t = min((h.x > 0.0 ? 0.87 - p.x : -0.87 - p.x)/(abs(h.x) < 1e-3 ? 1e-3 : h.x), (h.y > 0.0 ? 0.88 - p.z : ${f2(-CAB.backZ)} - p.z)/(abs(h.y) < 1e-3 ? 1e-3 : h.y));
+    float y = p.y + d.y*max(t, 0.0); float open = smoothstep(1.17, 1.29, y)*(1.0 - smoothstep(1.62, 1.74, y));
     e += I*(0.02 + 0.75*open*max(dot(N, d), 0.0))/(1.0 + r2/6.0e6);
   }
   return mix(flashIrradiance(P, N), flashSeen(e), inside);

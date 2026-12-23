@@ -1,9 +1,12 @@
 // Pickup truck dynamics: 4-wheel suspension, tyre slip with a friction circle, automatic gearbox, wind and wet roads.
+import { AXLES, BODY } from './dims.js';
 import { groundHeight, surfaceAt, roadX, roadYaw, ROAD, hash } from './world.js';
 
 const G = 9.81;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-export const TRUCK = { mass: 2050, Iz: 4300, a: 1.55, b: 1.80, track: 0.82, hcg: 0.72, wheelR: 0.37, width: 1.95, length: 5.4 };
+export const TRUCK = { mass: 2050, Iz: 4300, a: 1.418, b: AXLES.rear - AXLES.front - 1.418, track: 0.82, hcg: 0.72, wheelR: 0.37, width: BODY.halfWidth * 2, length: BODY.tail - BODY.nose };
+/** car.x, y, z is the centre of gravity. The body is drawn this far behind it, so that its axles are where the physics has them (core/view.js) */
+export const SHIFT = -AXLES.front - TRUCK.a;
 const GEARS = [2.8, 1.55, 1.0, 0.70], FINAL = 3.73, REV = -2.3, IDLE = 680, REDLINE = 4900;
 const torque = rpm => { const x = rpm / 1000; return Math.max(0, 210 + 175 * x - 34 * x * x) * (1 - 0.25 * clamp((rpm - 3500) / 1400, 0, 1)) * (rpm > REDLINE ? 0 : 1); }; // ~435 Nm at 2600, breathless above 3500
 const SURF = {
@@ -14,7 +17,8 @@ const SURF = {
 const vn = (x, y, k) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy); const a = hash(xi, yi, k), b = hash(xi + 1, yi, k), c = hash(xi, yi + 1, k), d = hash(xi + 1, yi + 1, k); return (a + (b - a) * u) + ((c + (d - c) * u) - (a + (b - a) * u)) * v - 0.5; };
 
 const WHEELS = [[TRUCK.a, TRUCK.track], [TRUCK.a, -TRUCK.track], [-TRUCK.b, TRUCK.track], [-TRUCK.b, -TRUCK.track]]; // forward, left of the centre: FL FR RL RR
-const SPRING = [39000, 39000, 34000, 34000], BODY = [1.75, 0, -1.75]; // N/m; centres of the circles that stand for the body
+const SPRING = [39000, 39000, 34000, 34000], NOSE = -BODY.nose - SHIFT, TAIL = -BODY.tail - SHIFT; // N/m; ends of the body ahead of the centre of gravity
+const ROUND = 0.95, CIRCLES = [NOSE - ROUND, (NOSE + TAIL) / 2, TAIL + ROUND]; // the body, for collisions: three circles along it
 /** sideways force of an axle: slip angle, friction, load, and the longitudinal force it already carries */
 const tyre = (a, mu, N, fx) => { const cap = Math.sqrt(Math.max(0.05, 1 - (fx / Math.max(1, mu * N)) ** 2)); return -mu * N * cap * Math.sin(1.45 * Math.atan(8.2 / Math.sqrt(mu) * a)); };
 const pedal = (cur, to, up, dn, dt) => cur + clamp(to - cur, -dn * dt, up * dt);
@@ -184,10 +188,10 @@ export function createVehicle(ctx) {
     car.wheelSpin += u / T.wheelR * h; car.speed = car.vx * fx + car.vz * fz; car.lateral = car.vx * lx + car.vz * lz;
     if (!Number.isFinite(car.x + car.y + car.z + car.yaw + car.vx)) { car.reset(Number.isFinite(car.z) ? car.z : 0); return; }
     // ---- obstacles: three circles along the body
-    if (car.collide) for (const o of BODY) {
+    if (car.collide) for (const o of CIRCLES) {
       const cx = car.x + fx * o, cz = car.z + fz * o;
-      for (const p of car.collide(cx, cz, 0.95)) {
-        const dx = cx - p.x, dz = cz - p.z, d = Math.hypot(dx, dz) || 1e-3, pen = 0.95 + p.r - d; if (pen <= 0) continue;
+      for (const p of car.collide(cx, cz, ROUND)) {
+        const dx = cx - p.x, dz = cz - p.z, d = Math.hypot(dx, dz) || 1e-3, pen = ROUND + p.r - d; if (pen <= 0) continue;
         const nx = dx / d, nz = dz / d, vn_ = car.vx * nx + car.vz * nz, sp = Math.hypot(car.vx, car.vz);
         if (p.type === 'soft') { const k = Math.exp(-h * 1.5); car.vx *= k; car.vz *= k; if (!p.hit) { p.hit = true; ctx.bus.emit('impact', { type: 'soft', speed: sp, id: p.id, x: p.x, z: p.z }); } continue; }
         car.x += nx * pen; car.z += nz * pen;

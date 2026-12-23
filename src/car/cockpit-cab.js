@@ -35,7 +35,7 @@ function sides(B) {
   const back = y => [sideSkinX(y) - 0.068, y, rearZ(y) + 0.012], edge = [];
   for (let i = 0; i <= 60; i++) { const p = windshieldPoint(0.9974, lerp(-0.36, 0.995, i / 60)); edge.push([p[0] - 0.001, p[1], p[2] + 0.002]); } // it laps over the black border, of which only a thin line shows
   for (let i = 0; i <= 40; i++) { const z = lerp(-0.474, 0.150, i / 40), x = lerp(0.685, 0.652, ss(-0.500, -0.330, z)); edge.push([x, linerY(x, z) - 0.001, z]); }
-  edge.push([0.655, 1.7045, 0.185], [0.663, 1.703, 0.225], [0.674, 1.700, 0.262], [0.686, 1.690, 0.290], [0.692, 1.670, 0.300]); for (let i = 0; i <= 30; i++) edge.push(back(lerp(1.64, 1.04, i / 30)));
+  edge.push([0.655, 1.7045, 0.185], [0.663, 1.703, 0.225], [0.674, 1.700, 0.262], [0.685, 1.691, 0.301], [0.689, 1.670, 0.311]); for (let i = 0; i <= 30; i++) edge.push(back(lerp(1.64, 1.04, i / 30)));
   const len = [0]; for (let i = 1; i < edge.length; i++) len.push(len[i - 1] + Math.hypot(...sub(edge[i], edge[i - 1]))); const onEdge = s => { let i = 1; while (i < len.length - 1 && len[i] < s) i++; const t = clamp((s - len[i - 1]) / (len[i] - len[i - 1])); return edge[i].map((c, k) => lerp(edge[i - 1][k], c, t)); };
   // straight across from every point of the window's edge; then evened out, so that the corners open like a fan
   const T = E.map((_, i) => unit(sub(E[Math.min(n - 1, i + 1)], E[Math.max(0, i - 1)]))); let S = [], from = 0; for (let i = 0; i < n; i++) { let s = from; while (s < len[len.length - 1] && dot(sub(onEdge(s), E[i]), T[i]) < 0) s += 0.004; S.push(from = s); }
@@ -86,9 +86,13 @@ function ceiling(B) {
   const rest = (x, z) => 0.007 * ss(0.255, 0.195, Math.abs(Math.abs(x) - VISOR.x)) * ss(0.125, 0.080, Math.abs(z - VISOR.z));
   B.add(facing(grid(56, 34, (u, v) => { const k = u * 2 - 1, f = headFront(k * 0.69), z = lerp(f[2], HEADER_Z + 0.010, v), x = lerp(f[0], k * 0.672, Math.min(1, v * 4)); return [x, linerY(x, z) + rest(x, z), z]; }), [0, 0, 0]), PAL.headliner);
   // rear header: one smooth panel from the headliner round to the head of the window, with a joint at each corner cap
-  B.add(facing(grid(36, HEADER.length - 1, (u, v, i, j) => { const x = lerp(-0.708, 0.708, u), [z, y] = HEADER[j]; return [x, headerY(x, y, z), z]; }), [0, 1.2, -0.2]), PAL.trim);
+  const across = [...Array.from({ length: 13 }, (_, i) => 0.520 * i / 12), 0.543, 0.566, 0.590, 0.615, 0.640, 0.665, 0.690, 0.708].flatMap(x => (x ? [-x, x] : [0])).sort((a, b) => a - b);
+  B.add(facing(grid(across.length - 1, HEADER.length - 1, (u, v, i, j) => { const x = across[i], [z, y] = HEADER[j]; return [x, headerY(x, y, z), z]; }), [0, 1.2, -0.2]), PAL.trim);
+  // the joint: over the header, then down the panel behind the seat to the rubber of the window
+  const joint = HEADER.map(([z, y], i) => { const a = HEADER[Math.max(1, i) - 1], b = HEADER[Math.min(HEADER.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.0004; return [z + (b[1] - a[1]) / l, headerY(0.520, y, z) - (b[0] - a[0]) / l]; }).slice(1).filter(([z, y]) => z < rearZ(y) - 0.0004);
+  { const [, y] = joint[joint.length - 1]; for (let i = 1; i <= 9; i++) { const Y = lerp(y, REAR_WINDOW.y1 + 0.0045, i / 9), t = clamp((REAR_WINDOW.y1 + 0.011 - Y) / 0.007); joint.push([rearZ(Y) - 0.0004 + 0.007 * (1 - Math.sqrt(1 - t * t)), Y]); } }
   for (const s of [-1, 1]) {
-    B.add(sweep(HEADER.slice(2, -1).map(([z, y]) => [s * 0.520, headerY(0.520, y, z) + 0.0004, z]), circle(0.0011, 6), { up: [1, 0, 0] }), PAL.gap);
+    B.add(sweep(joint.map(([z, y]) => [s * 0.520, y, z]), circle(0.0007, 6), { up: [1, 0, 0] }), PAL.joint);
     // coat hook: a broad flat tongue off the roll, turned up at its tip, a screw in its foot
     B.add(sweep(curve([[s * 0.37, 1.7185, 0.292], [s * 0.37, 1.7100, 0.283], [s * 0.37, 1.7020, 0.266], [s * 0.37, 1.7020, 0.250], [s * 0.37, 1.7115, 0.241]], 14), t => circle(lerp(0.013, 0.0085, t * t), 12, lerp(0.0050, 0.0034, t)), { up: [0, 1, 0] }), PAL.trimFine);
     B.add(plate(roundRect(0.030, 0.024, 0.008), [], { depth: 0.008, bevel: 0.003, seg: 2 }), PAL.trimFine, at(s * 0.37, 1.7065, 0.2985, 0.75, Math.PI)); B.add(lathe([[0, 0], [0.0038, 0], [0.0038, 0.0008], [0, 0.0012]], 10), PAL.steel, at(s * 0.37, 1.7063, 0.2978, 0.75, Math.PI));

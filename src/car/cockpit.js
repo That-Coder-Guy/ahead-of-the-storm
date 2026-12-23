@@ -28,7 +28,9 @@ import { TOUCH, drawTouch } from './cockpit-touch.js';
 const CABIN = [buildDash, buildCab, buildDoors, buildSeat], COLUMN = [buildColumn]; // cab, seen from inside
 const BODY = [buildHood, buildSkins];                                               // painted outside, seen through the glass
 const BEHIND = [buildBed];                                                          // in the outside picture: seen in the mirrors and through the rear window
-const NO_SHADE = ['headliner', 'visor', 'seal', 'gap', 'print', 'recessRim', 'faceplate']; // materials of parts the sun need not know: small, or covered by the roof skin anyway
+const NO_SHADE = ['visor', 'print', 'recessRim', 'faceplate'].map(k => PAL[k]), CLOSING = [PAL.seal, PAL.felt, PAL.gap], box = new THREE.Vector3(); // materials of parts the sun need not know: small, or covered by the headliner anyway
+/** Does a part cast a shadow in the cab? The larger ones do; of rubber and dark backing only the long pieces, which keep the sun out of the joints */
+export const casts = (g, m) => { g.computeBoundingBox(); return g.boundingBox.getSize(box).length() > (CLOSING.includes(m) ? 0.18 : 0.09) && !NO_SHADE.includes(m); };
 
 const WHIP = ANTENNA.length + 0.020;                    // tip of the antenna above its foot
 let M, relief;
@@ -69,7 +71,7 @@ export async function create(ctx) {
   const parts = new Builder(); CABIN.forEach(f => f(parts)); { const k = new Builder(); COLUMN.forEach(f => f(k)); for (const [g, m] of k.parts) parts.add(g, m, wheelM); }
   const cabin = make(b => { b.parts = parts.parts; }, cabinMat); await breathe();
   // the sun only needs the larger pieces
-  const size = new THREE.Vector3(), skip = NO_SHADE.map(k => PAL[k]), solid = parts.parts.filter(([g, m]) => { g.computeBoundingBox(); g.boundingBox.getSize(size); return size.length() > 0.09 && !skip.includes(m); });
+  const solid = parts.parts.filter(p => casts(...p));
   const cabinShade = make(b => { b.parts = solid; }, cabinMat, truck); cabinShade.layers.set(31);                 // layer 31: casts shadows, never drawn
   const painted = m => m === PAL.paint || m === PAL.paintTop, bodyParts = new Builder(); BODY.forEach(f => f(bodyParts)); const bodies = [true, false].map(paint => { const m = make(b => { b.parts = bodyParts.parts.filter(p => painted(p[1]) === paint); }, paint ? paintMat : bodyMat, truck); m.layers.set(31); return m; });
   const wheel = make(buildWheel, cabinMat, truck, wheelM), shifter = make(buildShifter, cabinMat, truck, wheelM);

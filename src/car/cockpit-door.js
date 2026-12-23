@@ -5,15 +5,20 @@ import { PAL } from './cockpit-palette.js';
 
 const Z0 = -0.965, Z1 = 0.222, sill = z => lerp(BELT.y0, BELT.y1, (z - BELT.z0) / (BELT.z1 - BELT.z0)), hump = (x, w) => Math.exp(-(x / w) * (x / w));
 /** Face of the panel, |x| by height: a broad roll under the window, from there almost upright */
-const PROFILE = fillet([[0.874, 1.150], [0.856, 1.157, 0.005], [0.829, 1.146, 0.026], [0.823, 1.070, 0.10], [0.831, 0.900, 0.20], [0.827, 0.640], [0.826, 0.470]], { closed: false, seg: 6, step: 0.028 });
+const PROFILE = fillet([[0.880, 1.151], [0.866, 1.1595, 0.006], [0.829, 1.147, 0.026], [0.823, 1.070, 0.10], [0.831, 0.900, 0.20], [0.827, 0.640], [0.826, 0.470]], { closed: false, seg: 6, step: 0.028 });
 const PLAIN = table(PROFILE.slice(PROFILE.findIndex(([, y]) => y < 1.14)).map(([x, y]) => [y, x]).reverse());
 /** Rear edge of the panel by height: it draws in below the armrest and ends in a wide curve */
-const REAR = table([[0.470, 0.060], [0.485, 0.095], [0.520, 0.124], [0.580, 0.146], [0.680, 0.160], [0.800, 0.184], [0.900, 0.208], [1.000, 0.220], [1.150, Z1]]);
-const ARM = { z0: -0.402, z1: 0.140, y: 0.983 }, LATCH = { z: -0.594, y: 0.991 };
+const REAR = table([[0.470, 0.060], [0.485, 0.095], [0.520, 0.124], [0.580, 0.146], [0.680, 0.160], [0.800, 0.184], [0.900, 0.208], [1.000, 0.220], [1.100, Z1], [1.130, 0.219], [1.150, 0.210], [1.160, 0.202]]);
+const ARM = { z0: -0.402, z1: 0.140, y: 0.983 }, LATCH = { z: -0.594, y: 0.991 }, HOLD = { z: -0.330, half: 0.036, y: 1.0350 };
+/** The slot for the fingers above the front end of the armrest: deep under a hard upper edge */
+const slot = (z, y) => 0.030 * ss(HOLD.y, HOLD.y - 0.0065, y) * ss(HOLD.half, HOLD.half - 0.013, Math.abs(z - HOLD.z)) * ss(0.960, 0.990, y);
+// finer where the slot is
+const FINE = [1.045, 1.0385, 1.0355, 1.0335, 1.0315, 1.0295, 1.0270, 1.0230, 1.0160, 1.0060, 0.9900, 0.9700], ROWS = [...PROFILE.filter(([, y]) => y > 1.132), ...[1.126, 1.116, 1.104, 1.090, 1.070].map(y => [PLAIN(y), y]), ...FINE.map(y => [PLAIN(y), y]), ...PROFILE.filter(([, y]) => y < 0.965)];
+const COLS = [...Array.from({ length: 77 }, (_, i) => lerp(Z0, Z1, i / 76)).filter(z => Math.abs(z - HOLD.z) > 0.055), ...Array.from({ length: 27 }, (_, i) => HOLD.z + (i - 13) * 0.0037)].sort((a, b) => a - b).map(z => (z - Z0) / (Z1 - Z0));
 /** How far the moulding stands out from the plain face: it swells into the armrest, hollows for the hand and behind the latch, and carries a soft ridge in front of the armrest */
 const relief = (z, y) => {
   const along = ss(ARM.z0 - 0.02, ARM.z0 + 0.14, z) * ss(ARM.z1 + 0.045, ARM.z1 - 0.10, z), d = y - ARM.y;
-  return along * (d > 0 ? 0.020 * hump(d, 0.055) : 0.020 * hump(d, 0.018)) - 0.018 * hump(z + 0.335, 0.045) * hump(y - 1.018, 0.017)
+  return along * (d > 0 ? 0.020 * hump(d, 0.055) : 0.020 * hump(d, 0.018)) - slot(z, y)
     + 0.007 * hump(z + 0.462 + 0.25 * (y - 0.9), 0.040) * ss(1.04, 0.93, y) * ss(0.66, 0.78, y) - 0.005 * hump(y - 1.085, 0.030) * ss(-0.93, -0.80, z)
     - 0.025 * ss(1.0, 0.72, Math.hypot((z + 0.580) / 0.112, (y - 0.995) / 0.055));
 };
@@ -23,11 +28,11 @@ export function buildDoors(B) {
   const mir = at(0, 0, 0, 0, 0, 0, [-1, 1, 1]), both = (g, m) => { B.add(g, m); B.add(g, m, mir); };
   // parts are drawn as on paper: x forward along the door, y up, z out of the panel toward the driver; the left door, seen from its seat
   const put = (g, m, z, y, out, rx = 0, rz = 0, x = PLAIN(y)) => { const M = at(-x + out, y, z, rx, Math.PI / 2, rz); B.add(g, m, M); B.add(g, m, mir.clone().multiply(M)); };
-  both(facing(grid(76, PROFILE.length - 1, (u, v, i, j) => { const [x, y] = PROFILE[j], z = lerp(Z0, REAR(y), u), e = 0.013 * (Math.pow(ss(0.978, 1, u), 2) + Math.pow(ss(0.012, 0, u), 2)); return [x - (y < 1.135 ? relief(z, y) * ss(1.135, 1.115, y) : 0) + e, y - (j < 9 ? e * 0.5 : 0), z]; }), [0, 1.3, 0]), PAL.trim);
+  both(facing(grid(COLS.length - 1, ROWS.length - 1, (u, v, i, j) => { const [x, y] = ROWS[j], z = lerp(Z0, REAR(y), u), e = 0.013 * (Math.pow(ss(0.978, 1, u), 2) + Math.pow(ss(0.012, 0, u), 2)); return [x - (y < 1.135 ? relief(z, y) * ss(1.135, 1.115, y) : 0) + e, y - e * 0.5 * ss(1.09, 1.15, y), z]; }, { us: COLS }), [0, 1.3, 0]), PAL.trim);
   // what lies behind its rear edge: the painted door, then the weatherstrip against the back pillar
-  both(facing(grid(1, 12, (u, v) => { const y = lerp(0.47, 1.135, v); return [0.8385, y, lerp(REAR(y) - 0.012, 0.232, u)]; }), [0, 1, 0]), PAL.jamb);
-  both(tube([[0.872, 1.176, 0.190], [0.862, 1.158, 0.208], [0.846, 1.138, 0.227], [0.838, 1.08, 0.231], [0.838, 0.85, 0.231], [0.838, 0.50, 0.231]], 0.0075, { n: 14, m: 8 }), PAL.seal);
-  both(facing(grid(30, 2, (u, v, i, j) => { const z = lerp(-0.94, 0.200, u); return [[0.846, 0.858, 0.886][j], [1.1535, 1.1600, Math.max(1.1575, sill(z) + 0.006)][j], z]; }), [0, 3, 0]), PAL.seal); // felt wipe along the glass: it rises to the seal, or daylight shows between the two
+  both(facing(grid(1, 16, (u, v) => { const y = lerp(0.47, 1.150, v); return [0.8385 + 0.026 * ss(1.08, 1.150, y), y, lerp(REAR(y) - 0.012, 0.230 - 0.016 * ss(1.08, 1.150, y), u)]; }), [0, 1, 0]), PAL.jamb);
+  both(tube([[0.896, 1.178, 0.176], [0.884, 1.171, 0.194], [0.869, 1.157, 0.211], [0.854, 1.135, 0.224], [0.843, 1.105, 0.230], [0.838, 1.06, 0.231], [0.838, 0.85, 0.231], [0.838, 0.50, 0.231]], 0.0080, { n: 56, m: 12 }), PAL.seal);
+  both(facing(grid(30, 3, (u, v, i, j) => { const z = lerp(-0.94, 0.208, u), end = 0.010 * ss(0.965, 1, u); return [[0.8635, 0.8655, 0.873, 0.889][j], [1.1540, 1.1605, 1.1625, Math.max(1.1595, sill(z) + 0.006)][j] - end, z]; }), [0, 3, 0]), PAL.felt); // felt wipe along the glass: it rises to the seal, or daylight shows between the two
   put(lathe([[0, 0.0026], [0.0095, 0.0024], [0.0118, 0.0012], [0.0125, -0.003]].reverse(), 24), PAL.trim, -0.928, 1.095, 0.0015); // cap over the front screw
 
   // armrest: one long sausage grown out of the panel, thickest behind the middle; its front end curls back into the panel beside the hollow for the fingers
@@ -55,8 +60,9 @@ export function buildDoors(B) {
   const zs = Array.from({ length: 53 }, (_, i) => (i < 40 ? lerp(-0.985, -0.300, i / 40) : lerp(-0.300, -0.232, (i - 40) / 12)));
   both(facing(grid(52, 7, (u, v, i, j) => { const z = zs[i], [x, y] = row(z, j); return [x, y, z]; }), [0, 1.1, -0.4]), PAL.doorCarpet);
   both(facing(grid(52, 7, (u, v, i, j) => { const z = zs[i], [x, y] = row(z, j + 7); return [x, y, z]; }), [0, 1.3, -0.4]), PAL.trim);
-  // speaker behind fine black mesh, let into the carpet
-  put(plate(circle(0.077, 44), [], { depth: 0.004, bevel: 0.0025, max: 0.03, bulge: (x, y) => 0.003 * (1 - (x * x + y * y) / 0.0059) }), PAL.mesh, -0.893, 0.607, 0.0035, 0, 0, shell(-0.893) + 0.003);
+  // speaker behind woven cloth, let into the carpet with a soft edge
+  put(plate(circle(0.077, 44), [], { depth: 0.004, bevel: 0.0025, max: 0.03, bulge: (x, y) => 0.003 * (1 - (x * x + y * y) / 0.0059) }), PAL.mesh, -0.868, 0.613, 0.0030, 0, 0, shell(-0.868) + 0.003);
+  put(lathe([[0.0745, 0.0020], [0.0765, 0.0040], [0.0790, 0.0046], [0.0820, 0.0036], [0.0855, 0.0005], [0.0860, -0.004]].reverse(), 48), PAL.doorCarpet, -0.868, 0.613, 0.0010, 0, 0, shell(-0.868) + 0.003);
 
   // the joint above the louvres; the reflector in its shallow bed; the louvres, long soft ribs with round ends
   put(tube([[-0.160, 0.0, 0], [0.05, -0.002, 0], [0.235, 0.0, 0]], 0.0011, { n: 6, m: 6 }), PAL.gap, 0, 0.668, 0.0002);

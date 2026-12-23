@@ -15,7 +15,7 @@ export const PAL = {
   headliner: { c: [0.580, 0.550, 0.490], r: 0.55, l: V + HOLES, s: 0.6, d: 0 },    // vinyl; the fraction asks for its holes (cockpit-mat.js)
   visor: { c: [0.232, 0.222, 0.216], r: 0.95, l: F, s: 1.0, d: 0 },               // covered in cloth of the trim's colour
   doorCarpet: { c: [0.200, 0.194, 0.192], r: 1.0, l: F, s: 2.4, d: 0.2 },         // fuzzy lower face of the doors
-  mesh: { c: [0.130, 0.125, 0.122], r: 0.85, l: C, s: 2.0, d: 0.3 },             // speaker cloth, in the colour of the trim but darker, as one looks into its holes
+  mesh: { c: [0.145, 0.139, 0.136], r: 0.90, l: C, s: 3.0, d: 0.5 },             // speaker cloth, in the colour of the trim but darker, as one looks into its holes
   flag: { c: [0.600, 0.040, 0.026], r: 0.45, l: S, s: 0, d: 0.1 },                // "unlocked", beside the door handle
   jamb: { c: [0.042, 0.003, 0.004], r: 0.60, l: S, s: 0, d: 0 },                  // painted frame of the door, seen in the depth between two seals
   label: { c: [0.62, 0.62, 0.60], r: 0.6, l: S, s: 0, d: 0 },
@@ -81,5 +81,7 @@ export const PAL = {
   well: { c: [0.030, 0.022, 0.020], r: 0.90, l: P, s: 0.8, d: 0.8 },              // insides of the wheel arches, underside of the bed
   // ---- both
   seal: { c: [0.007, 0.007, 0.008], r: 0.75, l: P, s: 0.7, d: 0.4 },
+  joint: { c: [0.050, 0.048, 0.047], r: 0.95, l: P, s: 0, d: 0 },               // a narrow gap in the lining, which daylight still reaches into
+  felt: { c: [0.008, 0.008, 0.008], r: 1.0, l: F, s: 0.6, d: 0.2 },               // what the door windows wipe on
   gap: { c: [0.004, 0.004, 0.004], r: 0.95, l: P, s: 0, d: 0 },                   // depths nobody looks into
 };

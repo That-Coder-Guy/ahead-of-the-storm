@@ -30,7 +30,7 @@ const far = (a, b) => Math.sqrt(a * a + b * b);           // much quicker than M
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), ENDS = [15 * RAD, -47 * RAD];
 /** thickness of the rim: hollows for the fingers on its inside and back, fading where the spokes come in */
 function tubeAt(a, b) {
-  const m = a > Math.PI / 2 ? Math.PI - a : a < -Math.PI / 2 ? -Math.PI - a : a, near = Math.max(...ENDS.map(e => Math.exp(-((Math.abs(wrap(m - e)) / 0.30) ** 4)))), back = near > 0.999 ? 0 : ss(-0.10, 0.75, -0.80 * Math.cos(b) - 0.60 * Math.sin(b));
+  const m = a > Math.PI / 2 ? Math.PI - a : a < -Math.PI / 2 ? -Math.PI - a : a, near = Math.max(...ENDS.map(e => Math.exp(-((Math.abs(wrap(m - e)) / 0.30) ** 4)))), back = near > 0.999 ? 0 : ss(0.04, 0.80, -0.80 * Math.cos(b) - 0.60 * Math.sin(b));
   return back === 0 ? RIM.r : RIM.r - 0.0013 * back * (1 - near) * Math.pow(0.5 - 0.5 * Math.cos(a * WAVES), 0.7);
 }
 const rimField = (x, y, z) => { const R = far(x, y); return far(R - RIM.R, z) - tubeAt(Math.atan2(y, x), Math.atan2(z, R - RIM.R)); };
@@ -40,10 +40,10 @@ function spokeField(k, x, y, z) { // half: only x > 0
   const c = 0.0014 - inside(padEdge, x, y), m = Math.max(0.0022 - Math.abs(d - c), 0) / 0.0022; return Math.max(d, c) + m * m * 0.0022 / 4; // ends at the pad with a small round edge
 }
 function field(k, x, y, z) { x = Math.abs(x); const a = rimField(x, y, z), b = spokeField(k, x, y, z), K = 0.017, h = Math.max(K - Math.abs(a - b), 0) / K; return Math.min(a, b) - h * h * K / 4; }
-const E = 0.0002, slope = (f, [x, y, z]) => { const a = f(x + E, y - E, z - E), b = f(x - E, y - E, z + E), c = f(x - E, y + E, z - E), d = f(x + E, y + E, z + E), k = 0.25 / E; return [(a - b - c + d) * k, (d + c - a - b) * k, (b + d - a - c) * k]; };
-/** Pull a point onto the surface; returns its normal. */
-function settle(p, f, turns = 3) {
-  let n; for (let i = 0; i < turns; i++) { n = slope(f, p); const v = f(p[0], p[1], p[2]); if (i && Math.abs(v) < 2.5e-5) break; const q = v / Math.max(0.2, n[0] ** 2 + n[1] ** 2 + n[2] ** 2); p[0] -= n[0] * q; p[1] -= n[1] * q; p[2] -= n[2] * q; if (i === turns - 1) n = slope(f, p); }
+const slope = (f, [x, y, z], E = 0.0002) => { const a = f(x + E, y - E, z - E), b = f(x - E, y - E, z + E), c = f(x - E, y + E, z - E), d = f(x + E, y + E, z + E), k = 0.25 / E; return [(a - b - c + d) * k, (d + c - a - b) * k, (b + d - a - c) * k]; };
+/** Pull a point onto the surface; returns its normal, felt over the distance `wide`: the outlines are drawn with corners, which would show as dents in the shine */
+function settle(p, f, turns = 3, wide = 0.0040) {
+  let n; for (let i = 0; i < turns; i++) { n = slope(f, p); const v = f(p[0], p[1], p[2]); if (i && Math.abs(v) < 2.5e-5) break; const q = v / Math.max(0.2, n[0] ** 2 + n[1] ** 2 + n[2] ** 2); p[0] -= n[0] * q; p[1] -= n[1] * q; p[2] -= n[2] * q; } if (wide) n = slope(f, p, wide);
   const l = Math.hypot(...n) || 1; return n.map(v => v / l);
 }
 
@@ -61,7 +61,7 @@ function casting(W) {
     for (let i = -2; i <= S; i++) {
       const a = A[Math.max(i, 0)], b = B[Math.max(i, 0)], cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2, ux = (a[0] - b[0]) / 2, uy = (a[1] - b[1]) / 2, R = Math.hypot(cx, cy), shrink = i === -2 ? 0.3 : i === -1 ? 0.8 : 1;
       const ring = circle(1, 28).map(([c, s]) => { const e = Math.sign(c) * Math.pow(Math.abs(c), 0.75) * 0.97, x = cx + ux * e, y = cy + uy * e, t = ss(k ? 0.140 : 0.112, 0.172, Math.hypot(x, y)), zc = lerp(dome(x, y) - 0.0123, -0.008, t); return [x, y, zc + s * 0.0105 * shrink]; });
-      normals.push(ring.map(q => (i < 0 ? settle(q, f, 1) : settle(q, f, 4)))); rings.push(ring);
+      normals.push(ring.map(q => (i < 0 ? settle(q, f, 1, 0) : settle(q, f, 4, i < 2 ? 0.0010 : 0.0040)))); rings.push(ring);
     }
     for (const s of [1, -1]) { const G = grid(28, rings.length - 1, (u, v, i, j) => rings[j][i], { closeU: true }), P = G.attributes.position.array, V = G.attributes.normal.array; for (let j = 0, q = 0; j < rings.length; j++) for (let i = 0; i < 28; i++, q += 3) { V.set(normals[j][i], q); if (s < 0) { P[q] = -P[q]; V[q] = -V[q]; } } faceAlong(G); W.add(G, PAL.wheelRim); }
   });

@@ -4,6 +4,7 @@ import { clock, distance, isMetric, speed, windFrom } from './format.js';
 
 const HINT_SECONDS = 10, MESSAGE_SECONDS = 3;
 const LIGHTS = { auto: 'Headlights automatic', off: 'Headlights off', low: 'Low beams', high: 'High beams' };
+const VIEW = { outside: 'Outside view', inside: 'Driver’s seat', failed: 'The outside view could not be loaded' };
 const WIPERS = { auto: 'Wipers automatic', off: 'Wipers off', low: 'Wipers slow', high: 'Wipers fast' };
 
 /** readout(): should the readout be on? */
@@ -20,7 +21,7 @@ export function createHud(ctx, { onMenu, readout: readoutOn }) {
   // ---- messages
   let messageLeft = 0, hintLeft = 0, lastCruise = 0;
   function say(text, seconds = MESSAGE_SECONDS) { setText(message, text); message.classList.add('on'); messageLeft = seconds; }
-  bus.on('control', ({ name, value }) => { if (name === 'radio') return say(value ? 'Radio on' : 'Radio off'); const text = { lights: LIGHTS, wipers: WIPERS }[name]?.[value]; if (text) say(text); });
+  bus.on('control', ({ name, value }) => { if (name === 'radio') return say(value ? 'Radio on' : 'Radio off'); const text = { lights: LIGHTS, wipers: WIPERS, view: VIEW }[name]?.[value]; if (text) say(text); });
   bus.on('cruise', v => {
     if (v) say(`Cruise set at ${speed(v, settings)}`);
     else say(lastCruise ? 'Cruise off' : `Cruise works above ${speed(8, settings)}`);
@@ -54,7 +55,7 @@ export function createHud(ctx, { onMenu, readout: readoutOn }) {
     hint.replaceChildren(...(touch
       ? [h('span', {}, 'Left thumb steers'), h('span', {}, 'Pedals on the right'), h('span', {}, 'Drag the view to look around'), ...(innerHeight > innerWidth ? [h('span', {}, 'Turn your phone sideways to see more')] : [])]
       : [item(['W', 'A', 'S', 'D'], 'or arrows to drive'), item(['Mouse'], look), item(['V'], 'wipers'), item(['H'], 'headlights'), item(['C'], 'cruise'),
-        item(['P'], 'autopilot'), item(['B'], 'look back'), item(['R'], 'back to road'), item(['Esc'], 'time of day, storm, settings')]));
+        item(['P'], 'autopilot'), item(['B'], 'look back'), item(['O'], 'outside view'), item(['R'], 'back to road'), item(['Esc'], 'time of day, storm, settings')]));
     hint.hidden = false; hint.classList.remove('gone'); hintLeft = HINT_SECONDS;
   }
 
@@ -76,7 +77,7 @@ export function createHud(ctx, { onMenu, readout: readoutOn }) {
       if (messageLeft > 0 && (messageLeft -= dt) <= 0) message.classList.remove('on');
       if (hintLeft > 0) { hintLeft -= dt; if (hintLeft <= 0.8) hint.classList.add('gone'); if (hintLeft <= 0) hint.hidden = true; }
       watchStorm();
-      const on = readoutOn(); if (readout.hidden === on) readout.hidden = !on;
+      const full = readoutOn(), on = full || ctx.view.outside; if (readout.hidden === on) { readout.hidden = !on; wait = 0; } readout.classList.toggle('brief', !full); // out there no speedometer is in sight
       if (on && (wait -= dt) <= 0) { wait = 0.25; updateReadout(); }
     },
   };

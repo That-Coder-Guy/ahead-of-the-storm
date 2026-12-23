@@ -18,7 +18,7 @@ export const rearZ = rows([[1.224, 2.883], [1.218, 2.888], [1.190, 2.914], [1.16
 /** Lower edge by z, ahead of the arch and behind it */
 export const hemFront = table([[0.410, 0.428], [1.284, 0.380]]), hemRear = table([[2.266, 0.419], [2.558, 0.433], [2.744, 0.443], [2.858, 0.452]]);
 /** Tail lamp: height, front end, and m = metres outward from the gap beside the gate, along the skin. INNER: the wall of that gap */
-export const LAMP = { y0: 0.816, y1: 1.171, z: 2.840, m: 0.010 }, INNER = 0.806;
+export const LAMP = { y0: 0.816, y1: 1.171, z: 2.840, m: 0.010 }, INNER = 0.806, TREAD = 0.0875; /* TREAD: half the width of a tyre where it meets the road */
 
 /** The wheel arch as a smooth line [z, y], with more points where the channel runs into it */
 export const arch = (() => { const f = curve(ARCH_REAR.map(([z, y]) => [z, y, 0]), 900), out = [f[0].slice(0, 2)]; let run = 0; for (let i = 1; i < f.length; i++) { const [z, y] = f[i]; run += Math.hypot(z - f[i - 1][0], y - f[i - 1][1]); if (run > (y > 0.635 && y < 0.735 ? 0.006 : 0.020) || i === f.length - 1) { out.push([z, y]); run = 0; } } return out; })();

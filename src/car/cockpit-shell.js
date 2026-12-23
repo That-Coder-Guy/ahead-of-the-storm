@@ -1,15 +1,11 @@
-// The truck seen from outside: roof, doors, cab corners, fenders, wheel wells, sills. Nobody sees this from the driver's seat, so cockpit.js fetches it only
-// for a camera outside (cam=). The front face is in cockpit-face.js, what is behind the cab in cockpit-tail.js.
+// The truck seen from outside: roof, doors, cab corners, fenders, wheel wells, sills. Nobody sees this from the driver's seat, so it is built
+// for the view from outside alone (cockpit-outside-form.js). The front face is in cockpit-face.js, what is behind the cab in cockpit-tail.js.
 // The skin of the cab is one body, a function that knows its distance from any point (cabin()); the panels are cut out of it, so they fit by themselves.
 import * as THREE from 'three';
 import { RAKE, SIDE_SKIN, SIDE_WINDOW, REAR_WINDOW, SIDE_GLASS_Z, CAB, DOOR, sideGlassX, windshieldPoint, table } from '../core/dims.js';
 import { HOOD_GAP, ROOF_PROFILE, ROOF_CROWN, CAB_BACK, ARCH_FRONT, gapX } from '../core/body-lines.js';
 import { Builder, grid, facing, fillet, roundRect, plate, roundBox, lathe, tube, at, lerp, clamp, ss, warp } from './cockpit-geo.js';
 import { fit, even, inside, near, roundCut, leave, gradient, skin, lines } from './cockpit-skin.js';
-import { buildHood } from './cockpit-hood.js';
-import { buildFace } from './cockpit-face.js';
-import { createShellMaterials } from './cockpit-shell-mat.js';
-import { PANES, paneGeometry } from './glass-geometry.js';
 import { PAL } from './cockpit-palette.js';
 
 // ---------------------------------------------------------------- lines of the body
@@ -137,7 +133,7 @@ export function buildFender(X) {
 }
 
 /** Low on the front of the door: a small bowtie and "1500" in thin pale lines, on black that shows as an edge all round. It reads from the left on both sides of the truck */
-function badge(X) {
+export function badge(X) {
   const h = 0.0285, box = (a, b, c, d, r = 0.0008) => fillet([[a, b, r], [c, b, r], [c, d, r], [a, d, r]], { seg: 2 }), ring = x => [box(x - 0.025, -h / 2, x + 0.025, h / 2, 0.006), [box(x - 0.0200, -h / 2 + 0.0048, x + 0.0200, h / 2 - 0.0048, 0.0025)]], L = 0.0046;
   const five = x => fillet([[x - 0.024, -h / 2, 0.0008], [x + 0.024, -h / 2, 0.006], [x + 0.024, 0.0030, 0.006], [x - 0.0190, 0.0030, 0.0008], [x - 0.0190, h / 2 - L, 0.0008], [x + 0.023, h / 2 - L, 0.0008], [x + 0.023, h / 2, 0.0008], [x - 0.024, h / 2, 0.004], [x - 0.024, 0.0030 - L, 0.004], [x + 0.0190, 0.0030 - L, 0.002], [x + 0.0190, -h / 2 + L, 0.002], [x - 0.024, -h / 2 + L, 0.0008]], { seg: 2 });
   const tie = g => bowtie(0.066, 0.0285).map(([x, y]) => [x + Math.sign(x) * g, y + Math.sign(y) * g]), flat = (o, holes, d, b = 0.0006) => plate(o, holes, { depth: d, bevel: b, seg: 1, max: 0.05 });
@@ -151,22 +147,8 @@ function badge(X) {
 /** The outline of the emblem, w wide and h high */
 export const bowtie = (w, h) => [[-0.5, -0.19], [-0.19, -0.19], [-0.19, -0.5], [0.17, -0.5], [0.17, -0.19], [0.40, -0.19], [0.5, 0.21], [0.19, 0.21], [0.19, 0.5], [-0.17, 0.5], [-0.17, 0.21], [-0.40, 0.21]].map(([x, y]) => [x * w, y * h]);
 
-/** Seals and covers inside the cab were made to be seen from the seat; where one comes through the skin it is pushed back under it */
-function tuck(g) {
-  const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const v = [p.getX(i), p.getY(i), p.getZ(i)]; if (Math.abs(v[0]) < 0.6 || v[1] < 0.45 || v[2] < -1.02 || v[2] > 0.44) continue; const d = cabin(...v) + (v[2] < -0.92 ? 0.018 : 0.006); if (d > 0 && d < 0.035) { const n = outward(v); p.setXYZ(i, v[0] - n[0] * d, v[1] - n[1] * d, v[2] - n[2] * d); } }
-  p.needsUpdate = true;
-}
-
-/** Everything in front of z .385. Returns a group in truck space; dress(o) gives other parts of the truck the same light. */
-export function createShell(ctx) {
-  const M = createShellMaterials(ctx), group = new THREE.Group(), body = new Builder(), painted = new Builder(), lamps = [];
-  const hood = new Builder(); buildHood(hood); hood.parts = hood.parts.filter(p => p[1] === PAL.paintTop); // the hood itself is the one the driver sees
-  const all = new Builder(); buildCabShell(all); buildFender(all); badge(all); buildFace(all, lamps); for (const [g] of hood.parts) { const b = g.clone().translate(0, -0.006, 0), n = b.attributes.normal, i = b.index.array; for (let k = 0; k < i.length; k += 3) [i[k + 1], i[k + 2]] = [i[k + 2], i[k + 1]]; for (let k = 0; k < n.count; k++) n.setXYZ(k, -n.getX(k), -n.getY(k), -n.getZ(k)); all.add(b, PAL.gap); } // its underside, or one could look through between lip and grille
-  all.parts.push(...hood.parts);
-  for (const p of all.parts) (p[1] === PAL.paint || p[1] === PAL.paintTop ? painted : body).parts.push(p);
-  for (const [b, m] of [[painted, M.paint], [body, M.body]]) { const o = new THREE.Mesh(b.build(), m); o.frustumCulled = false; group.add(o); }
-  for (const [g, name] of lamps) { const o = new THREE.Mesh(g, M[name]); o.frustumCulled = false; group.add(o); }
-  for (const p of [{ point: windshieldPoint }, ...PANES]) { const o = new THREE.Mesh(paneGeometry(p.point, 24, 14, p.span), M.glass); o.frustumCulled = false; o.renderOrder = 22; group.add(o); } // what the glass mirrors on its outer side
-  const road = new THREE.Mesh(facing(grid(1, 1, (u, v) => [lerp(-1.9, 1.9, u), 0.004, lerp(-3.4, 4.1, v)]), [0, 9, 0]), M.ground); road.rotation.x = RAKE; road.frustumCulled = false; road.renderOrder = -30; group.add(road);
-  return { group, tuck, dress: M.dress, update: M.update };
+/** Seals and covers inside the cab were made to be seen from the seat; where one comes through the skin it is pushed back under it. p: positions, three numbers each */
+export function tuck(p) {
+  for (let i = 0; i < p.length; i += 3) { const v = [p[i], p[i + 1], p[i + 2]]; if (Math.abs(v[0]) < 0.6 || v[1] < 0.45 || v[2] < -1.02 || v[2] > 0.44) continue; const d = cabin(...v) + (v[2] < -0.92 ? 0.018 : 0.006); if (d > 0 && d < 0.035) { const n = outward(v); for (let k = 0; k < 3; k++) p[i + k] = v[k] - n[k] * d; } }
+  return p;
 }

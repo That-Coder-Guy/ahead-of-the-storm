@@ -19,6 +19,7 @@ export function createInput(ctx) {
     KeyC: () => { car.cruise = car.cruise ? 0 : Math.max(car.speed, 0) > 8 ? car.speed : 0; ctx.bus.emit('cruise', car.cruise); },
     KeyP: () => { car.autopilot = !car.autopilot; ctx.bus.emit('autopilot', car.autopilot); },
     KeyT: () => { ctx.audio?.toggleRadio?.(); ctx.bus.emit('control', { name: 'radio', value: !!ctx.audio?.radioOn }); },
+    KeyO: () => { ctx.view.goOutside(); },
     KeyR: () => { car.reset(); car.cruise = 0; car.autopilot = false; ctx.bus.emit('reset'); },
   };
   inp.trigger = code => actions[code]?.();
@@ -42,7 +43,8 @@ export function createInput(ctx) {
   addEventListener('pointermove', e => {
     if (!driving() || !(locked() || drag)) return;
     const k = 0.0022 * ctx.settings.sensitivity * (locked() ? 1 : 1.6); inp.lookX -= e.movementX * k; inp.lookY -= e.movementY * k; idle = 0;
-    inp.lookX = Math.max(-2.7, Math.min(2.7, inp.lookX)); inp.lookY = Math.max(-0.75, Math.min(0.8, inp.lookY));
+    if (ctx.view.outside) { inp.lookX = Math.atan2(Math.sin(inp.lookX), Math.cos(inp.lookX)); inp.lookY = Math.max(-1.2, Math.min(0.8, inp.lookY)); } // all the way round the truck
+    else { inp.lookX = Math.max(-2.7, Math.min(2.7, inp.lookX)); inp.lookY = Math.max(-0.75, Math.min(0.8, inp.lookY)); }
   });
 
   // Asking for gamepads makes the browser build a list of them. A pad announces itself, so without one a look now and then is enough.
@@ -69,8 +71,8 @@ export function createInput(ctx) {
       const dz = x => Math.abs(x) < 0.09 ? 0 : (x - Math.sign(x) * 0.09) / 0.91; const sx = -dz(pad.axes[0]);
       if (sx) { steer = Math.sign(sx) * Math.pow(Math.abs(sx), 1.6); inp.analog = true; }
       thr = Math.max(thr, pad.buttons[7].value); brk = Math.max(brk, pad.buttons[6].value); hb = Math.max(hb, pad.buttons[0].value); horn ||= pad.buttons[10]?.pressed; back ||= pad.buttons[11]?.pressed;
-      const rx = dz(pad.axes[2]), ry = dz(pad.axes[3]); if (rx || ry) { inp.lookX += (-rx * 1.9 - inp.lookX) * Math.min(1, dt * 8); inp.lookY += (-ry * 0.6 - inp.lookY) * Math.min(1, dt * 8); idle = 1; }
-      if (on(3)) actions.KeyH(); if (on(1)) actions.KeyV(); if (on(4)) actions.KeyQ(); if (on(5)) actions.KeyE(); if (on(2)) actions.KeyC(); if (on(9)) ctx.bus.emit('escape');
+      const rx = dz(pad.axes[2]), ry = dz(pad.axes[3]); if (rx || ry) { inp.lookX += (-rx * (ctx.view.outside ? 3.1 : 1.9) - inp.lookX) * Math.min(1, dt * 8); inp.lookY += (-ry * 0.6 - inp.lookY) * Math.min(1, dt * 8); idle = 1; }
+      if (on(3)) actions.KeyH(); if (on(1)) actions.KeyV(); if (on(4)) actions.KeyQ(); if (on(5)) actions.KeyE(); if (on(2)) actions.KeyC(); if (on(8)) actions.KeyO(); if (on(9)) ctx.bus.emit('escape');
       padPrev = pad.buttons.map(b => b.pressed);
     }
     if (inp.touch.active) { steer = inp.touch.steer || steer; thr = Math.max(thr, inp.touch.throttle); brk = Math.max(brk, inp.touch.brake); if (inp.touch.steer) inp.analog = true; }

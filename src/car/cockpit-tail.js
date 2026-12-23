@@ -1,16 +1,14 @@
 // The back half of the truck from outside: bed sides, gate, lamps, step bumper, what hangs underneath, and the four wheels. The driver never sees
-// it (his mirrors have cockpit-bed.js), so cockpit.js loads this file only when the camera stands outside. Sections 6 and 11 of the measurements.
+// it (his mirrors have cockpit-bed.js); it is built for the view from outside alone (cockpit-outside-form.js), its materials are in cockpit-tail-mat.js. Sections 6 and 11 of the measurements.
 import * as THREE from 'three';
-import { AXLES, RAKE, WHEELS } from '../core/dims.js';
+import { AXLES, WHEELS } from '../core/dims.js';
 import { cabBackZ } from '../core/body-lines.js';
 import { Builder, geoFrom, grid, facing, roundRect, plate, roundBox, tube, sweep, curve, lathe, at, lerp, clamp, ss } from './cockpit-geo.js';
-import { createBodyMaterial } from './cockpit-mat.js';
 import { buildBed } from './cockpit-bed.js';
 import { PAL } from './cockpit-palette.js';
-import { tailPrints, DECAL } from './cockpit-tail-print.js';
-import { INNER, LAMP, ROWS, BAND, CROWN, TOP_Z, arch, archOut, bandFront, bandRear, archGap, bedSkin, corner, cornerEnds, groove, hemFront, hemRear, rearZ } from './cockpit-tail-shape.js';
+import { TREAD, INNER, LAMP, ROWS, BAND, CROWN, TOP_Z, arch, archOut, bandFront, bandRear, archGap, bedSkin, corner, cornerEnds, groove, hemFront, hemRear, rearZ } from './cockpit-tail-shape.js';
 
-const TAU = Math.PI * 2, vec = (a, n = 3) => a.toFixed(n);
+const TAU = Math.PI * 2;
 
 // ------------------------------------------------------------------------------------------- bed sides
 /** Steps across the band around the arch: dense where the flare bends */
@@ -25,7 +23,7 @@ function even(g, nu, nv) {
   for (let j = 0; j <= nv; j++) for (let i = 0; i < w; i++) { const k = j * w + i, a = line(k, 1, i === 0, i === nu), b = line(k, w, j === 0, j === nv), c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = len(c); if (l < 1e-12) continue; const f = Math.sign(c[0] * n[k * 3] + c[1] * n[k * 3 + 1] + c[2] * n[k * 3 + 2]) || 1; for (let q = 0; q < 3; q++) n[k * 3 + q] = c[q] / l * f; }
   return g;
 }
-function buildSides(B, s) {
+export function buildSides(B, s) {
   // u of the paint = distance to the arch, for the rust
   const nRow = ROWS.length + SHOULDER.length + HEM.length, uv = (g, f) => { const p = g.attributes.position.array, t = g.attributes.uv.array; for (let i = 0; i < p.length / 3; i++) t[i * 2] = f(p[i * 3 + 2], p[i * 3 + 1]); return g; };
   const row = (j, hem) => { // number of a row, height of the hem there → [height, inward]
@@ -69,7 +67,7 @@ function cornerPatch(s, grow, height) {
 // ------------------------------------------------------------------------------------------- gate, bumper, lamps, fuel door
 const clean = g => { const t = g.attributes.uv.array; for (let i = 0; i < t.length; i += 2) t[i] = 9; return g; }; // paint far from the arch: none of its rust
 const span = (a, b, n) => Array.from({ length: n }, (_, i) => lerp(a, b, i / (n - 1)));
-function buildGate(B) {
+export function buildGate(B) {
   const W = 0.800, hx = 0.089, hy = 0.045, yc = 1.028, half = [0.0755, 0.0805, hx - 0.006, hx, hx + 0.006, ...span(hx + 0.02, W - 0.02, 12), W - 0.004, W - 0.0012, W], xs = [...half.map(x => -x).reverse(), ...span(-0.062, 0.062, 5), ...half];
   const ys = [0.7015, 0.703, 0.707, 0.715, 0.73, 0.76, 0.80, 0.84, 0.88, 0.92, 0.95, ...[-hy - 0.006, -hy, -hy + 0.006, -0.0375, -0.0325, 0, 0.0325, 0.0375, hy - 0.006, hy, hy + 0.006].map(d => yc + d), 1.095, 1.12, 1.135, 1.142, 1.150, 1.157, 1.163, 1.1665, 1.1678, 1.1692, 1.171, 1.176, 1.186, 1.200, 1.212, 1.218], over = [[1.2215, 2.8845], [1.2205, 2.8812], [1.213, 2.8800]];
   B.add(clean(facing(grid(xs.length - 1, ys.length + 3, (u, v, i, j) => {
@@ -91,7 +89,7 @@ function buildGate(B) {
 /** Step bumper. Two deep blocks and a hollow middle with the plate; sections [z, y] from the back edge of the top around to that of the bottom */
 const BLOCK = [[2.966, 0.631], [2.970, 0.639], [3.040, 0.6395], [3.090, 0.639], [3.099, 0.637], [3.106, 0.631], [3.109, 0.622], [3.1085, 0.600], [3.107, 0.578], [3.1045, 0.572], [3.101, 0.568], [3.099, 0.560], [3.097, 0.540], [3.089, 0.512], [3.075, 0.488], [3.062, 0.474], [3.046, 0.466], [3.030, 0.464], [2.935, 0.464]];
 const MIDST = [[2.966, 0.631], [2.970, 0.639], [2.995, 0.6395], [3.012, 0.639], [3.019, 0.637], [3.024, 0.632], [3.027, 0.622], [3.031, 0.600], [3.034, 0.578], [3.036, 0.560], [3.038, 0.542], [3.040, 0.520], [3.043, 0.503], [3.050, 0.496], [3.075, 0.4935], [3.096, 0.492], [3.103, 0.485], [3.098, 0.466], [2.935, 0.464]];
-function buildBumper(B, L) {
+export function buildBumper(B, L) {
   // stations along it: [x, how far around the end]
   const half = [[0.921, 1], [0.9205, 0.82], [0.9185, 0.62], [0.914, 0.40], [0.906, 0.22], [0.895, 0.09], [0.880, 0.02], [0.860, 0], ...[0.80, 0.70, 0.58, 0.46, 0.37, 0.335, 0.318, 0.30, 0.275, 0.25, 0.225, 0.205, 0.190, 0.175, 0.12, 0.06].map(x => [x, 0])], st = [...half.map(([x, e]) => [-x, e]), [0, 0], ...half.slice().reverse()];
   const rings = st.map(([x, e]) => { const a = Math.abs(x), k = ss(0.322, 0.186, a); return BLOCK.map(([z, y], i) => { const Z = Math.min(lerp(z, MIDST[i][0], k), 3.110 - 0.118 * e ** 1.6), Y = lerp(y, MIDST[i][1], k); return [x * (1 - (0.034 * ss(0.600, 0.485, Y) + 0.040 * ss(0.500, 0.464, Y) ** 2) * ss(0.35, 0.90, a)), Y, Z]; }); }), n = BLOCK.length;
@@ -105,14 +103,14 @@ function buildBumper(B, L) {
     B.add(roundBox(0.06, 0.10, 0.24, 0.008, { n: 1 }), PAL.frame, at(s * 0.545, 0.56, 2.90));
   }
 }
-function buildLamps(B, L) {
+export function buildLamps(B, L) {
   for (const s of [-1, 1]) { B.add(cornerPatch(s, 0.0035, 0.0010), PAL.seal); L.add(cornerPatch(s, 0, 0.0034), { ...PAL.tailLamp, s: s < 0 ? 1 : 2 }); }
   // on the back edge of the roof: the high stop lamp with a cargo lamp either side
   const M = at(0, 1.7475, cabBackZ(1.7475) + 0.004, -0.16); B.add(plate(roundRect(0.332, 0.058, 0.014), [roundRect(0.310, 0.038, 0.006)], { depth: 0.034, bevel: 0.004 }), PAL.recess, M.clone().multiply(at(0, 0, 0.018)));
   for (const [w, x, s, c] of [[0.166, 0, 3, PAL.tailLamp], [0.069, -0.1195, 4, PAL.parkLens], [0.069, 0.1195, 4, PAL.parkLens]]) L.add(roundBox(w, 0.0375, 0.012, 0.0035, { n: [4, 2, 1] }), { ...c, s }, M.clone().multiply(at(x, 0, 0.0085)));
 }
 /** Fuel door, on the left alone: a flush disc in a thin dark gap, a finger notch in its rear edge */
-function buildFuelDoor(B) {
+export function buildFuelDoor(B) {
   const z0 = 0.792, y0 = 0.799, R = 0.082, disc = (rs, f, n = 56) => facing(grid(n, rs.length - 1, (u, v, i, j) => { const a = i / n * TAU, z = z0 + Math.cos(a) * rs[j], y = y0 + Math.sin(a) * rs[j]; return [-(bedSkin(z, y, true) + f(rs[j])), y, z]; }, { closeU: true }), [-5, y0, z0]);
   B.add(disc([R - 0.0015, R + 0.0012], () => 0.0007), PAL.gap); B.add(clean(disc([R + 0.001, R + 0.0025, R + 0.007], r => 0.0012 - 0.0010 * (r - R - 0.001) / 0.006)), PAL.paint);
   B.add(clean(disc([0, 0.03, 0.06, R - 0.008, R - 0.003, R - 0.0015, R - 0.0008], r => 0.0017 - 0.0014 * ss(R - 0.004, R, r))), PAL.paint);
@@ -120,7 +118,7 @@ function buildFuelDoor(B) {
 }
 
 // ------------------------------------------------------------------------------------------- underneath
-function buildUnder(D) {
+export function buildUnder(D) {
   // tubs over the rear wheels, just under the wheel houses of the bed and like them round in plan at both ends; the floor is open there
   const T = [[1.262, 0.43], [1.285, 0.58], [1.3225, 0.720], [1.3265, 0.738], [1.365, 0.799], [1.422, 0.868], [1.477, 0.921], [1.535, 0.970], [1.578, 0.985], [1.65, 0.987], [1.765, 0.987], [1.88, 0.987], [1.947, 0.985], [1.996, 0.967], [2.027, 0.943], [2.083, 0.892], [2.130, 0.840], [2.172, 0.786], [2.2035, 0.738], [2.2075, 0.720], [2.250, 0.55], [2.275, 0.45]], wallX = z => { if (z < 1.322 || z > 2.208) return 0.645; const d = clamp(0.090 - Math.min(z - 1.318, 2.212 - z), 0, 0.090); return 0.7355 - Math.sqrt(0.0905 ** 2 - d * d); };
   for (const s of [-1, 1]) {
@@ -155,7 +153,7 @@ function buildUnder(D) {
   }
 }
 /** Rear axle, about its own middle: it goes up and down with the wheels */
-function buildAxle(D) {
+export function buildAxle(D) {
   D.add(lathe([[0, -0.70], [0.040, -0.70], [0.040, -0.17], [0.060, -0.12], [0.060, 0.12], [0.040, 0.17], [0.040, 0.70], [0, 0.70]], 16), PAL.axle, at(0, 0, 0, 0, Math.PI / 2)); D.add(roundBox(0.27, 0.285, 0.16, 0.075, { n: 3 }), PAL.axle, at(0.01, 0, 0.01));
   D.add(lathe([[0.142, 0], [0.142, 0.012], [0.130, 0.018], [0.118, 0.045], [0.080, 0.075], [0, 0.082]], 24), PAL.axle, at(0.01, 0, 0.075)); D.add(tube([[0.005, 0.01, -0.06], [0, 0.02, -0.21]], t => 0.075 - 0.02 * t, { n: 3, m: 14 }), PAL.axle);
   for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; D.add(lathe([[0, 0], [0.010, 0], [0.010, 0.006], [0, 0.006]], 12), PAL.axle, at(0.01 + Math.cos(a) * 0.130, Math.sin(a) * 0.130, 0.092)); }
@@ -168,9 +166,9 @@ function turned(prof, n, bend) {
   for (let j = 0; j < m - 1; j++) for (let i = 0; i < n; i++) { const a = j * (n + 1) + i, b = a + 1, c = b + n + 1, d = a + n + 1; ix.push(a, c, b, a, d, c); }
   const g = geoFrom(p, ix, uv), N = g.attributes.normal.array; for (let j = 0; j < m; j++) { const a = j * (n + 1) * 3, b = a + n * 3, q = [0, 1, 2].map(k => N[a + k] + N[b + k]), l = Math.hypot(...q) || 1; for (let k = 0; k < 3; k++) N[a + k] = N[b + k] = q[k] / l; } return g;
 }
-const TREAD = 0.0875, crownR = x => WHEELS.rDrawn - 0.0065 * (x / TREAD) ** 2;
+const crownR = x => WHEELS.rDrawn - 0.0065 * (x / TREAD) ** 2;
 /** Tyre P235/75R15 on a 15 x 7 steel wheel with the plain black cap; the middle of the wheel at 0, its outer side toward +x. s: 1 rubber, 2 silver paint, 3 the rest */
-function buildWheel(D) {
+export function buildWheel(D) {
   const side = [[0.2145, 0.0885], [0.2185, 0.0945], [0.225, 0.1005], [0.232, 0.1050], [0.246, 0.1110], [0.262, 0.1155], [0.280, 0.1175], [0.297, 0.1168], [0.312, 0.1140], [0.3235, 0.1105], [0.3250, 0.1112], [0.3285, 0.1105], [0.3300, 0.1088], [0.338, 0.1055], [0.347, 0.1000], [0.354, 0.0945], [0.3585, 0.0900]];
   const tread = [-0.083, -0.071, -0.036, 0, 0.036, 0.071, 0.083].map(x => [crownR(x), x]); for (const c of [-0.0535, -0.0185, 0.0185, 0.0535]) for (const [d, o] of [[0, -0.0052], [0.0078, -0.0034], [0.0084, 0], [0.0078, 0.0034], [0, 0.0052]]) tread.push([crownR(c + o) - d, c + o]); tread.sort((a, b) => a[1] - b[1]);
   const prof = [...side.map(([r, x]) => [r, -x]), ...tread, ...side.slice().reverse()], first = side.length, last = first + tread.length;
@@ -190,113 +188,9 @@ function buildWheel(D) {
   D.add(tube([[0.074, 0.1885, 0], [0.090, 0.1835, 0]], t => 0.0052 - 0.001 * t, { n: 2, m: 8 }), { ...PAL.seal, s: 3 }, new THREE.Matrix4().makeRotationX(2.4));
 }
 /** Behind the wheels, not turning: a drum at the rear, disc and caliper in front. Seen through the slots and from the inner side */
-function buildBrake(D, front, s) {
+export function buildBrake(D, front, s) {
   const M = at(0, 0, 0, 0, 0, 0, [s, 1, 1]);
   D.add(turned(front ? [[0.147, -0.055], [0.147, -0.030], [0.145, -0.028], [0.095, -0.028], [0.090, -0.004], [0.05, 0], [0, 0]] : [[0.05, -0.115], [0.140, -0.110], [0.146, -0.095], [0.146, -0.090], [0.142, -0.086], [0.142, -0.020], [0.136, -0.010], [0.10, -0.004], [0, -0.004]], 36), front ? PAL.steel : PAL.axle, M);
   if (!front) return; D.add(turned([[0, -0.13], [0.06, -0.12], [0.075, -0.08], [0.147, -0.055]], 28), PAL.axle, M); D.add(roundBox(0.085, 0.17, 0.085, 0.02, { n: 2 }), PAL.axle, at(-s * 0.045, 0.02, 0.125, 0.15));
   D.add(tube([[-s * 0.10, 0.17, 0], [-s * 0.10, -0.12, 0]], 0.028, { n: 1, m: 10, smoothPath: false }), PAL.axle); D.add(tube([[-s * 0.11, -0.06, 0.02], [-s * 0.14, -0.05, 0.15], [-s * 0.38, -0.02, 0.17]], 0.013, { n: 8, m: 8 }), PAL.frame);
-}
-
-// ------------------------------------------------------------------------------------------- materials
-const outside = o => createBodyMaterial({ cabin: false, ...o });
-/** The light worked out for the inside of the bed does not apply out here: put back what it took */
-const OPEN = 'if (inBed > 0.5) { gBed = 0.0; gSun = 1.0; s.ao = 1.0; if (paint > 0.5) { float nv2 = max(abs(dot(s.normal, V)), 1e-3); gCoat = min(coatMirror(nv2, s.roughness, uWetBody)/max(envBRDF(vec3(0.04), s.roughness, nv2).x, 1e-4), 1.0); } }';
-
-const SKIN = /* glsl */`${OPEN}
-  if (paint > 0.5 && vT.z > 2.94 && tn.z > 0.8) { vec2 q = (vT.xy - vec2(${vec(DECAL.x0)}, ${vec(DECAL.y0)}))/vec2(${vec(DECAL.x1 - DECAL.x0)}, ${vec(DECAL.y1 - DECAL.y0)});
-    float k = q == clamp(q, 0.0, 1.0) ? texture2D(tDecal, q).r*(1.0 - 0.55*smoothstep(0.70, 0.80, grit)*smoothstep(0.4, 0.7, mid)) : 0.0; s.albedo = mix(s.albedo, vec3(0.37, 0.365, 0.35), k*0.92); s.roughness = mix(s.roughness, 0.42, k); gCoat = mix(gCoat, 0.6, k); }
-  if (paint > 0.5) { /* rust eats out from the lip of the arch and sits in the lower seam of the gate; road dirt on the lower flanks */
-    float n = texture2D(tNoise, vT.zy*vec2(9.0, 11.0)).r, n2 = texture2D(tNoise, vT.zy*vec2(41.0, 37.0) + 0.3).r, reach = 0.0024 + 0.017*smoothstep(0.52, 0.80, texture2D(tNoise, vT.zy*2.6 + 0.4).r);
-    float d = vUv.x + (n2 - 0.5)*0.007 + (n - 0.5)*0.005, ru = 1.0 - smoothstep(reach*0.35, reach, d), halo = 1.0 - smoothstep(reach, reach*2.2 + 0.002, d);
-    s.albedo = mix(s.albedo*mix(1.0, 0.72, halo), mix(vec3(0.150, 0.052, 0.020), vec3(0.060, 0.026, 0.014), n), ru); s.roughness = mix(s.roughness, 0.9, max(ru, 0.5*halo)); gCoat *= 1.0 - max(ru, 0.4*halo);
-    float low = (1.0 - smoothstep(0.40, 0.70, vT.y))*(0.75 + 0.5*big)*(1.0 - 0.6*uWetBody)*smoothstep(0.35, 1.30, vT.z); s.albedo = mix(s.albedo, vec3(0.20, 0.165, 0.12), low*0.22); s.roughness = mix(s.roughness, 0.7, low*0.6); gCoat *= 1.0 - low*0.5;
-    s.ao *= mix(1.0, smoothstep(0.60, 0.80, vT.y), 0.75*smoothstep(2.90, 2.95, vT.z)*step(abs(vT.x), 0.82)*step(0.8, tn.z));     /* the bumper hides the road from the foot of the gate */
-    float gap = step(2.80, vT.z)*max(smoothstep(0.4, 0.8, abs(tn.x))*step(abs(abs(vT.x) - 0.803), 0.012), smoothstep(0.15, 0.55, tn.y)*step(abs(vT.x), 0.82)*step(abs(vT.y - 0.695), 0.012)); s.ao *= 1.0 - 0.9*gap; gCoat *= 1.0 - gap; gSun *= 1.0 - gap; }  /* the walls of the gaps round the gate see no more than the wall across */
-  else if (vT.z > 2.925 && vT.y < 0.645 && vCol.r < 0.03) { /* the bumper has been stepped on and backed into: rust where the paint went */
-    float top = smoothstep(0.7, 0.9, tn.y); vec2 q = top > 0.5 ? vT.xz : vec2(vT.x, vT.y + vT.z*0.5); float n = texture2D(tNoise, q*6.0).r, n2 = texture2D(tNoise, q*27.0 + 0.4).r, n3 = texture2D(tNoise, q*1.3 + 0.37).r;
-    float edge = smoothstep(0.622, 0.632, vT.y)*smoothstep(3.096, 3.104, vT.z)*(1.0 - top) + (1.0 - smoothstep(0.466, 0.476, vT.y)), ch = smoothstep(0.66, 0.70, n*0.40 + n2*0.24 + n3*0.36 + 0.07*edge);
-    s.albedo = mix(vec3(0.0125)*(1.0 + 0.9*n), mix(vec3(0.080, 0.032, 0.014), vec3(0.028, 0.016, 0.011), n2), ch); s.roughness = mix(0.58 + 0.2*n2, 0.88, ch); gCoat *= 0.45*(1.0 - ch); s.ao *= 0.55 + 0.45*smoothstep(2.975, 3.05, vT.z);
-    /* two worn treads to stand on, each with ribs along it */
-    vec2 t = abs(vec2(abs(vT.x) - 0.600, vT.z - 3.036)) - vec2(0.235, 0.034); if (top > 0.5 && max(t.x, t.y) < 0.0) { float w = fwidth(vT.z)/0.0085, rib = fract((vT.z - 3.002)/0.0085), up = mix(0.5, smoothstep(0.10, 0.25, rib)*(1.0 - smoothstep(0.60, 0.75, rib)), 1.0 - smoothstep(0.3, 0.8, w)); s.albedo = mix(vec3(0.006), vec3(0.030, 0.029, 0.027), up); s.roughness = 0.8; gCoat *= 0.5; } }
-  s.ao *= 1.0 - 0.45*smoothstep(0.62, 0.42, vT.y)*max(-tn.y, 0.0); if (tn.z < -0.5 && vT.y < 0.72) { s.ao *= 0.12; gCoat = 0.0; }`;
-
-const LENS = /* glsl */`${OPEN}
-  float kind = floor(vMat.w + 0.5); vec2 q = vUv; vec3 glow = vec3(0.0), red = vec3(1.0, 0.018, 0.008); s.albedo = vCol.rgb; s.roughness = mix(max(vMat.x, 0.27), 0.08, uWetBody); gCoat = 1.0;
-  if (kind < 2.5) { gCoat = mix(0.15, 1.0, smoothstep(0.001, 0.006, min(min(q.x - 0.010, vT.z - 2.840), min(q.y - 0.816, 1.171 - q.y)))); /* tail lamp: a dark strip inboard, prisms above, a square grid below, the clear pane for reversing */
-    float strip = 1.0 - smoothstep(0.0285, 0.0300, q.x), clear = step(0.0355, q.x)*step(q.x, 0.0910)*step(0.8445, q.y)*step(q.y, 0.8800), rim = step(0.0325, q.x)*step(q.x, 0.0940)*step(0.8415, q.y)*step(q.y, 0.8830)*(1.0 - clear), foot = 1.0 - smoothstep(0.8405, 0.8415, q.y), lit = (1.0 - strip)*(1.0 - foot);
-    float upper = smoothstep(1.0335, 1.0345, q.y), px = length(fwidth(q)); vec2 c = fract(q/vec2(0.0062, 0.0046)) - 0.5; float soft = 1.0 - smoothstep(0.0012, 0.0045, px);
-    float grid = (1.0 - smoothstep(0.30, 0.48, max(abs(c.x), abs(c.y))))*soft + 0.62*(1.0 - soft), prism = 0.5 + 0.5*soft*sin((q.y + 0.6*abs(fract(q.x/0.012) - 0.5)*0.012)*2600.0), rib = 0.5 + 0.5*(1.0 - smoothstep(0.0008, 0.003, px))*sin(q.y*1250.0);
-    vec2 u = vec2(q.x - 0.075, q.y - 1.105), d = vec2(q.x - 0.075, (q.y - 0.955)*0.8); float up = exp(-dot(u, u)*330.0), dn = exp(-dot(d, d)*300.0), bowl = 0.75 + 0.45*exp(-pow(u.y/0.045, 2.0)) + 0.55*exp(-pow(d.y/0.045, 2.0));   /* the bulbs; silver behind the lens throws the light back */
-    s.albedo = mix(vec3(0.085, 0.0018, 0.004), vec3(0.235, 0.0035, 0.007)*bowl*mix(0.45 + 0.85*grid, 0.86 + 0.22*prism, upper), lit); s.albedo = mix(s.albedo, vec3(0.40, 0.33, 0.31)*(0.45 + 0.75*rib), clear); s.albedo = mix(s.albedo, vec3(0.05, 0.002, 0.003), rim*0.8);
-    glow = red*((0.16 + 1.6*dn + 1.1*up)*(kind < 1.5 ? uTail.y : uTail.z)*4.6 + (0.12 + 1.5*dn + 0.7*up)*uTail.x*0.9)*mix(0.35 + 0.95*grid, 0.75 + 0.35*prism, upper)*mix(0.10, 1.0, lit)*(1.0 - clear) + vec3(1.0, 0.90, 0.72)*uTail.w*clear*(0.5 + rib)*(1.2 + 9.0*exp(-pow((q.x - 0.063)/0.016, 2.0)));
-  } else if (kind < 3.5) { float r = 0.5 + 0.5*sin(q.x*1150.0)*(1.0 - smoothstep(0.0010, 0.0035, length(fwidth(q)))); s.albedo = vec3(0.30, 0.005, 0.009)*(0.55 + 0.7*r); glow = red*uStop*(0.5 + r)*4.5*(0.55 + 0.6*exp(-q.x*q.x*500.0)); }
-  else if (kind < 4.5) { float r = 0.5 + 0.5*sin(q.x*900.0)*(1.0 - smoothstep(0.0012, 0.004, length(fwidth(q)))); s.albedo = vec3(0.42, 0.41, 0.38)*(0.45 + 0.6*r)*mix(1.0, 0.5, smoothstep(0.010, 0.018, abs(q.y))); }
-  else if (kind < 5.5) glow = vec3(1.0, 0.82, 0.55)*uTail.x*3.0;
-  else { vec2 p = q/vec2(0.305, 0.152) + 0.5; s.albedo = pow(texture2D(tPlate, p).rgb, vec3(2.2))*(0.86 + 0.14*mid); s.albedo = mix(s.albedo, vec3(0.20, 0.17, 0.12), 0.25*smoothstep(0.5, 0.8, mid)*(1.0 - p.y)); s.roughness = 0.45; s.ao = 0.75; gCoat = 0.5; glow = s.albedo*vec3(1.0, 0.80, 0.52)*uTail.x*0.10*(0.35 + 1.4*pow(abs(p.x*2.0 - 1.0), 2.0)); }
-  s.emissive += glow*mix(0.06, 1.0, smoothstep(0.0, 0.6, lum(ambient(vec3(0.0, 1.0, 0.0)))));   /* the eye opens at night; a lamp stays red and does not burn out to white */`;
-
-const UNDER = /* glsl */`{ gBed = 0.0; gSun = 1.0; gCoat = 0.6;      /* what sky gets in under here comes low, past the sills and from behind */
-  float deep = smoothstep(0.02, 0.60, min(1.0 - abs(vT.x), min(3.10 - vT.z, vT.z + 2.40))), hang = 1.0 - smoothstep(0.20, 0.62, vT.y); s.ao = mix(0.62, mix(0.07, 0.30, hang), deep)*(0.75 + 0.25*max(abs(tn.x), abs(tn.z)));
-  float n = texture2D(tNoise, vT.zy*3.0 + vT.x*2.0).r, n2 = texture2D(tNoise, vT.zx*19.0 + vT.y*13.0).r; s.albedo = mix(s.albedo, mix(vec3(0.045, 0.026, 0.017), vec3(0.075, 0.062, 0.047), smoothstep(0.35, 0.7, n)), (1.0 - vMat.y)*(0.35 + 0.65*smoothstep(0.30, 0.75, n*0.45 + n2*0.55))*0.8*vCol.a); s.specular = 0.5; }`;
-
-const TURN = /* glsl */`
-  { float c = cos(uSpin), q = sin(uSpin); mat2 R = mat2(c, q, -q, c); pos.yz = R*pos.yz; nrm.yz = R*nrm.yz; }                /* the wheel turns, its foot stays flat */
-  { float down = max(-uFlat - pos.y, 0.0), foot = smoothstep(-uFlat + 0.17, -uFlat, pos.y)*smoothstep(0.17, 0.02, abs(pos.z)), r = length(pos.yz); pos.y += down; pos.x += sign(pos.x)*0.012*foot*smoothstep(0.225, 0.285, r)*(1.0 - 0.6*smoothstep(0.335, 0.366, r)); }`;
-const WHEEL = /* glsl */`{ float c = cos(uSpin), q = sin(uSpin), kind = floor(vMat.w + 0.5), r = length(vLocal.yz), x = abs(vLocal.x), a = atan(vLocal.y, vLocal.z), turns = a/6.2831853; mat2 back = mat2(c, -q, q, c);
-  vec3 nm = transpose(mat3(modelMatrix))*s.normal; nm.yz = back*nm.yz; vec2 er = vLocal.yz/max(r, 1e-4), et = vec2(er.y, -er.x);  /* in the wheel's own frame: outward, around */
-  gBed = 0.0; gSun = 1.0; gCoat = kind == 2.0 ? 0.8 : 0.45; s.ao = 1.0; float px = length(fwidth(vLocal)), fine = 1.0 - smoothstep(0.0015, 0.006, px);
-  if (kind < 1.5) {
-    vec3 dn = vec3(0.0); float cut = 0.0, crown = ${vec(WHEELS.rDrawn, 4)} - 0.0065*x*x/${vec(TREAD * TREAD, 6)};
-    if (x < 0.089 && r > 0.345) { /* tread: the ribs of the lathe cut across by slots and thin sipes, shifted from rib to rib */
-      float rib = floor((vLocal.x + 0.0535)/0.0355 + 1.0), t = turns*62.0 + 0.37*rib + vLocal.x*(rib == 0.0 || rib > 3.5 ? 6.0 : 22.0), f = fract(t) - 0.5, slot = 1.0 - smoothstep(0.055, 0.085, abs(f)), sipe = 1.0 - smoothstep(0.03, 0.09, abs(fract(t*3.0) - 0.5));
-      cut = max(smoothstep(0.0015, 0.006, crown - r), max(slot*0.85, sipe*0.5*fine)); dn.yz += et*(smoothstep(0.05, 0.075, abs(f))*(1.0 - smoothstep(0.075, 0.11, abs(f)))*sign(f)*0.5)*fine; s.albedo = mix(vec3(0.030, 0.029, 0.028), vec3(0.008), cut); s.ao = 1.0 - 0.75*cut; s.roughness = 0.86;
-    } else if (r > 0.329) { /* shoulder: the slots run out over the edge */
-      float f = fract(turns*62.0 + (vLocal.x > 0.0 ? 2.01 : -0.53)) - 0.5; cut = (1.0 - smoothstep(0.095, 0.125, abs(f)))*smoothstep(0.331, 0.337, r); dn.yz += et*sign(f)*smoothstep(0.06, 0.09, abs(f))*(1.0 - smoothstep(0.09, 0.13, abs(f)))*0.6*fine; s.albedo = mix(vec3(0.028, 0.027, 0.026), vec3(0.008), cut); s.ao = 1.0 - 0.6*cut;
-    } else { /* sidewall: thin rings, the band with the lettering */
-      float way = vLocal.x > 0.0 ? 1.0 : -1.0; vec2 q = vec2(turns*way, (r - 0.257)/0.030);
-      if (q.y == clamp(q.y, 0.0, 1.0)) { float lod = max(log2(px*1200.0), 0.0), h = textureLod(tMould, q, lod).r, d1 = textureLod(tMould, q + vec2(0.0006, 0.0), lod).r - h, d2 = textureLod(tMould, q + vec2(0.0, 0.035), lod).r - h; dn.yz -= (et*d1*way + er*d2)*0.55*fine; s.albedo = mix(s.albedo, vec3(0.034), h*0.5); }
-      float ring = exp(-pow((r - 0.2525)/0.0010, 2.0)) + exp(-pow((r - 0.2905)/0.0010, 2.0)) + exp(-pow((r - 0.2330)/0.0012, 2.0)); dn.yz += er*ring*0.35*fine; s.albedo = mix(vec3(0.022), vec3(0.036, 0.031, 0.026), 0.7*smoothstep(0.35, 0.75, big)) + 0.010*ring; s.roughness = 0.72; s.ao = mix(0.6, 1.0, smoothstep(0.215, 0.235, r));
-    }
-    float dust = (0.35 + 0.45*texture2D(tNoise, vLocal.zy*3.1).r)*(1.0 - 0.7*uWetBody); s.albedo = mix(s.albedo, vec3(${PAL.tyreDusty.c.join(', ')}), dust*(cut > 0.4 ? 0.7 : 0.30)); nm = normalize(nm + dn); nm.yz = transpose(back)*nm.yz; s.normal = normalize(mat3(modelMatrix)*nm); s.specular = 0.7;
-  } else if (kind < 2.5) { /* silver paint, rust creeping in at the edge of the rim and round the slots */
-    float n = texture2D(tNoise, vLocal.yz*3.3 + 0.3).r, n2 = texture2D(tNoise, vLocal.yz*vec2(29.0, 27.0) + 0.2).r, n3 = texture2D(tNoise, vLocal.zy*11.0).r, edge = smoothstep(0.196, 0.214, r) + 0.6*smoothstep(0.016, 0.0, abs(r - 0.164));
-    float stain = smoothstep(0.35, 0.95, n*0.5 + n3*0.4 + 0.30*edge), ru = smoothstep(0.60, 0.80, n2*0.55 + n*0.30 + 0.17*edge)*(0.25 + 0.75*edge); s.albedo = mix(vCol.rgb*0.78, vec3(0.235, 0.165, 0.105), 0.68*stain); s.albedo = mix(s.albedo, vec3(0.120, 0.055, 0.026), ru*0.65); s.roughness = mix(vMat.x, 0.8, max(ru, stain*0.6));
-    float well = smoothstep(0.169, 0.180, r)*(1.0 - smoothstep(0.196, 0.203, r)); s.ao = vLocal.x < -0.004 ? 0.30 : mix(1.0, mix(0.30, 0.95, smoothstep(0.015, 0.075, vLocal.x)), well)*mix(0.62, 1.0, max(smoothstep(0.02, 0.046, vLocal.x), smoothstep(0.17, 0.175, r)));
-    s.albedo = mix(s.albedo, vec3(0.17, 0.145, 0.11), 0.30*(1.0 - 0.6*uWetBody)*smoothstep(0.2, 0.9, n + 0.35*well));
-  } else s.ao = 0.7;
-  s.ao *= mix(1.0, 0.30, smoothstep(0.50, 0.74, vT.y)*smoothstep(0.98, 0.86, abs(vT.x)))*mix(1.0, 0.35, smoothstep(0.80, 0.62, abs(vT.x)))*mix(0.35, 1.0, smoothstep(-0.05, 0.10, vT.y + vT.z*0.026));  /* the body over it, the dark side, the road under it */
-}`;
-
-// ------------------------------------------------------------------------------------------- put together
-/** → { group, update(dt) }: the group is in truck space, for the scene in which the cab is drawn. It has the bed in it, inside and out. What paint and lamps mirror comes from cockpit-shell-mat.js (dress), and so does the shade on the road */
-export function createTail(ctx) {
-  const { car } = ctx, P = tailPrints(ctx.renderer), lamps = { uTail: { value: new THREE.Vector4() }, uStop: { value: 0 }, tPlate: { value: P.licence } }, uSpin = { value: 0 };
-  const skinMat = outside({ uniforms: { tDecal: { value: P.decals } }, fragmentPars: 'uniform sampler2D tDecal;', surface: SKIN }), lensMat = outside({ uniforms: lamps, fragmentPars: 'uniform vec4 uTail; uniform float uStop; uniform sampler2D tPlate;', surface: LENS }), underMat = outside({ surface: UNDER });
-  const wheelMat = (uSpin, flat) => outside({ uniforms: { uSpin, uFlat: { value: flat }, tMould: { value: P.mould } }, vertexPars: 'uniform float uSpin, uFlat;', vertexLocal: TURN, fragmentPars: 'uniform float uSpin; uniform sampler2D tMould;', surface: WHEEL });
-  const group = new THREE.Group(), body = new Builder(), lens = new Builder(), under = new Builder(), inner = new Builder(); group.name = 'tail';
-  const mesh = (g, mat, parent = group) => { const m = new THREE.Mesh(g.build ? g.build() : g, mat); m.frustumCulled = false; parent.add(m); return m; };
-  buildSides(body, -1); buildSides(body, 1); buildGate(body); buildBumper(body, lens); buildLamps(body, lens); buildFuelDoor(body); buildUnder(under);
-  // the inside of the bed as the mirrors know it, without its simple outer skin, trimmed to the round corners
-  buildBed(inner); inner.parts = inner.parts.filter(p => p[1] !== PAL.paint);
-  for (const [g] of inner.parts) { const p = g.attributes.position.array; for (let i = 0; i < p.length; i += 3) { const z = p[i + 2] = Math.min(p[i + 2], 2.886); if (z < 2.78 || p[i + 1] < 1.17 || Math.abs(p[i]) < INNER) continue; let lo = 0, hi = 0.2; for (let k = 0; k < 18; k++) { const m = (lo + hi) / 2; if (corner(m, 1.211)[2] > z) lo = m; else hi = m; } p[i] = Math.sign(p[i]) * Math.min(Math.abs(p[i]), Math.max(corner(lo, 1.211)[0] - 0.004, INNER)); } }
-  mesh(body, skinMat); mesh(lens, lensMat); mesh(under, underMat); mesh(inner, outside({ surface: 'if (vT.y < 0.748 && abs(tn.z) < 0.1 && abs(vT.z - 1.765) < 0.434) { float d = max(0.090 - (0.447 - abs(vT.z - 1.765)), 0.0); if (abs(vT.x) > 0.7175 - sqrt(0.00819 - d*d)) discard; }' }));   // the floor runs on through the wheel houses, where one would see it from outside
-
-  // the wheels stand on the road, which leans the other way under the body
-  const road = new THREE.Group(), right = new Builder(), left = new Builder(), rolling = wheelMat(uSpin, WHEELS.hubY); road.rotation.x = RAKE; group.add(road);
-  buildWheel(right); for (const [g, m] of right.parts) left.add(g, m, new THREE.Matrix4().makeScale(-1, 1, 1)); const geo = [left.build(), right.build()];
-  const wheels = [0, 1, 2, 3].map(i => { // FL FR RL RR, like car.suspension
-    const s = i % 2 ? 1 : -1, front = i < 2, hub = new THREE.Group(), b = new Builder(); hub.position.set(s * (front ? WHEELS.trackF : WHEELS.trackR), WHEELS.hubY, front ? AXLES.front : AXLES.rear); road.add(hub); mesh(geo[i % 2], rolling, hub); buildBrake(b, front, s); mesh(b, underMat, hub); return hub;
-  });
-  const axle = new THREE.Group(); axle.position.set(0, WHEELS.hubY, AXLES.rear); road.add(axle); { const b = new Builder(); buildAxle(b); mesh(b, underMat, axle); }
-  { const spare = mesh(geo[1], wheelMat({ value: 0.4 }, 9)); spare.position.set(0, 0.416, 2.413); spare.rotation.z = -Math.PI / 2; }
-
-  const lit = { tail: 0, left: 0, right: 0, back: 0, stop: 0 }, y = [0, 0, 0, 0];
-  function update(dt) {
-    const k = dt ? 1 - Math.exp(-dt * 22) : 1, brake = clamp(car.brake * 4), blink = car.signal && Math.sin(ctx.time * TAU * 1.45) > 0 ? 1 : 0, go = (n, to) => { lit[n] += (to - lit[n]) * k; };   // a bulb takes a tenth of a second
-    go('tail', car.lights ? 1 : 0); go('left', car.signal === -1 ? blink : brake); go('right', car.signal === 1 ? blink : brake); go('back', car.gearName === 'R' ? 1 : 0); go('stop', brake); lamps.uTail.value.set(lit.tail, lit.left, lit.right, lit.back); lamps.uStop.value = lit.stop;   // stop and turn share the bulb
-    uSpin.value = -(car.wheelSpin % TAU); wheels[0].rotation.y = wheels[1].rotation.y = car.steer;
-    for (let i = 0; i < 4; i++) { y[i] += (clamp(car.suspension[i], -0.10, 0.10) - y[i]) * k; wheels[i].position.y = WHEELS.hubY + y[i]; }
-    axle.position.y = WHEELS.hubY + (y[2] + y[3]) / 2; axle.rotation.z = Math.atan2(y[3] - y[2], WHEELS.trackR * 2);
-  }
-  update(0); return { group, update };
 }

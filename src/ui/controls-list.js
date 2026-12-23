@@ -26,6 +26,7 @@ export function createControlsList() {
     ]),
     list([
       [keys('Mouse'), h('span.look', {}, LOOK.captured)],
+      [keys('O'), 'Outside view'],
       [keys('B'), 'Look back while held'],
       [keys('Gamepad'), 'Sticks steer and look, triggers are gas and brake'],
     ]));

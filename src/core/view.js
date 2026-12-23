@@ -4,6 +4,7 @@ import { U } from './uniforms.js';
 import { EYE, LEAN, HEADLAMPS, RAKE } from './dims.js';
 import { SHIFT } from './vehicle.js';
 import { PERIOD, MILE } from './world.js';
+import { createChase } from './chase.js';
 
 // One headlamp, a rectangular sealed beam H6054: 65 W high, 35 W low, one filament at a time. [strength in 1000 candela, middle right, width, middle up, height] of
 // four lobes exp(-((h - m)/w)²), h and v sines of the angles. Fitted to the legal limits for this type (FMVSS 108, type B) within 3 % of the longer formula they were worked out with.
@@ -28,11 +29,18 @@ export function createView(ctx) {
   const e = new THREE.Euler(0, 0, 0, 'YXZ'), q = new THREE.Quaternion(), v = new THREE.Vector3();
   const head = new THREE.Vector3(), vel = new THREE.Vector3(); const lit = [0, 0, 0]; let back = 0, lead = 0, jolt = 0, joltT = 0; const p = ctx.params;
   ctx.bus.on('crash', e => { jolt = Math.min(1, e.speed / 26); joltT = 0; }); ctx.bus.on('reset', () => { jolt = 0; });
+  const chase = createChase(ctx); let asked = false; const truck = () => ctx.modules.cockpit?.exterior;
   const view = {
-    look: [0, 0], pose,
+    look: [0, 0], pose, outside: false,
+    /** In the seat or behind the truck. The parts seen only from outside may have to be built first: update() makes the cut when they are there */
+    async goOutside(on = !asked) {
+      if (on && !truck()) return; asked = on; ctx.bus.emit('control', { name: 'view', value: on ? 'outside' : 'inside' });
+      if (on) try { await truck().prepare(); } catch (e) { console.warn('view from outside:', e); asked = false; ctx.bus.emit('control', { name: 'view', value: 'failed' }); }
+    },
     /** dt: seconds of driving (tiny while paused). realDt: seconds on the wall, so the driver can still turn his head */
     update(dt, realDt = dt) {
-      const o = ctx.origin;
+      const o = ctx.origin, now = asked && truck().ready;
+      if (now !== view.outside) { view.outside = ctx.pipeline.outside = now; truck().show(now); ctx.input.lookX = ctx.input.lookY = back = lead = 0; chase.cut(); ctx.bus.emit('snapExposure'); }
       pose.setFromEuler(e.set(car.pitch, car.yaw, -car.roll));
       ctx.truck.position.set(0, 0, SHIFT).applyQuaternion(pose); ctx.truck.position.x += car.x - o.x; ctx.truck.position.y += car.y; ctx.truck.position.z += car.z - o.z;
       ctx.truck.quaternion.copy(pose).multiply(rake); ctx.truck.updateMatrixWorld(true);
@@ -46,10 +54,12 @@ export function createView(ctx) {
       const reach = 0.07 + 0.11 * jolt; head.clampScalar(-reach, reach); joltT += dt; jolt *= Math.exp(-dt * 1.7);
       back += ((ctx.input.lookBack ? 1 : 0) - back) * (1 - Math.exp(-realDt * 9)); lead += (car.steer * 0.55 - lead) * (1 - Math.exp(-dt * 3));
       const yaw = (p.yaw ?? 0) + ctx.input.lookX + lead - back * 2.85, pitch = (p.pitch ?? -0.035) + ctx.input.lookY - back * 0.065; view.look[0] = yaw; view.look[1] = pitch;
+      if (view.outside) [view.look[0], view.look[1]] = chase.update(dt, ctx.input.lookX, ctx.input.lookY, back); else {
       const lean = ss(1.2, 2.5, Math.abs(yaw)); // over the shoulder the driver leans to the middle of the cab, or he would see nothing but his head restraint
       v.set(EYE[0] + head.x + Math.sin(yaw) * -0.05 * (1 - lean) + LEAN[0] * lean, EYE[1] + head.y + LEAN[1] * lean, EYE[2] + head.z + LEAN[2] * lean).applyMatrix4(ctx.truck.matrixWorld); camera.position.copy(v);
       const jk = jolt * jolt * Math.exp(-joltT * 2.2); // the head whips and settles after a hard hit
       e.set(pitch + head.y * 0.15 - jk * 0.20 * Math.cos(joltT * 17), yaw + jk * 0.10 * Math.sin(joltT * 13), -head.x * 0.25 + jk * 0.13 * Math.sin(joltT * 19)); q.setFromEuler(e); camera.quaternion.copy(pose).multiply(q); // level along the road, not along the hood
+      }
       if (p.cam) { const c = p.cam; camera.position.copy(ctx.truck.position); camera.position.x += c[0]; camera.position.y += c[1]; camera.position.z += c[2]; camera.rotation.set(p.pitch ?? 0, p.yaw ?? 0, 0, 'YXZ'); }
       camera.fov = ctx.settings.fov; camera.aspect = ctx.pipeline.width / ctx.pipeline.height; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
       // shared uniforms that follow the truck

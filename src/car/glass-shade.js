@@ -213,17 +213,20 @@ function blendTwo(renderer, scene, camera, geometry, { material: m }) {
   gl.blendFuncSeparate(gl.ONE, src1, gl.ONE, src1);
 }
 
+const PANE = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation };
+/** What a pane takes from the light of whatever is behind it, and nothing else. Also what the panes are to somebody outside (cockpit-outside.js) */
+export const createTint = windshield => new THREE.ShaderMaterial({ name: 'glass-tint', uniforms: { uCamPos: U.uCamPos, uKeyColor: U.uKeyColor }, vertexShader: TINT_VERT, fragmentShader: TINT(windshield), ...PANE, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
+
 export function createGlassMaterials(water, { windshield, taps, rect, dirt, shared, uWater, tGlare, dual }) {
   const [aw, ah] = water.size, own = {
     tState: { value: water.texture }, tDirt: { value: dirt }, uTexel: water.u.uTexel, uSize: water.u.uSize, uMM: { value: water.mm },
     uRect: { value: new THREE.Vector4(rect[0] / aw, rect[1] / ah, rect[2] / aw, rect[3] / ah) }, uWetBody: C.uWetBody, uWater, ...(windshield ? { tGlare } : {}), ...shared,
   };
-  const base = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation };
-  const look = { name: windshield ? 'windshield' : 'side-glass', uniforms: { ...U, ...own }, ...base, blendSrc: THREE.OneFactor }, vert = VERT(windshield), frag = shade({ windshield, taps, dual });
+  const look = { name: windshield ? 'windshield' : 'side-glass', uniforms: { ...U, ...own }, ...PANE, blendSrc: THREE.OneFactor }, vert = VERT(windshield), frag = shade({ windshield, taps, dual });
   const main = dual ? new THREE.RawShaderMaterial({ ...look, glslVersion: THREE.GLSL3, vertexShader: RAW.vert + vert, fragmentShader: RAW.frag + frag, blendDst: STAND_IN })
     : new THREE.ShaderMaterial({ ...look, vertexShader: vert, fragmentShader: frag, blendDst: THREE.OneMinusSrcAlphaFactor });
   if (dual) main.onBeforeRender = blendTwo;
-  const tint = !dual && new THREE.ShaderMaterial({ name: 'glass-tint', uniforms: { uCamPos: U.uCamPos, uKeyColor: U.uKeyColor }, vertexShader: TINT_VERT, fragmentShader: TINT(windshield), ...base, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor });
+  const tint = !dual && createTint(windshield);
   const glare = windshield && new THREE.ShaderMaterial({ name: 'windshield-glare', uniforms: { ...U, ...own, uFull: { value: new THREE.Vector2(1, 1) } }, vertexShader: VERT(true), fragmentShader: GLARE, side: THREE.DoubleSide, blending: THREE.NoBlending, depthTest: false, depthWrite: false });
   return { main, tint, glare };
 }

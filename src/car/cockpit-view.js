@@ -21,8 +21,8 @@ export function facingOnly(g, eyes = EYES, reach = HEAD) {
 }
 
 /** The bands of a mesh that stands still in truck space, as plain arrays: this part of the work needs no page (cockpit-form.js) */
-export function arrange(geometry, cull = true) {
-  const p = geometry.attributes.position.array, ix = cull ? facingOnly(geometry) : geometry.index.array, runs = []; let run = null;
+export function arrange(geometry) {
+  const p = geometry.attributes.position.array, ix = facingOnly(geometry), runs = []; let run = null;
   for (let i = 0; i < ix.length; i += 3) {
     let x = -EYE[0] * 3, y = -EYE[1] * 3, z = -EYE[2] * 3; for (let k = 0; k < 3; k++) { const o = ix[i + k] * 3; x += p[o]; y += p[o + 1]; z += p[o + 2]; }
     const flat = Math.hypot(x, z), e = Math.atan2(y, flat), key = (e > BANDS[0] ? 0 : e > BANDS[1] ? 1 : 2) * BINS + Math.min(BINS - 1, Math.floor((Math.atan2(x, -z) / TAU + 0.5) * BINS));

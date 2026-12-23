@@ -45,11 +45,11 @@ export function createShellMaterials(ctx) {
   const cube = new THREE.CubeCamera(0.3, 30000, rt); cube.coordinateSystem = renderer.coordinateSystem; cube.updateCoordinateSystem();
   const own = { tAround: { value: rt.texture }, uAround: { value: new THREE.Vector3() } }, eye = new THREE.Vector3(), spot = new THREE.Vector3(0, 0.95, -1.0); let side = 0, jump = -1;
   /** One picture a frame; all six when the weather or the hour has been moved */
-  beforeCockpit(ctx, (r, camera) => {
-    const all = jump !== ctx.state.skyJump; jump = ctx.state.skyJump; cube.position.copy(spot).applyMatrix4(ctx.truck.matrixWorld); cube.updateMatrixWorld(); own.uAround.value.copy(cube.position);
-    const cp = U.uCamPos.value, res = U.uRes.value, w = res.x, h = res.y, seen = truckExterior.visible; eye.copy(cp); cp.copy(cube.position); U.uMirror.value = 1; res.set(SIZE, SIZE); truckExterior.visible = false;
+  beforeCockpit(ctx, r => {
+    if (!ctx.view.outside) return; const all = jump !== ctx.state.skyJump; jump = ctx.state.skyJump; cube.position.copy(spot).applyMatrix4(ctx.truck.matrixWorld); cube.updateMatrixWorld(); own.uAround.value.copy(cube.position);
+    const cp = U.uCamPos.value, res = U.uRes.value, w = res.x, h = res.y, seen = truckExterior.visible, truck = ctx.truck; eye.copy(cp); cp.copy(cube.position); U.uMirror.value = 1; res.set(SIZE, SIZE); truckExterior.visible = truck.visible = false;
     for (let i = 0; i < (all ? 6 : 1); i++, side = (side + 1) % 6) { rt.texture.generateMipmaps = all ? i === 5 : true; r.setRenderTarget(rt, side); r.clear(); r.render(scene, cube.children[side]); }
-    cp.copy(eye); U.uMirror.value = 0; res.set(w, h); truckExterior.visible = seen;
+    cp.copy(eye); U.uMirror.value = 0; res.set(w, h); truckExterior.visible = seen; truck.visible = true;
   });
   const shell = o => createBodyMaterial({ ...o, ambient: REFLECT, uniforms: own, surface: FINISH }), paint = shell({ paintOnly: true }), body = shell({});
   const lamp = (name, surface, pars = '') => createWorldMaterial({
@@ -102,8 +102,8 @@ float tyre(vec2 p, vec2 c){ vec2 d = max(abs(p - c) - vec2(0.085, 0.075), 0.0); 
     surface: /* glsl */`vec2 p = vRoad.xz; vec2 a = (vec2(-${G.x.toFixed(2)}, ${G.z0.toFixed(2)}) - p)/${G.h.toFixed(2)}, b = (vec2(${G.x.toFixed(2)}, ${G.z1.toFixed(2)}) - p)/${G.h.toFixed(2)};
       float roof = quarter(b) - quarter(vec2(a.x, b.y)) - quarter(vec2(b.x, a.y)) + quarter(a), t = 1.0; vec2 q = vec2(abs(p.x), p.y); t *= 1.0 - min(tyre(q, vec2(${WHEELS.trackF.toFixed(3)}, ${AXLES.front.toFixed(3)})), 0.97); t *= 1.0 - min(tyre(q, vec2(${WHEELS.trackR.toFixed(3)}, ${AXLES.rear.toFixed(3)})), 0.97);
       vec3 n = normalize(vNor); float sky = lum(ambient(n)), sun = lum(uKeyColor)*max(dot(n, uKeyDir), 0.0)/PI*cloudShadow(P)*shadowMaps(P, n); s.normal = n; s.emissive = vec3(0.0); alpha = (1.0 - (1.0 - 0.93*roof)*t)*sky/max(sky + sun, 1e-6);`,
-  }); ground.depthWrite = false;
-  return { paint, body, beam, lens, glass, ground, update() {},
-    /** Gives parts made elsewhere the same reflections: those with a material of their own keep it (keep: true), the others get the one of the shell */
-    dress(o, keep = false) { o.traverse(m => { if (!m.isMesh || m.material?.name !== 'truck-body') return; if (keep) lend(m.material, own); else if (!m.material.transparent) m.material = 'PAINT_ONLY' in m.material.defines ? paint : body; }); return o; } };
+  }); ground.depthWrite = false; ground.depthTest = true; ground.polygonOffset = true; ground.polygonOffsetFactor = -40; ground.polygonOffsetUnits = -4000; // the road is crowned and the sheet is flat: it lies on top of whatever is there
+  return { paint, body, beam, lens, glass, ground,
+    /** Gives a material of the body made elsewhere the same reflections */
+    lend(m) { lend(m, own); return m; } };
 }

@@ -12,7 +12,7 @@ export const LAYER = { MAIN: 0, NO_MIRROR: 1, MIRROR_ONLY: 2, SHADOW0: 10 };
 
 export function createPipeline(ctx) {
   const { renderer, scene, cockpit, camera } = ctx;
-  camera.layers.enable(LAYER.NO_MIRROR); const far = ctx.params.cam ? 60 : 12; // of the cockpit's scene; a camera outside (cam=) has to see the whole truck
+  camera.layers.enable(LAYER.NO_MIRROR); const far = 12; // of the cockpit's scene
   const domeRT = makeRT(1024, 512, { mips: true, wrapS: THREE.RepeatWrapping });
   const irrRT = makeRT(48, 32, { wrapS: THREE.RepeatWrapping });
   renderer.setRenderTarget(domeRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.setRenderTarget(irrRT); renderer.clear();
@@ -178,14 +178,29 @@ export function createPipeline(ctx) {
   // The rear view is taken from where the driver's eye would be behind the interior mirror, so that the bed and the road shift against each other as they do in glass
   const behind = new THREE.Vector3(...MIRROR.center).addScaledVector(new THREE.Vector3(...MIRROR.look), -Math.hypot(...MIRROR.center.map((x, i) => x - EYE[i])));
 
+  let out = false, guests = [];
   const pipe = {
     domeRT, irrRT, bg, shadows, scale: 1, sky: null, post, rearCam,
     dark: () => cascades.map(c => c.dark), get width() { return W; }, get height() { return H; },
     /** Solid things in the cockpit that hide the outside. Each brings a lighter geometry for this in userData.outline (cockpit-view.js). */
     occlude(meshes, hood = false) { for (const of of meshes) { const m = new THREE.Mesh(of.userData.outline, hideMat); if (of.material.side !== THREE.FrontSide) throw new Error('occluders are one-sided'); m.frustumCulled = false; m.userData.of = of; m.userData.hood = hood; hideScene.add(m); } },
+    /** Seen from outside, the truck is one thing among others: grass and other cars stand in front of it, rain and dust drift past it. Then all that is in the cockpit's
+        scene moves to the outside one, where one depth buffer sorts it out, and there is no second picture to draw. */
+    get outside() { return out; }, set outside(on) {
+      if (on === out) return; out = on; if (on) { guests = cockpit.children.filter(o => o !== copy); scene.add(...guests); renderer.setRenderTarget(hidden); renderer.clear(); } else cockpit.add(...guests);
+      stamp.mesh.visible = !on;
+    },
+    /** Draws the meshes under `root`, which nobody has seen yet, once each, a few milliseconds at a time: their programs, shadow twins and buffers are ready after that */
+    async rehearse(root) {
+      const all = [], jobs = [], stage = new THREE.Scene(), c = cascades[2]; let t = performance.now(); const pause = async () => { if (performance.now() - t > 3) { await new Promise(r => setTimeout(r, 6)); t = performance.now(); } };
+      const both = (m, f) => { const own = m.material, twin = own.userData.depth; f(m, camera, main); if (twin) { m.material = twin; f(m, c.cam, c.rt); m.material = own; } }; // as it is seen, and as the sun's map sees it
+      stage.matrixWorldAutoUpdate = false; root.updateMatrixWorld(true); root.traverse(o => { if (o.isMesh) all.push(o); });
+      for (const m of all) { both(m, (m, cam) => jobs.push(renderer.compileAsync(m, cam))); await pause(); } await Promise.all(jobs);
+      for (const m of all) { stage.children[0] = m; both(m, (m, cam, target) => { renderer.setRenderTarget(target); renderer.render(stage, cam); }); await pause(); } stage.children.length = 0;
+    },
     /** Is any mirror glass on screen? With none, the rear view need not be drawn; it is redrawn at once when one comes back. */
     mirrorInView() {
-      if (!mirrors.length) cockpit.traverse(o => { if (/^mirror\d/.test(o.name)) mirrors.push(o); }); if (!mirrors.length) return true;
+      if (!mirrors.length) ctx.truck.traverse(o => { if (/^mirror\d/.test(o.name)) mirrors.push(o); }); if (!mirrors.length) return true;
       frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); frustum.planes[4].constant += 2; frustum.planes[5].constant += 2; // the camera's near plane is that of the outside view: mirrors are closer
       return mirrors.some(m => frustum.intersectsObject(m));
     },
@@ -198,28 +213,29 @@ export function createPipeline(ctx) {
       if (w === W && h === H && ext) return;
       W = w; H = h; ext?.dispose(); main?.dispose();
       ext = makeRT(W, H, { depth: true, stencil: true, samples: ctx.quality.msaa, mips: true }); main = makeRT(W, H, { depth: true, samples: ctx.quality.msaa });
-      U.tExterior.value = ext.texture; outline?.dispose(); hidden?.dispose(); const small = { type: THREE.UnsignedByteType, format: THREE.RedFormat }; outline = makeRT(W >> 1, H >> 1, small); hidden = makeRT(W >> 1, H >> 1, { ...small, min: THREE.NearestFilter, mag: THREE.NearestFilter }); U.tHidden.value = hidden.texture; post.resize(W, H, s.x, s.y);
+      U.tExterior.value = ext.texture; outline?.dispose(); hidden?.dispose(); const small = { type: THREE.UnsignedByteType, format: THREE.RedFormat }; outline = makeRT(W >> 1, H >> 1, small); hidden = makeRT(W >> 1, H >> 1, { ...small, min: THREE.NearestFilter, mag: THREE.NearestFilter }); U.tHidden.value = hidden.texture; if (out) { renderer.setRenderTarget(hidden); renderer.clear(); } post.resize(W, H, s.x, s.y);
       ctx.bus.emit('resize', { width: W, height: H });
     },
     render() {
       const cp = U.uCamPos.value; rememberArrays(renderer.info.programs);
       scene.matrixWorldAutoUpdate = cockpit.matrixWorldAutoUpdate = false; scene.updateMatrixWorld(); cockpit.updateMatrixWorld();
       cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
-      camera.near = 0.03; camera.far = far; camera.updateProjectionMatrix(); hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
+      camera.near = 0.03; camera.far = far; camera.updateProjectionMatrix(); if (!out) hide(); camera.near = 0.6; camera.far = 45000; camera.updateProjectionMatrix();
       ctx.atmosphere.update(); dissolve();
       pipe.sky.render();
       irr.render(renderer, irrRT);
-      paintFill();
+      if (!out) paintFill();
       renderShadows();
       const looking = pipe.mirrorInView(); if (looking && (ctx.frame % (ctx.quality.mirror ? 2 : 3) === 0 || ctx.test || !looked)) {
         pipe.poseRear(); cp.copy(rearCam.position); U.uMirror.value = 1; U.uRes.value.set(rear.width, rear.height);
-        renderer.setRenderTarget(rearRaw); renderer.clear(); renderer.render(scene, rearCam); flip.render(renderer, rear); // mirror image
+        renderer.setRenderTarget(rearRaw); renderer.clear(); ctx.truck.visible = false; renderer.render(scene, rearCam); ctx.truck.visible = true; flip.render(renderer, rear); // mirror image
         cp.copy(camera.position); U.uMirror.value = 0; U.uRes.value.set(W, H);
       } looked = looking;
+      if (out) for (const f of cockpit.userData.before || []) f(renderer, camera); // what the cab's own picture would have waited for
       // the sky and the copy fill whatever is left open, so colours need no clearing. With samples it costs nothing and keeps the target compressed
       const wipe = ctx.quality.msaa > 0;
       renderer.setRenderTarget(ext); renderer.clear(wipe, true, true);
-      renderer.render(scene, camera);
+      renderer.render(scene, camera); if (out) { post.render(ext.texture, ctx.dt); return; }
       renderer.setRenderTarget(main); renderer.clear(wipe, true, false);
       camera.near = 0.03; camera.far = far; camera.updateProjectionMatrix();
       renderer.render(cockpit, camera);

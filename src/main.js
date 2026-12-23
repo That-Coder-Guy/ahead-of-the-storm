@@ -106,7 +106,7 @@ async function boot() {
   const only = params.only !== undefined ? params.only.split(',') : null, skip = (params.skip || '').split(',');
   const names = Object.keys(MODULES).filter(n => (!only || only.includes(n)) && !skip.includes(n) && !(params.ui === '0' && n === 'ui'));
   // the shape of the truck takes other threads most of a second: the first thing to ask for
-  if (names.includes('cockpit')) ctx.forms = askForms(quality.detail, !params.cam);
+  if (names.includes('cockpit')) ctx.forms = askForms(quality.detail);
   ctx.cockpit.add(ctx.truck); ctx.scene.add(ctx.truckExterior);
   ctx.storm = { rain: 0, wet: 0, wind: [0, 0], gust: 0 };
   ctx.car = createVehicle(ctx); ctx.car.reset(num('z') ?? 400);
@@ -205,6 +205,7 @@ async function boot() {
   };
   ctx.tick = tick;
 
+  if (ctx.params.cam || params.view === 'outside') await ctx.view.goOutside(true);
   progress('Compiling shaders', 0.7); await breathe();
   ctx.view.update(1 / 60); ctx.storm.writeUniforms(); ctx.atmosphere.update();
   compile();

@@ -81,7 +81,7 @@ export async function create(ctx) {
   const glare = new THREE.Scene(), pane = new THREE.Mesh(ws.geo, ws.m.glare); let glareRT = null; glare.add(pane); glare.matrixWorldAutoUpdate = false; pane.frustumCulled = false;
   const fit = ({ width, height }) => { glareRT?.dispose(); glareRT = makeRT((width + 1) >> 1, (height + 1) >> 1); tGlare.value = glareRT.texture; ws.m.glare.uniforms.uFull.value.set(width, height); };
   fit(ctx.pipeline); ctx.bus.on('resize', fit); renderer.compile(glare, ctx.camera);
-  beforeCockpit(ctx, (r, camera) => { pane.matrixWorld.copy(truck.matrixWorld); r.setRenderTarget(glareRT); r.clear(true, false, false); r.render(glare, camera); });
+  beforeCockpit(ctx, (r, camera) => { if (ctx.view.outside) return; pane.matrixWorld.copy(truck.matrixWorld); r.setRenderTarget(glareRT); r.clear(true, false, false); r.render(glare, camera); });
 
   /** the part of the side atlas worth simulating for where the driver looks: always the left door, the others when he turns his head */
   function inView() { const y = ctx.view ? ctx.view.look[0] : 0, h = (ctx.settings.fov || 62) / 57.3 * 0.9; const r = Math.cos(y) < Math.cos(2.1 - h), right = y - h < -0.7 || y + h > 5.4; return r ? [0, 0, ...ATLAS.size] : right ? [0, 0, ATLAS.size[0], ATLAS.rearY] : [0, 0, ATLAS.split, ATLAS.rearY]; }
@@ -148,7 +148,7 @@ export async function create(ctx) {
   ctx.bus.on('start', reset);
 
   const module = {
-    front, sides, frontDrops, sideDrops, wipers, shared, mats, simulate, reset,
+    group, front, sides, frontDrops, sideDrops, wipers, shared, mats, simulate, reset,
     /** 0..1 how much water is on the windshield (audio, UI) */
     get wetness() { return wetF; },
     update(simDt, realDt = 1 / 60) {

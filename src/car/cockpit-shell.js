@@ -55,28 +55,32 @@ const doorFront = fit([[0.42, -0.925], [0.66, -0.968], [0.90, -0.999], [1.03, -0
 /** The ditch between door and roof [z, y] and where it runs across the roof's edge [z, x] */
 const DITCH = even([[-0.487, 1.674], [-0.470, 1.681], [-0.395, 1.715], [-0.314, 1.731], [-0.172, 1.741], [0.092, 1.747], [0.24, 1.748]], 0.02, 2), ditchX = table(DITCH.map(([z, y]) => { let lo = 1.55, hi = 1.95; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (cabSide(z, m)[1] < y) lo = m; else hi = m; } return [z, cabSide(z, lo)[0]]; }));
 const glassEdge = y => 0.842 - 0.152 * (y - 1.215) / 0.461, TRIM = 0.009; // the black strip round the windshield covers so much of the paint's edge
+const atGlass = (p, d) => (p[1] > 1.18 && p[2] < glassZ(p[0], p[1]) + 0.04 ? p[0] - glassEdge(p[1]) - d : 1);
 const WINDOW = even(fillet(SIDE_WINDOW.map(([z, y], i) => [z, y, [0, 13].includes(i) ? 0.012 : 0.05]), { seg: 4 }), 0.02, 1, true), inWindow = inside(WINDOW);
 const W = REAR_WINDOW, rearHole = g => fillet([[-W.half0 - g, W.y0 - g, W.r], [W.half0 + g, W.y0 - g, W.r], [W.half1 + g, W.y1 + g, W.r], [-W.half1 - g, W.y1 + g, W.r]], { seg: 6 }), inRear = inside(rearHole(0));
 export const ARCH = even([...ARCH_FRONT.slice(0, -1), [-1.066, 0.380]], 0.012, 5), archDist = near(ARCH), inArch = inside([...ARCH, [-1.066, 0.2], [-1.991, 0.2]]);
-const HANDLE = { z: 0.144, y: 1.002, w: 0.178, h: 0.080 }, inHandle = inside(roundRect(HANDLE.w - 0.012, HANDLE.h - 0.012, 0.012, HANDLE.z, HANDLE.y));
+const HANDLE = { z: 0.140, y: 1.002, w: 0.174, h: 0.080 }, inHandle = inside(roundRect(HANDLE.w - 0.005, HANDLE.h - 0.005, 0.013, HANDLE.z, HANDLE.y));
 
-const doorCut = p => Math.min(p[2] - doorFront(p[1]) - EDGE, doorRear(p[1]) - EDGE - p[2], p[1] - DOOR.bottomY - EDGE, p[1] > 1.62 ? p[0] - ditchX(p[2]) - EDGE : 1, p[1] > 1.18 && p[2] < -0.4 ? p[0] - glassEdge(p[1]) - TRIM : 1, -inWindow(p[2], p[1]) - 0.005, p[1] < 1.1 ? -inHandle(p[2], p[1]) - 0.001 : 1);
+const doorCut = p => Math.min(p[2] - doorFront(p[1]) - EDGE, doorRear(p[1]) - EDGE - p[2], p[1] - DOOR.bottomY - EDGE, p[1] > 1.62 ? p[0] - ditchX(p[2]) - EDGE : 1, atGlass(p, TRIM), -inWindow(p[2], p[1]) - 0.005, p[1] < 1.1 ? -inHandle(p[2], p[1]) - 0.001 : 1);
 const SEAM = 0.655;                                        // the corner of the cab is a panel of its own; its seam runs over the roof's edge to the rear window
 const cornerCut = p => Math.min(p[2] - doorRear(p[1]) - EDGE, p[1] - CAB.rockerY - HEM, p[1] > 1.45 ? p[0] - SEAM - 0.003 : 1, p[2] > 0.28 ? -inRear(p[0], p[1]) - 0.002 : 1);
 const roofCut = p => { const x = Math.abs(p[0]), h = windshieldPoint(clamp(x / 1.38 + 0.5), 1); return Math.min(p[2] < 0.205 ? ditchX(p[2]) - EDGE - x : SEAM - 0.003 - x, p[1] > 1.69 ? 1 : -inRear(p[0], p[1]) - 0.002, p[2] < -0.3 ? p[2] - h[2] - 0.010 : 1); };
 
 export function buildCabShell(X) {
   const rows = [lines(CAB.rockerY - 0.004, 0.64, 0.022, 0.392, 0.400, 0.412, 0.430), lines(0.6455, 0.72, 0.03, 0.651, 0.653, 0.655, 0.658, 0.661, 0.666, 0.694, 0.699, 0.704, 0.709, 0.714), lines(0.735, 1.08, 0.045), lines(1.10, 1.21, 0.012, Array.from({ length: 24 }, (_, i) => 1.128 + i * 0.0016)), lines(1.225, V0, 0.03), lines(V0 + 0.008, V0 + 0.135, 0.008)].flat();
-  X.both(skin(cabSide, lines(-1.02, 0.262, 0.024), rows.filter(y => y > 0.40), { cut: doorCut, normal: outward }), PAL.paint);
+  X.both(skin(cabSide, lines(-1.02, 0.262, 0.024, [0.049, 0.053, 0.060, 0.217, 0.222, 0.227, 0.231, 0.235, 0.239]), rows.filter(y => y > 0.40), { cut: doorCut, normal: outward }), PAL.paint);
   X.both(skin(cabSide, [...lines(0.19, 0.255, 0.012), ...lines(0.262, 0.37, 0.012), ...lines(0.38, 0.72, 0.05)], rows, { cut: cornerCut, normal: outward }), PAL.paint);
-  X.add(skin(cabTop, lines(-0.70, 0.70, 0.035, [-0.68, -0.665, -0.645, 0.645, 0.665, 0.68]), [...lines(-0.60, 0.22, 0.03), ...lines(0.23, 0.387, 0.012), ...lines(0.40, 0.52, 0.02)], { cut: roofCut, normal: outward, depth: 0.010 }), PAL.paintTop);
+  X.add(skin(cabTop, lines(-0.74, 0.74, 0.037, [-0.68, -0.665, -0.645, 0.645, 0.665, 0.68]), [...lines(-0.60, 0.22, 0.03), ...lines(0.23, 0.387, 0.012), ...lines(0.40, 0.52, 0.02)], { cut: roofCut, normal: outward, depth: 0.010 }), PAL.paintTop);
   X.add(skin(cabTop, lines(-0.66, 0.66, 0.06), [...lines(0.66, 0.80, 0.02), ...lines(0.82, 1.67, 0.06)], { cut: p => Math.min(p[1] - CAB.rockerY - HEM, -inRear(p[0], p[1]) - 0.002), normal: outward }), PAL.paint);
   // black behind every shut line, so that no light shows through
-  X.both(skin(cabSide, lines(-1.02, 0.36, 0.045), lines(0.42, 1.73, 0.045), { cut: p => Math.min(-inWindow(p[2], p[1]) + 0.004, p[1] > 1.18 && p[2] < -0.4 ? p[0] - glassEdge(p[1]) - 0.002 : 1, p[2] > 0.28 ? -inRear(p[0], p[1]) : 1), normal: outward, back: 0.013, depth: 0 }), PAL.gap);
+  X.both(skin(cabSide, lines(-1.02, 0.36, 0.045), lines(0.42, 1.73, 0.045), { cut: p => Math.min(-inWindow(p[2], p[1]) + 0.004, atGlass(p, 0.002), p[2] - doorFront(p[1]) + 0.010, p[2] > 0.28 ? -inRear(p[0], p[1]) : 1), normal: outward, back: 0.013, depth: 0 }), PAL.gap);
+  const under = L => X.both(facing(grid(L.length - 1, 2, (u, v, i, j) => { const p = L[i], a = L[Math.max(0, i - 1)], b = L[Math.min(L.length - 1, i + 1)], n = outward(p), t = [0, 1, 2].map(k => b[k] - a[k]), c = [t[1] * n[2] - t[2] * n[1], t[2] * n[0] - t[0] * n[2], t[0] * n[1] - t[1] * n[0]], l = Math.hypot(...c) || 1; return p.map((q, k) => q - n[k] * 0.009 + c[k] / l * (j - 1) * 0.017); }), [0.9, 2.6, 0]), PAL.gap);
+  under(DITCH.map(([z, y]) => [ditchX(z), y, z])); under(lines(0.17, 0.44, 0.015).map(s => cabTop(SEAM, s)));
   // rubber round the rear window and the strip round the windshield
-  X.add(warp(plate(rearHole(0.004), [rearHole(-0.022)], { depth: 0.012, bevel: 0.004, seg: 3, max: 0.05 }), (x, y, z) => [-x, y, backZ(y) + 0.003 + z]), PAL.seal);
-  X.add(facing(grid(40, 5, (u, v, i, j) => { const p = windshieldPoint(u, 1 - [0.022, 0.020, 0.012, 0.004, 0, 0][j]); return [p[0] * 1.012, p[1] + [0, 0.003, 0.0045, 0.011, 0.015, 0.012][j], p[2] + [0, -0.001, 0, 0.007, 0.014, 0.022][j]]; }), [0, 9, -6]), PAL.seal);
-  X.both(facing(grid(5, 30, (u, v, i) => { const y0 = lerp(-0.02, 1.0, v), e = [-0.013, -0.012, -0.004, 0.006, 0.0105, 0.011][i], h = [0, 0.003, 0.0045, 0.004, 0.002, -0.006][i], p = windshieldPoint(1, y0); return [p[0] + e, p[1] + h * 0.5, p[2] + e * 0.55 - h * 0.85]; }), [6, 5, -5]), PAL.seal);
+  X.add(warp(plate(rearHole(0.004), [rearHole(-0.022)], { depth: 0.012, bevel: 0.004, seg: 3, max: 0.05 }), (x, y, z) => [x, y, backZ(y) + 0.005 + z]), PAL.seal);
+  X.add(facing(grid(40, 5, (u, v, i, j) => { const p = windshieldPoint(lerp(0.006, 0.994, u), 1 - [0.022, 0.020, 0.012, 0.004, 0, 0][j]); return [p[0], p[1] + [0, 0.003, 0.0045, 0.011, 0.015, 0.012][j], p[2] + [0, -0.001, 0, 0.007, 0.014, 0.022][j]]; }), [0, 9, -6]), PAL.seal);
+  X.both(facing(grid(5, 30, (u, v, i) => { const y0 = lerp(-0.02, 1.018, v), e = [-0.013, -0.012, -0.004, 0.006, 0.0105, 0.011][i], h = [0, 0.003, 0.0045, 0.004, 0.002, -0.006][i], p = windshieldPoint(1, y0); return [p[0] + e, p[1] + h * 0.5, p[2] + e * 0.55 - h * 0.95]; }), [6, 5, -5]), PAL.seal);
+  X.add(facing(grid(48, 4, (u, v, i, j) => { const p = windshieldPoint(u, [0.016, 0.010, -0.004, -0.030, -0.060][j]); return [p[0], p[1] + [0, 0.004, 0.005, 0.002, -0.010][j], p[2] - [0, 0.003, 0.004, 0.002, 0][j]]; }), [0, 9, -6]), PAL.seal);
   // black plate in the front corner of the window, on which the mirror stands
   const tri = [[-0.890, 1.148, 0.008], [-0.830, 1.240, 0.03], [-0.768, 1.312, 0.004], [-0.764, 1.150, 0.004]].map(([z, y, r]) => [-z, y, r]);
   X.both(warp(plate(fillet(tri, { seg: 4 }), [], { depth: 0.024, bevel: 0.005, seg: 3, max: 0.03 }), (a, y, d) => [sideX(y, -a) + 0.003 + d, y, -a]), PAL.mirrorShell);
@@ -87,7 +91,7 @@ export function buildCabShell(X) {
 function handle(X) {
   const { z, y, w, h } = HANDLE, M = at(sideX(y, z) - 0.001, y, z, -Math.atan2(sideX(y - 0.03, z) - sideX(y + 0.03, z), 0.06), Math.PI / 2, 0), put = (g, m, T) => X.both(g, m, T ? M.clone().multiply(T) : M), H = roundRect(w, h, 0.013, 0, 0, 5, 0.02), I = roundRect(w - 0.018, h - 0.018, 0.009, 0, 0, 5, 0.02);
   put(plate(H, [I], { depth: 0.012, bevel: 0.0035, seg: 3, max: 0.03 }), PAL.handle, at(0, 0, 0.0035));
-  put(facing(grid(28, 12, (u, v) => { const a = lerp(-w / 2 + 0.006, w / 2 - 0.006, u), b = lerp(-h / 2 + 0.006, h / 2 - 0.006, v), e = Math.min(1, Math.min(u, 1 - u) * 9), f = Math.min(1, Math.min(v * 3.2, (1 - v) * 9)); return [a, b, -0.001 - 0.025 * Math.sqrt(e * (2 - e)) * Math.sqrt(f * (2 - f))]; }), [0, 0, 1]), PAL.handle);
+  put(facing(grid(28, 12, (u, v) => { const a = lerp(-w / 2 + 0.002, w / 2 - 0.002, u), b = lerp(-h / 2 + 0.002, h / 2 - 0.002, v), e = Math.min(1, Math.min(u, 1 - u) * 9), f = Math.min(1, Math.min(v * 3.2, (1 - v) * 9)); return [a, b, -0.001 - 0.025 * Math.sqrt(e * (2 - e)) * Math.sqrt(f * (2 - f))]; }), [0, 0, 1]), PAL.handle);
   put(roundBox(w - 0.022, 0.034, 0.010, 0.004, { n: [6, 3, 1], deform: p => [p[0], p[1], p[2] - (p[1] + 0.017) * 0.10 + 0.0015] }), PAL.handle, at(0, 0.0125, 0.0005));
   put(roundBox(0.030, 0.026, 0.022, 0.003, { n: 1 }), PAL.handle, at(-w / 2 + 0.026, -h / 2 + 0.024, -0.010));
   put(lathe([[0, -0.002], [0.0085, -0.002], [0.0085, 0.001], [0.0072, 0.0018], [0.0062, 0.0005], [0, 0.0005]], 20), PAL.steel, at(-w / 2 + 0.026, -h / 2 + 0.024, 0.002)); put(roundBox(0.0012, 0.0075, 0.001, 0.0004, { n: 1 }), PAL.gap, at(-w / 2 + 0.026, -h / 2 + 0.024, 0.0026));
@@ -144,6 +148,12 @@ function badge(X) {
 /** The outline of the emblem, w wide and h high */
 export const bowtie = (w, h) => [[-0.5, -0.19], [-0.19, -0.19], [-0.19, -0.5], [0.17, -0.5], [0.17, -0.19], [0.40, -0.19], [0.5, 0.21], [0.19, 0.21], [0.19, 0.5], [-0.17, 0.5], [-0.17, 0.21], [-0.40, 0.21]].map(([x, y]) => [x * w, y * h]);
 
+/** Seals and covers inside the cab were made to be seen from the seat; where one comes through the skin it is pushed back under it */
+function tuck(g) {
+  const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const v = [p.getX(i), p.getY(i), p.getZ(i)]; if (Math.abs(v[0]) < 0.6 || v[1] < 0.45 || v[2] < -1.02 || v[2] > 0.44) continue; const d = cabin(...v) + (v[2] < -0.92 ? 0.018 : 0.006); if (d > 0 && d < 0.035) { const n = outward(v); p.setXYZ(i, v[0] - n[0] * d, v[1] - n[1] * d, v[2] - n[2] * d); } }
+  p.needsUpdate = true;
+}
+
 /** Everything in front of z .385. Returns a group in truck space; dress(o) gives other parts of the truck the same light. */
 export function createShell(ctx) {
   const M = createShellMaterials(ctx), group = new THREE.Group(), body = new Builder(), painted = new Builder(), lamps = [];
@@ -153,5 +163,5 @@ export function createShell(ctx) {
   for (const [b, m] of [[painted, M.paint], [body, M.body]]) { const o = new THREE.Mesh(b.build(), m); o.frustumCulled = false; group.add(o); }
   for (const [g, name] of lamps) { const o = new THREE.Mesh(g, M[name]); o.frustumCulled = false; group.add(o); }
   for (const p of [{ point: windshieldPoint }, ...PANES]) { const o = new THREE.Mesh(paneGeometry(p.point, 24, 14, p.span), M.glass); o.frustumCulled = false; o.renderOrder = 22; group.add(o); } // what the glass mirrors on its outer side
-  return { group, dress: M.dress, update: M.update };
+  return { group, tuck, dress: M.dress, update: M.update };
 }

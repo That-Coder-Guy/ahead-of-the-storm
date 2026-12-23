@@ -38,7 +38,6 @@ export const PAL = {
   lampGlass: { c: [0.8, 0.8, 0.8], r: 0.05, l: S, s: 0, d: 0 },
   handle: { c: [0.012, 0.012, 0.013], r: 0.48, l: P, s: 0.6, d: 0.3 },            // of the doors
   badge: { c: [0.014, 0.014, 0.015], r: 0.35, l: S, s: 0, d: 0.2 },
-  well: { c: [0.016, 0.015, 0.014], r: 0.90, l: P, s: 0.8, d: 0.9 },              // liner over the front wheels
   under: { c: [0.013, 0.012, 0.012], r: 0.85, l: P, s: 0.8, d: 0.9 },             // frame, floor from below
   mirrorShell: { c: [0.005, 0.005, 0.006], r: 0.40, l: P, s: 0.5, d: 0.3 },
   cowl: { c: [0.019, 0.021, 0.024], r: 0.72, l: P, s: 1.0, d: 0.8 },
@@ -54,6 +53,10 @@ export const PAL = {
   tyre: { c: [0.022, 0.022, 0.022], r: 0.87, l: P, s: 0.8, d: 0.8 },
   tyreDusty: { c: [0.100, 0.098, 0.094], r: 0.87, l: P, s: 0.8, d: 0.8 },
   bumper: { c: [0.021, 0.020, 0.023], r: 0.45, l: P, s: 0.6, d: 0.6 },            // painted steel step
+  frame: { c: [0.030, 0.024, 0.020], r: 0.80, l: P, s: 0.8, d: 0.6 },             // rails, springs, brackets
+  axle: { c: [0.040, 0.026, 0.018], r: 0.85, l: P, s: 1.0, d: 0.8 },              // bare castings, rusty
+  exhaust: { c: [0.105, 0.070, 0.048], r: 0.75, l: P, s: 0.8, d: 0.5 },
+  well: { c: [0.030, 0.022, 0.020], r: 0.90, l: P, s: 0.8, d: 0.8 },              // insides of the wheel arches, underside of the bed
   // ---- both
   seal: { c: [0.007, 0.007, 0.008], r: 0.75, l: P, s: 0.7, d: 0.4 },
   gap: { c: [0.004, 0.004, 0.004], r: 0.95, l: P, s: 0, d: 0 },                   // depths nobody looks into

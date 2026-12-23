@@ -12,19 +12,25 @@ uniform samplerCube tAround; uniform vec3 uAround;               /* the cube and
 /* what a mirror at P sees along R. The road is a plane, so its picture is moved to fit the place; the sky is far away. Rough surfaces see a blur of nine looks */
 vec3 around(vec3 P, vec3 R, float rough){
   vec3 d = R; float down = -R.y, h = max(P.y - uCarPos.y, 0.02); if (down > 0.004) { float t = min(h/down, 80.0); d = P + R*t - uAround; d = mix(normalize(d), R, smoothstep(40.0, 80.0, t)); }
-  float a = rough*rough, lod = log2(max(${SIZE.toFixed(1)}*a*0.75, 1.0)); if (a < 0.004) { vec3 w = fwidth(R); return textureLod(tAround, d, clamp(log2(max(max(w.x, w.y), w.z)*${SIZE.toFixed(1)}*0.35 + 1e-4), 0.0, 6.0)).rgb; }
+  vec3 w = fwidth(R); float a = rough*rough, lod = clamp(log2(max(a*0.75, max(max(w.x, w.y), w.z)*0.30)*${SIZE.toFixed(1)} + 1.0), 0.0, 6.5);
   d = normalize(d); vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), t2 = cross(d, t1), c = textureLod(tAround, d, lod).rgb*0.2; float r = a*1.1;
   for (int i = 0; i < 8; i++) { float g = float(i)*0.7854 + 0.3, q = (i & 1) == 0 ? r : r*0.55; c += textureLod(tAround, d + t1*(cos(g)*q) + t2*(sin(g)*q), lod).rgb*0.1; } return c; }
 `;
 /** Paint, plastic and chrome: the material of the hood, with the surroundings in it. Faded paint keeps a thin, still glossy coat over the dull red */
 const REFLECT = BODY_AMBIENT.replace(/vec3 ambientSpecular[^\n]*\n/, AROUND + /* glsl */`
-float gGloss = 0.0;                                               /* share of a sharp reflection over the blurred one */
-vec3 ambientSpecular(vec3 P, vec3 R, float rough){ vec3 c = around(P, R, rough); if (gGloss > 0.0) c = mix(c, around(P, R, 0.13), gGloss); return c*gCoat; }
+float gGloss = -1.0;                                              /* share of a sharp reflection over the blurred one; -1: worked out from the roughness */
+vec3 ambientSpecular(vec3 P, vec3 R, float rough){ vec3 c = around(P, R, rough); if (gGloss < 0.0) gGloss = 0.55*smoothstep(0.50, 0.42, rough); if (gGloss > 0.0) c = mix(c, around(P, R, 0.13), gGloss); return c*gCoat; }
 `);
 const FINISH = /* glsl */`
-      if (paint > 0.5 && vMat.y < 0.5 && inBed < 0.5) { gCoat = 1.0; gGloss = 0.55*(1.0 - 0.75*sat(no.y))*(1.0 - 0.6*uWetBody) + 0.6*uWetBody; }
+      if (paint > 0.5 && vMat.y < 0.5 && inBed < 0.5) { gCoat = 1.0; gGloss = 0.55*(1.0 - 0.75*sat(no.y))*(1.0 - 0.6*uWetBody) + 0.6*uWetBody; float in_ = smoothstep(35.0, 100.0, vUv.x); gSun *= 1.0 - in_; s.ao *= 1.0 - 0.93*in_; gCoat = 1.0 - 0.95*in_; }   /* little light gets into the shut lines */
       s.ao *= mix(0.45, 1.0, smoothstep(0.28, 0.62, vT.y + 0.25*sat(-no.y)));     /* close over the road little sky is left */
 `;
+
+/** The same surroundings for a material that was made without them (the rear of the truck) */
+function lend(m, own) {
+  if (m.name !== 'truck-body' || m.uniforms.tAround) return; Object.assign(m.uniforms, own);
+  m.fragmentShader = m.fragmentShader.replace(BODY_AMBIENT, () => REFLECT).replace(/gCoat = min\(coatMirror\([^;]*;/g, 'gCoat = 1.0;');
+}
 
 /** Lamps. Local geometry: uv in metres over the glass */
 const LAMP_PARS = /* glsl */`
@@ -80,6 +86,6 @@ export function createShellMaterials(ctx) {
       s.emissive = (around(P, reflect(-V, n), 0.05)*f2 + (ambient(n) + uKeyColor*sun*max(dot(n, uKeyDir), 0.0)/PI)*vec3(0.012, 0.015, 0.014) + uKeyColor*sun*F*D_GGX(sat(dot(n, normalize(V + uKeyDir))), 0.012)*0.25)/alpha;`,
   }); glass.depthWrite = false;
   return { paint, body, beam, lens, glass, update() {},
-    /** Gives parts made elsewhere for the outside picture (bed, tail, mirrors) the same reflections */
-    dress(o) { o.traverse(m => { if (m.isMesh && m.material?.name === 'truck-body' && !m.material.transparent) m.material = 'PAINT_ONLY' in m.material.defines ? paint : body; }); return o; } };
+    /** Gives parts made elsewhere the same reflections: those with a material of their own keep it (keep: true), the others get the one of the shell */
+    dress(o, keep = false) { o.traverse(m => { if (!m.isMesh || m.material?.name !== 'truck-body') return; if (keep) lend(m.material, own); else if (!m.material.transparent) m.material = 'PAINT_ONLY' in m.material.defines ? paint : body; }); return o; } };
 }

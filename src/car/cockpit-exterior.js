@@ -44,8 +44,8 @@ export function buildShadowBody(S) {
     S.add(roundBox(0.05, 0.10, 2.4, 0.01, { n: 1, seg: 1 }), PAL.frame, at(s * 0.546, 0.60, 1.70)); S.add(roundBox(0.06, 0.15, 1.7, 0.01, { n: 1, seg: 1 }), PAL.frame, at(s * 0.435, 0.42, -0.25));
     // mirror and its foot
     S.add(roundBox(0.220, 0.146, 0.120, 0.04, { n: 1, seg: 2 }), PAL.mirrorShell, at(s * SIDE_MIRROR.x, SIDE_MIRROR.y, SIDE_MIRROR.z - 0.06, 0, -s * 0.2)); S.add(roundBox(0.14, 0.075, 0.065, 0.02, { n: 1, seg: 1 }), PAL.mirrorShell, at(s * 0.935, 1.205, -0.775));
-    const tyre = [[0.10, -0.105], [0.30, -0.112], [0.350, -0.094], [WHEELS.rDrawn - 0.004, -0.06], [WHEELS.rDrawn - 0.004, 0.06], [0.350, 0.094], [0.30, 0.112], [0.10, 0.105], [0, 0.105]];
-    for (const [z, t] of [[AXLES.front, WHEELS.trackF], [AXLES.rear, WHEELS.trackR]]) S.add(lathe(tyre, 32), PAL.tyre, at(s * t, WHEELS.hubY - z * RAKE, z, 0, Math.PI / 2));
+    const tyre = [[0, -0.09], [0.200, -0.10], [0.30, -0.112], [0.350, -0.094], [WHEELS.rDrawn - 0.004, -0.06], [WHEELS.rDrawn - 0.004, 0.06], [0.350, 0.094], [0.30, 0.112], [0.205, 0.10], [0.200, -0.02]];   // hollow outside, or it would shade its own disc
+    for (const [z, t] of [[AXLES.front, WHEELS.trackF], [AXLES.rear, WHEELS.trackR]]) S.add(lathe(tyre, 32), PAL.tyre, at(s * t, WHEELS.hubY - z * RAKE, z, 0, s * Math.PI / 2));
   });
   // roof; back of the cab round its window; floor, seat and bench are one lid; bulkhead, floor and gate of the bed
   add(8, 7, (u, v) => { const x = lerp(-0.710, 0.710, u), z = lerp(windshieldPoint(clamp(x / 1.38 + 0.5), 1)[2], 0.305, v); return [x, roofY(x, z) - IN, z]; });

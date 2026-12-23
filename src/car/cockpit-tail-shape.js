@@ -25,7 +25,7 @@ export const arch = (() => { const f = curve(ARCH_REAR.map(([z, y]) => [z, y, 0]
 /** Away from the opening, at each of those points; along the lower edge at both ends */
 export const archOut = arch.map(([, y], i) => { const a = arch[Math.max(0, i - 1)], b = arch[Math.min(arch.length - 1, i + 1)], s = i < arch.length / 2 ? -1 : 1, k = ss(0.56, 0.42, y); let z = a[1] - b[1], h = b[0] - a[0]; const l = Math.hypot(z, h); z = lerp(z / l, s, k); h = lerp(h / l, 0.05, k); const m = Math.hypot(z, h); return [z / m, h / m]; });
 /** The band around it, in which the flare lies, is a strip of its own; the rest of the skin begins at its outer edge. Highest point of that edge, and its two flanks by height */
-export const BAND = 0.112; const edge = arch.map(([z, y], i) => [z + archOut[i][0] * (BAND - 0.012), y + archOut[i][1] * (BAND - 0.012)]), crown = Math.max(...edge.map(p => p[1])), top = edge.findIndex(p => p[1] === crown);
+export const BAND = 0.112; const edge = arch.map(([z, y], i) => [z + archOut[i][0] * (BAND - 0.004), y + archOut[i][1] * (BAND - 0.004)]), crown = Math.max(...edge.map(p => p[1])), top = edge.findIndex(p => p[1] === crown);
 export const CROWN = crown, TOP_Z = edge[top][0], bandFront = table(edge.slice(0, top + 1).map(([z, y]) => [y, z]).sort((a, b) => a[0] - b[0])), bandRear = table(edge.slice(top).map(([z, y]) => [y, z]).sort((a, b) => a[0] - b[0]));
 /** Distance to the arch */
 export const archGap = (z, y) => { let b = 1e9; for (let i = 1; i < arch.length; i++) { const [az, ay] = arch[i - 1], ez = arch[i][0] - az, ey = arch[i][1] - ay, t = clamp(((z - az) * ez + (y - ay) * ey) / (ez * ez + ey * ey)); b = Math.min(b, Math.hypot(z - az - ez * t, y - ay - ey * t)); } return b; };
@@ -35,8 +35,8 @@ export const groove = y => -0.0045 * (y > 1.163 ? ss(1.1705, 1.168, y) : 1 - ss(
 /** Half width of the outer skin of the bed. plain: without the pressed lines */
 export function bedSkin(z, y, plain = false) {
   const base = z < 1.35 ? lerp(FRONT(y), MIDDLE(y), ss(0.4, 1.35, z)) : lerp(MIDDLE(y), REAR(y), Math.pow(clamp((z - 1.95) / 0.85), 1.25)); if (plain) return base;
-  const d = z > 1.15 && z < 2.42 && y < 1 ? archGap(z, y) : 1; // the flare: a broad band standing out from the skin, in which the channel dies
-  return base + groove(y) + channel(y) * ss(0.030, 0.078, d) + 0.0135 * ss(0.088, 0.048, d) - 0.003 * ss(0.016, 0, d);
+  const d = z > 1.15 && z < 2.42 && y < 1 ? archGap(z, y) : 1; // the flare: a broad band standing out from the skin; the channel dies before it
+  return base + groove(y) + channel(y) * ss(0.100, 0.140, d) + 0.0135 * ss(0.088, 0.048, d) - 0.003 * ss(0.016, 0, d);
 }
 const bends = (y, plain) => { const zr = rearZ(y), X = bedSkin(Math.min(zr - 0.05, 2.90), y, plain), r = Math.min(0.076, (X - INNER - 0.004) * 0.82); return [zr, X, r]; };
 /** Where the rear corner starts and stops to bend, metres from the gap, and the z at which the side begins */
@@ -48,4 +48,4 @@ export function corner(m, y, off = 0, plain = false) {
   const z = zr - r - (m - bend); return [bedSkin(z, y, plain) + off, y, z];
 }
 /** Heights of the rows of the skin: close together at the pressed lines */
-export const ROWS = [0.444, 0.462, 0.48, 0.505, 0.53, 0.555, 0.58, 0.605, 0.63, 0.645, 0.650, 0.653, 0.656, 0.659, 0.664, 0.674, 0.688, 0.700, 0.711, 0.722, 0.735, 0.76, 0.785, 0.81, 0.835, 0.86, 0.88, 0.90, 0.915, 0.927, 0.935, 0.940, CROWN, 0.948, 0.965, 0.99, 1.02, 1.05, 1.075, 1.10, 1.12, 1.135, 1.142, 1.150, 1.157, 1.163, 1.1665, 1.1678, 1.1692, 1.171, 1.176, 1.186, 1.198, 1.211].sort((a, b) => a - b);
+export const ROWS = [0.444, 0.462, 0.48, 0.505, 0.53, 0.555, 0.58, 0.605, 0.63, 0.645, 0.650, 0.653, 0.656, 0.659, 0.664, 0.674, 0.688, 0.700, 0.711, 0.722, 0.735, 0.76, 0.785, 0.81, 0.835, 0.86, 0.88, 0.90, 0.915, 0.927, 0.935, 0.940, ...[0.0002, 0.0009, 0.002, 0.004].map(d => CROWN - d), CROWN, 0.948, 0.965, 0.99, 1.02, 1.05, 1.075, 1.10, 1.12, 1.135, 1.142, 1.150, 1.157, 1.163, 1.1665, 1.1678, 1.1692, 1.171, 1.176, 1.186, 1.198, 1.211].sort((a, b) => a - b);

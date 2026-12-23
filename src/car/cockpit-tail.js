@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { AXLES, RAKE, WHEELS } from '../core/dims.js';
 import { cabBackZ } from '../core/body-lines.js';
 import { Builder, geoFrom, grid, facing, roundRect, plate, roundBox, tube, sweep, curve, lathe, at, lerp, clamp, ss } from './cockpit-geo.js';
-import { createWorldMaterial } from '../core/material.js';
 import { createBodyMaterial } from './cockpit-mat.js';
 import { buildBed } from './cockpit-bed.js';
 import { PAL } from './cockpit-palette.js';
@@ -198,8 +197,7 @@ function buildBrake(D, front, s) {
 }
 
 // ------------------------------------------------------------------------------------------- materials
-let look = {};   // what the paint mirrors: { ambient, uniforms } for createBodyMaterial, from whoever draws the cab
-const outside = o => { const m = createBodyMaterial({ cabin: false, ...o, ambient: look.ambient, uniforms: { ...look.uniforms, ...o.uniforms } }); m.name = 'truck-tail'; return m; };
+const outside = o => createBodyMaterial({ cabin: false, ...o });
 /** The light worked out for the inside of the bed does not apply out here: put back what it took */
 const OPEN = 'if (inBed > 0.5) { gBed = 0.0; gSun = 1.0; s.ao = 1.0; if (paint > 0.5) { float nv2 = max(abs(dot(s.normal, V)), 1e-3); gCoat = min(coatMirror(nv2, s.roughness, uWetBody)/max(envBRDF(vec3(0.04), s.roughness, nv2).x, 1e-4), 1.0); } }';
 
@@ -267,16 +265,9 @@ const WHEEL = /* glsl */`{ float c = cos(uSpin), q = sin(uSpin), kind = floor(vM
   s.ao *= mix(1.0, 0.30, smoothstep(0.50, 0.74, vT.y)*smoothstep(0.98, 0.86, abs(vT.x)))*mix(1.0, 0.35, smoothstep(0.80, 0.62, abs(vT.x)))*mix(0.35, 1.0, smoothstep(-0.05, 0.10, vT.y + vT.z*0.026));  /* the body over it, the dark side, the road under it */
 }`;
 
-/** Shade the truck keeps the sky off the road with: it only takes from the sky's share of the light. Lies on the road, multiplies what is drawn there */
-const contact = () => createWorldMaterial({ name: 'truck-contact', fog: false, unlit: true, transparent: true, blending: THREE.CustomBlending, vertexPars: 'varying vec2 vR;', vertexLocal: 'vR = pos.xz;', fragmentPars: 'varying vec2 vR;', surface: /* glsl */`
-  vec2 e = abs(vR - vec2(0.0, 0.33)) - vec2(0.80, 2.45); float d = length(max(e, 0.0)) + min(max(e.x, e.y), 0.0), a = 0.10 + 0.90*smoothstep(-0.55, 0.62, d); a = mix(a, 1.0, smoothstep(0.55, 0.95, d));
-  for (int i = 0; i < 4; i++) { vec2 q = vR - vec2(i % 2 == 0 ? ${vec(-WHEELS.trackF)} : ${vec(WHEELS.trackF)}, i < 2 ? ${vec(AXLES.front)} : ${vec(AXLES.rear)}), b = max(abs(q) - vec2(0.105, 0.115), 0.0); a *= 1.0 - 0.80*exp(-dot(b, b)*170.0) - 0.15*exp(-dot(b, b)*22.0); }
-  vec3 up = vec3(0.0, 1.0, 0.0), sky = ambient(up); float sun = dot(uKeyColor, vec3(0.33))*max(uKeyDir.y, 0.0)/PI; if (sun > 0.0) sun *= cloudShadow(P)*shadowMaps(P, up); float part = lum(sky)/max(lum(sky) + sun, 1e-6); s.emissive = vec3(1.0 - (1.0 - a)*part);` });
-
 // ------------------------------------------------------------------------------------------- put together
-/** → { group, update(dt) }: the group is in truck space, for the scene in which the cab is drawn. It has the bed in it, inside and out */
-export function createTail(ctx, mirrored = {}) {
-  look = mirrored;
+/** → { group, update(dt) }: the group is in truck space, for the scene in which the cab is drawn. It has the bed in it, inside and out. What paint and lamps mirror comes from cockpit-shell-mat.js (dress), and so does the shade on the road */
+export function createTail(ctx) {
   const { car } = ctx, P = tailPrints(ctx.renderer), lamps = { uTail: { value: new THREE.Vector4() }, uStop: { value: 0 }, tPlate: { value: P.licence } }, uSpin = { value: 0 };
   const skinMat = outside({ uniforms: { tDecal: { value: P.decals } }, fragmentPars: 'uniform sampler2D tDecal;', surface: SKIN }), lensMat = outside({ uniforms: lamps, fragmentPars: 'uniform vec4 uTail; uniform float uStop; uniform sampler2D tPlate;', surface: LENS }), underMat = outside({ surface: UNDER });
   const wheelMat = (uSpin, flat) => outside({ uniforms: { uSpin, uFlat: { value: flat }, tMould: { value: P.mould } }, vertexPars: 'uniform float uSpin, uFlat;', vertexLocal: TURN, fragmentPars: 'uniform float uSpin; uniform sampler2D tMould;', surface: WHEEL });
@@ -294,7 +285,6 @@ export function createTail(ctx, mirrored = {}) {
   const wheels = [0, 1, 2, 3].map(i => { // FL FR RL RR, like car.suspension
     const s = i % 2 ? 1 : -1, front = i < 2, hub = new THREE.Group(), b = new Builder(); hub.position.set(s * (front ? WHEELS.trackF : WHEELS.trackR), WHEELS.hubY, front ? AXLES.front : AXLES.rear); road.add(hub); mesh(geo[i % 2], rolling, hub); buildBrake(b, front, s); mesh(b, underMat, hub); return hub;
   });
-  { const m = contact(); m.blendSrc = THREE.DstColorFactor; m.blendDst = THREE.ZeroFactor; const g = mesh(grid(2, 6, (u, v) => [lerp(-1.9, 1.9, u), 0.006, lerp(-3.3, 4.0, v)]), m, road); if (g.geometry.attributes.normal.array[1] < 0) m.side = THREE.BackSide; }
   const axle = new THREE.Group(); axle.position.set(0, WHEELS.hubY, AXLES.rear); road.add(axle); { const b = new Builder(); buildAxle(b); mesh(b, underMat, axle); }
   { const spare = mesh(geo[1], wheelMat({ value: 0.4 }, 9)); spare.position.set(0, 0.416, 2.413); spare.rotation.z = -Math.PI / 2; }
 

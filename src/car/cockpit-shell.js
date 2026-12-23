@@ -9,6 +9,7 @@ import { fit, even, inside, near, roundCut, leave, gradient, skin, lines } from 
 import { buildHood } from './cockpit-hood.js';
 import { buildFace } from './cockpit-face.js';
 import { createShellMaterials } from './cockpit-shell-mat.js';
+import { PANES, paneGeometry } from './glass-geometry.js';
 import { PAL } from './cockpit-palette.js';
 
 // ---------------------------------------------------------------- lines of the body
@@ -24,6 +25,7 @@ const channel = y => (y > 0.64 && y < 0.72 ? 0.0105 * ss(0.717, 0.694, y) * ss(0
 const groove = h => (h > -0.004 && h < 0.06 ? 0.0030 * ss(-0.0015, 0.0035, h) * (1 - ss(0.006, 0.055, h)) : 0);
 /** Half width of the flank at height y below the belt, b = the belt there */
 function flank(y, b) { const v = y > 0.80 ? 0.80 + (y - 0.80) * (NECK - 0.80) / (b - 0.80) : y, k = ss(0.655, 0.715, y); return (k < 1 ? sill(y) * (1 - k) : 0) + (k > 0 ? low(v) * k : 0) - channel(y); }
+export const flankAt = (y, z) => flank(y, belt(z)) + planX(z);
 const above = z => { const b = belt(z); return y => { const h = y - b, s = high(b) - low(NECK); return high(y) - s * (1 - ss(0, 0.15, h)) - groove(h); }; };
 const sideX = (y, z) => { const b = belt(z), h = y - b; if (h < -0.004) return flank(y, b) + planX(z); const o = above(z)(y); if (h > 0.004) return o + planX(z); const f = flank(y, b), k = ss(-0.004, 0.004, h); return lerp(f, o, k) + planX(z); };
 
@@ -95,8 +97,8 @@ function handle(X) {
 function sills(X) {
   X.both(facing(grid(1, 3, (u, v, i, j) => [[0.826, 0.79, 0.74, 0.70][j], [0.389, 0.384, 0.400, 0.440][j], lerp(-1.062, 0.352, u)]), [0.8, -5, 0]), PAL.under);
   X.add(facing(grid(1, 1, (u, v) => [lerp(-0.71, 0.71, u), 0.440, lerp(-1.10, 0.36, v)]), [0, -5, 0]), PAL.under);
-  X.both(roundBox(0.070, 0.150, 2.62, 0.010, { n: 1, seg: 2, deform: p => [p[0], p[1] + 0.10 * ss(-0.35, -0.75, p[2]) * 0.35, p[2]] }), PAL.under, at(0.405, 0.355, -0.925)); // frame rail
-  X.add(roundBox(0.74, 0.07, 0.10, 0.01, { n: 1, seg: 2 }), PAL.under, at(0, 0.33, -0.35)); X.add(roundBox(0.34, 0.24, 0.80, 0.08, { n: 1, seg: 2 }), PAL.under, at(0, 0.37, -0.95)); // crossmember, gearbox
+  X.both(roundBox(0.070, 0.150, 2.62, 0.010, { n: 1, seg: 2, deform: p => [p[0], p[1], p[2]] }), PAL.under, at(0.405, 0.400, -0.925)); // frame rail
+  X.add(roundBox(0.74, 0.07, 0.10, 0.01, { n: 1, seg: 2 }), PAL.under, at(0, 0.36, -0.35)); X.add(roundBox(0.34, 0.24, 0.80, 0.08, { n: 1, seg: 2 }), PAL.under, at(0, 0.40, -0.95)); // crossmember, gearbox
 }
 
 // ---------------------------------------------------------------- fender
@@ -150,5 +152,6 @@ export function createShell(ctx) {
   for (const p of all.parts) (p[1] === PAL.paint || p[1] === PAL.paintTop ? painted : body).parts.push(p);
   for (const [b, m] of [[painted, M.paint], [body, M.body]]) { const o = new THREE.Mesh(b.build(), m); o.frustumCulled = false; group.add(o); }
   for (const [g, name] of lamps) { const o = new THREE.Mesh(g, M[name]); o.frustumCulled = false; group.add(o); }
+  for (const p of [{ point: windshieldPoint }, ...PANES]) { const o = new THREE.Mesh(paneGeometry(p.point, 24, 14, p.span), M.glass); o.frustumCulled = false; o.renderOrder = 22; group.add(o); } // what the glass mirrors on its outer side
   return { group, dress: M.dress, update: M.update };
 }

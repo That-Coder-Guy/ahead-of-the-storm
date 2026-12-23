@@ -31,7 +31,7 @@ export const PAL = {
   paintTop: { c: [0.342, 0.048, 0.045], r: 0.50, l: S, s: 0, d: 0.8 },            // hood and roof, which the sun has bleached
   chalk: { c: [0.491, 0.138, 0.138], r: 0.70, l: S, s: 0, d: 0.8 },               // patches on those two, blended in by the shader
   bed: { c: [0.220, 0.008, 0.009], r: 0.35, l: 5, s: 0, d: 0.9 },                 // the same red inside the bed, scuffed; its floor is rougher (shader)
-  grille: { c: [0.054, 0.065, 0.080], r: 0.55, l: P, s: 0.6, d: 0.6 },            // grille and lamp surrounds, one dull blue-gray moulding
+  grille: { c: [0.086, 0.093, 0.104], r: 0.50, l: P, s: 0.6, d: 0.6 },            // grille and lamp surrounds, one dull blue-gray moulding; three trucks in sunlight are lighter than the one in shade first measured
   grilleEdge: { c: [0.120, 0.130, 0.145], r: 0.38, l: P, s: 0.3, d: 0.3 },        // the thin bars in it, worn bright
   radiator: { c: [0.020, 0.021, 0.022], r: 0.60, l: P, s: 0, d: 0.5 },
   lampRing: { c: [0.300, 0.300, 0.300], r: 0.35, m: 1, l: S, s: 0, d: 0.3 },

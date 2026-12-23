@@ -4,7 +4,7 @@ import { HOOD_LIP } from '../core/body-lines.js';
 import { HEADLAMPS } from '../core/dims.js';
 import { Builder, grid, facing, fillet, roundRect, plate, roundBox, lathe, loft, at, lerp, clamp, ss, warp } from './cockpit-geo.js';
 import { fit, even, inside, skin, lines } from './cockpit-skin.js';
-import { bowtie } from './cockpit-shell.js';
+import { bowtie, flankAt } from './cockpit-shell.js';
 import { PAL } from './cockpit-palette.js';
 
 const FACE = -2.366, XA = 0.790, RC = 0.112;              // foremost line of the moulding; where its corner begins; radius of that
@@ -15,15 +15,17 @@ function planAt(u) {
   if (u < XA) { const x = Math.max(u, 0), k = (vee(x + 1e-3) - vee(Math.max(x - 1e-3, 0))) / (x > 1e-3 ? 2e-3 : x + 1e-3), l = Math.hypot(1, k); return [u, FACE + vee(x) + Math.min(u, 0) * 0, k / l, -1 / l]; }
   const t = T0 + (u - XA) / RC; return [XA + RC * (Math.sin(t) - Math.sin(T0)), FACE + vee(XA) + RC * (Math.cos(T0) - Math.cos(t)), Math.sin(t), -Math.cos(t)];
 }
-const uAt = x => (x < XA ? x : XA + RC * (Math.asin(Math.min(1, Math.sin(T0) + (x - XA) / RC)) - T0)), END = XA + RC * (1.52 - T0);
+const uAt = x => (x < XA ? x : XA + RC * (Math.asin(Math.min(1, Math.sin(T0) + (x - XA) / RC)) - T0)), END = XA + RC * (1.52 - T0), EDGE_X = XA + RC * (Math.sin(1.52) - Math.sin(T0));
 const bar = (y, c, h) => { const t = clamp(1 - Math.abs(y - c) / h); return Math.sqrt(t * (2 - t)); };
 /** How far the moulding stands out. The bars of the grille are bulged and run out into the flat posts beside the lamps; below them a skirt steps back */
 function relief(u, y) {
   const k = 1 - ss(0.500, 0.565, u), b = 0.009 * Math.max(bar(y, 0.8545, 0.036), bar(y, 0.695, 0.024)) * k + 0.007 * bar(y, 1.005, 0.030);
   return bow(y) + b - 0.018 * ss(0.679, 0.669, y);
 }
-const face = (u, y, out = 0) => { const [x, z, nx, nz] = planAt(u), d = relief(u, y) + out; return [x + nx * d, y, z + nz * d]; };
-const flat = (u, y, out) => { const [x, z, nx, nz] = planAt(u), d = bow(y) + out; return [x + nx * d, y, z + nz * d]; }; // the same without the bars
+/** Its ends follow the barrel of the fender behind them */
+const swell = (u, y) => (u < XA ? 0 : (flankAt(clamp(y, 0.70, 1.0), -2.108) - 0.0025 - EDGE_X) * ss(XA + 0.01, END, u));
+const face = (u, y, out = 0) => { const [x, z, nx, nz] = planAt(u), d = relief(u, y) * (1 - ss(XA, END, u)) + out; return [x + nx * d + swell(u, y), y, z + nz * d]; };
+const flat = (u, y, out) => { const [x, z, nx, nz] = planAt(u), d = bow(y) * (1 - ss(XA, END, u)) + out; return [x + nx * d + swell(u, y), y, z + nz * d]; }; // the same without the bars
 
 const ROWS = [[0.717, 0.820], [0.889, 0.984]], GRILLE = 0.530;
 const rect = (x0, x1, y0, y1, r) => fillet([[x0, y0, r], [x1, y0, r], [x1, y1, r], [x0, y1, r]], { seg: 6 });
@@ -54,6 +56,9 @@ export function buildFace(X, lamps) {
   for (let i = 0; i < 17; i++) X.both(facing(grid(2, 2, (u, v, a, j) => { const p = flat(lerp(0, 0.45, u), 0.9, -0.085 - [0.004, 0, 0.004][j]); return [p[0], 0.70 + i * 0.0175 + lerp(-0.0035, 0.0035, v), p[2]]; }), [0, 0.9, -9]), PAL.radiator);
   X.both(facing(grid(10, 1, (u, v) => { const p = flat(lerp(0, uAt(0.80), u), 1.01, -0.030 - 0.30 * v); return [p[0] * (1 - 0.02 * v), 1.0125, p[2]]; }), [0, 9, -3]), PAL.gap); // closes the gap under the hood's lip
   X.both(facing(grid(10, 1, (u, v) => flat(lerp(0.54, END - 0.01, u), lerp(0.62, 1.012, v), -0.075)), [0, 0.9, -9]), PAL.gap);
+  // below the skirt a shelf runs forward to the bumper, with two soft steps
+  const shelf = even([[0.645, -0.034], [0.634, -0.028], [0.631, -0.018], [0.633, 0.004], [0.638, 0.010], [0.639, 0.028], [0.643, 0.033], [0.644, 0.060]], 0.006, 2);
+  X.both(facing(grid(40, shelf.length - 1, (u, v, i, j) => flat(lerp(0, END - 0.004, u), shelf[j][0], shelf[j][1] * (1 - 0.6 * ss(XA, END, u * END)))), [0, 9, -6]), PAL.grille);
   emblem(X); lampSide(X, lamps); bumper(X);
 }
 
@@ -93,7 +98,7 @@ function lampSide(X, lamps) {
 const RUN = (() => { const z = fit([[0, -2.448, 9], [0.271, -2.416], [0.539, -2.364], [0.713, -2.319], [0.816, -2.289]], 3), l = Array.from({ length: 80 }, (_, i) => [i * 0.01, z(i * 0.01)]); return even([...l, [0.816, -2.288], [0.877, -2.254], [0.909, -2.206], [0.924, -2.140], [0.937, -2.018]], 0.0125, 14); })();
 const along = i => { const k = Math.min(RUN.length - 2, Math.max(0, Math.floor(i))), t = i - k, a = RUN[k], b = RUN[k + 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]); return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), -(b[1] - a[1]) / l * -1, (b[0] - a[0]) / l * -1]; };
 /** Its section, from the lower edge over the face to the flange on top: [height, how far it stands out], measured */
-const SECTION = even([[0.444, -0.075], [0.443, -0.055], [0.445, -0.035], [0.454, -0.017], [0.467, -0.008], [0.487, -0.002], [0.550, 0], [0.594, -0.0005], [0.620, -0.005], [0.640, -0.014], [0.654, -0.027], [0.661, -0.045], [0.664, -0.066], [0.664, -0.090]], 0.0058, 5);
+const SECTION = even([[0.444, -0.075], [0.443, -0.055], [0.445, -0.035], [0.454, -0.017], [0.467, -0.008], [0.487, -0.002], [0.550, 0], [0.594, -0.0005], [0.620, -0.005], [0.638, -0.0125], [0.650, -0.022], [0.6565, -0.034], [0.6585, -0.046], [0.6585, -0.056]], 0.0058, 5);
 function bumper(X) {
   const sec = j => { const k = Math.min(SECTION.length - 2, Math.max(0, Math.floor(j))), t = j - k; return [lerp(SECTION[k][0], SECTION[k + 1][0], t), lerp(SECTION[k][1], SECTION[k + 1][1], t)]; };
   const at_ = (a, b) => { const [y, o] = sec(b / 0.0058), [x, z, nx, nz] = along(a / 0.0125), d = o * (1 - 0.45 * ss(-2.20, -2.03, z)); return [x + nx * d, y, z + nz * d]; }, us = Array.from({ length: RUN.length }, (_, i) => i * 0.0125), vs = Array.from({ length: SECTION.length }, (_, i) => i * 0.0058);

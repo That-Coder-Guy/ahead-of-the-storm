@@ -6,13 +6,13 @@ import { createWorldMaterial } from '../core/material.js';
 import { createBodyMaterial, BODY_AMBIENT, C } from './cockpit-mat.js';
 import { beforeCockpit } from './cockpit-view.js';
 
-const SIZE = 256;
+const SIZE = 512;
 const AROUND = /* glsl */`
 uniform samplerCube tAround; uniform vec3 uAround;               /* the cube and the point it was taken from */
 /* what a mirror at P sees along R. The road is a plane, so its picture is moved to fit the place; the sky is far away. Rough surfaces see a blur of nine looks */
 vec3 around(vec3 P, vec3 R, float rough){
   vec3 d = R; float down = -R.y, h = max(P.y - uCarPos.y, 0.02); if (down > 0.004) { float t = min(h/down, 80.0); d = P + R*t - uAround; d = mix(normalize(d), R, smoothstep(40.0, 80.0, t)); }
-  float a = rough*rough, lod = log2(max(${SIZE.toFixed(1)}*a*0.75, 1.0)); if (a < 0.004) return textureLod(tAround, d, 0.0).rgb;
+  float a = rough*rough, lod = log2(max(${SIZE.toFixed(1)}*a*0.75, 1.0)); if (a < 0.004) { vec3 w = fwidth(R); return textureLod(tAround, d, clamp(log2(max(max(w.x, w.y), w.z)*${SIZE.toFixed(1)}*0.35 + 1e-4), 0.0, 6.0)).rgb; }
   d = normalize(d); vec3 t1 = normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), t2 = cross(d, t1), c = textureLod(tAround, d, lod).rgb*0.2; float r = a*1.1;
   for (int i = 0; i < 8; i++) { float g = float(i)*0.7854 + 0.3, q = (i & 1) == 0 ? r : r*0.55; c += textureLod(tAround, d + t1*(cos(g)*q) + t2*(sin(g)*q), lod).rgb*0.1; } return c; }
 `;
@@ -66,13 +66,20 @@ export function createShellMaterials(ctx) {
     float sh = dot(n, uKeyDir) > 0.0 ? cloudShadow(P)*shadowMaps(P, n) : 0.0; if (sh > 0.0) { float a2 = 0.09; vec3 h = normalize(V + uKeyDir); s.emissive += uKeyColor*sh*(0.05*D_GGX(sat(dot(gn, h)), 0.02) + 0.10*D_GGX(sat(dot(normalize(T*normalize(vec3(-bend.xy*0.9, -1.0))), h)), 0.10))*sat(dot(n, uKeyDir))*0.25; }`);
   // park lamp and side marker: coloured plastic with ribs on its inside over a pale housing
   const lens = lamp('lens', /* glsl */`
-    float park = step(0.3, vCol.g), pitch = mix(0.0085, 0.0062, park), w = fwidth(vUv.x/pitch), x = fract(vUv.x/pitch) - 0.5, far = 1.0 - smoothstep(0.3, 0.9, w); vec3 n = normalize(vNor), side_ = normalize(cross(vec3(0.0, 1.0, 0.0), n));
-    vec3 inner = normalize(n + side_*x*mix(0.35, 1.1, park)*far); float NoV = max(dot(n, V), 0.02), F = 0.04 + 0.96*pow(1.0 - NoV, 5.0), rib = mix(1.0, mix(0.72, 1.12, smoothstep(0.5, 0.1, abs(x))), far);
+    float park = step(0.3, vCol.g), pitch = mix(0.0085, 0.0062, park), ribs = mix(0.35, 1.0, park), w = fwidth(vUv.x/pitch), x = fract(vUv.x/pitch) - 0.5, far = 1.0 - smoothstep(0.3, 0.9, w); vec3 n = normalize(vNor), side_ = normalize(cross(vec3(0.0, 1.0, 0.0), n));
+    vec3 inner = normalize(n + side_*x*mix(0.35, 1.1, park)*far); float NoV = max(dot(n, V), 0.02), F = 0.04 + 0.96*pow(1.0 - NoV, 5.0), rib = mix(1.0, mix(0.72, 1.12, smoothstep(0.5, 0.1, abs(x))), far*ribs);
     float sun = dot(n, uKeyDir) > 0.0 ? cloudShadow(P)*shadowMaps(P, n)*max(dot(inner, uKeyDir), 0.0) : 0.0;
     vec3 body = vCol.rgb*rib*mix(0.75, 0.62, park)*(ambient(n)*0.8 + uKeyColor*sun/PI) + vCol.rgb*around(P, reflect(-V, inner), 0.25)*0.18;
     vec2 c = vUv - (park > 0.5 ? vec2(0.70, 0.758) : vec2(0.845, 0.89)); vec3 glow = vCol.rgb*mix(vec3(1.0, 0.8, 0.6), vec3(1.0, 0.62, 0.30), park)*min(uHeadlight, 1.0)*(0.10 + 0.9*exp(-dot(c, c)*mix(700.0, 260.0, park)))*mix(1.6, 2.6, park)*rib;
     s.normal = n; s.emissive = (body + glow)*(1.0 - F) + around(P, reflect(-V, n), 0.10)*F; if (sun > 0.0) s.emissive += uKeyColor*sun*0.04*D_GGX(sat(dot(n, normalize(V + uKeyDir))), 0.03);`);
-  return { paint, body, beam, lens, update() {},
+  // the outer side of the panes: the sky and the plain in them, stronger the flatter one looks, over greenish tinted glass. The panes of glass.js are made to be looked through from inside
+  const glass = createWorldMaterial({
+    name: 'glass-outside', cabin: true, fog: false, unlit: true, transparent: true, uniforms: { ...C, ...own }, ambient: BODY_AMBIENT.replace(/vec3 ambientSpecular[^\n]*\n/, AROUND + 'vec3 ambientSpecular(vec3 P, vec3 R, float rough){ return around(P, R, rough); }\n'),
+    surface: /* glsl */`vec3 n = normalize(vNor); float c = dot(n, V); if (c <= 0.0) discard; float F = 0.04 + 0.96*pow(1.0 - c, 5.0), f2 = 2.0*F/(1.0 + F), veil = 0.10;   /* both faces of the pane mirror; a trace of dust */
+      float sun = dot(n, uKeyDir) > 0.0 ? cloudShadow(P)*shadowMaps(P, n) : 0.0; s.normal = n; alpha = f2 + (1.0 - f2)*0.30;
+      s.emissive = (around(P, reflect(-V, n), 0.05)*f2 + (ambient(n) + uKeyColor*sun*max(dot(n, uKeyDir), 0.0)/PI)*vec3(0.012, 0.015, 0.014) + uKeyColor*sun*F*D_GGX(sat(dot(n, normalize(V + uKeyDir))), 0.012)*0.25)/alpha;`,
+  }); glass.depthWrite = false;
+  return { paint, body, beam, lens, glass, update() {},
     /** Gives parts made elsewhere for the outside picture (bed, tail, mirrors) the same reflections */
     dress(o) { o.traverse(m => { if (m.isMesh && m.material?.name === 'truck-body' && !m.material.transparent) m.material = 'PAINT_ONLY' in m.material.defines ? paint : body; }); return o; } };
 }

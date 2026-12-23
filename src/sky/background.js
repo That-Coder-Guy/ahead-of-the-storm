@@ -61,13 +61,13 @@ vec3 bow(float x, float red, float violet){
 }
 void main(){
   vec3 d = normalize(vDir); vec3 up = vec3(d.x, max(d.y, 0.0015), d.z); vec3 c; float T; float rainLit = 0.0;
-  if (uMirror > 0.5) { vec4 e = textureLod(tDome, dirToUV(normalize(up)), 0.0); T = e.a; vec3 fl = flashIrradiance(uCamPos, d); c = e.rgb + fl/(1.0 + 4.0*uNight*fl.b)*0.07*(1.0 - T); }   /* the dome leaves lightning out */
+  if (uMirror > 0.5) { vec4 e = textureLod(tDome, dirToUV(normalize(up)), 0.0); T = e.a; vec3 fl = flashIrradiance(uCamPos, d); c = e.rgb + fl*0.07*(1.0 - T); }   /* the dome leaves lightning out */
   else {
     vec2 uv = gl_FragCoord.xy/uRes; vec4 cl = textureLod(tClouds, uv, 0.0); T = cl.a;
     c = cl.rgb;
     if (T > 0.0) { vec3 back = clearSky(normalize(up)); if (uNight > 0.01) back += milkyWay(d)*uNight*smoothstep(0.02, 0.35, d.y); c += back*T; }     /* thick cloud ends at exactly 0 */
     /* a dark-adapted eye saturates: roll the glow off at night, so the lit cloud keeps its shape instead of burning out */
-    float fl = dot(textureLod(tFlashes, uv, 0.0), uFlashI); c += fl*(1.0 - 0.45*uNight)/(1.0 + 26.0*uNight*fl)*vec3(0.74, 0.84, 1.0);
+    float fl = dot(textureLod(tFlashes, uv, 0.0), uFlashI); c += fl*uFlashEye.z/(1.0 + uFlashEye.w*fl)*vec3(0.74, 0.84, 1.0);
     rainLit = textureLod(tAuxLow, uv, 0.0).g;
   }
   if (d.y > -0.004) {

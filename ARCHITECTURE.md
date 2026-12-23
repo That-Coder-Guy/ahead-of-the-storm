@@ -28,6 +28,8 @@ atmosphere LUT → `sky.render()` (clouds, dome, cloud-shadow map) → irradianc
 
 ## Materials
 `createWorldMaterial(options)` in `src/core/material.js` (read it: ~100 lines). You write small GLSL hooks that fill a `Surface`; light, shadows, cloud shadow, wetness-friendly speculars, lightning, headlights, haze and rain fog are applied for you. `src/core/glsl.js` holds the shared functions (read it too): `stormS, stormRain, stormWet, stormWind, ambient, domeRadiance, dirToUV, flashIrradiance, headlightAt, applyFog, cloudShadow, hash12, …`. `src/core/uniforms.js` documents every shared uniform `U` and `tNoise` (256² tiling: r fbm, g gradient noise, b worley, a white). For own ShaderMaterials spread `{...U, mine}` and include `SKY_LIB` or `WORLD_LIB`.
+
+**Lightning and the dark-adapted eye.** The exposure opens up a thousandfold from noon to a moonless night, so a flash of fixed strength would white out the night. `uFlashEye` (set in `src/core/atmosphere.js` from the sun and moon) holds gain and roll-off for what lightning lights (x, y) and for the glow in the clouds (z, w); it is (1, 0, 1, 0) by day. Always go through `flashSeen`/`flashIrradiance`/`flashInCab` in GLSL. It must follow the light, not the clock: with fast time the sun sets in seconds.
 - Albedos are linear and physically plausible (dry asphalt 0.07–0.12, wet ×0.5, green grass ≈ (0.05,0.09,0.02), dry grass ≈ (0.22,0.17,0.08), white paint 0.65, nothing above 0.85).
 - Radiometric scale: noon sun irradiance ≈ 17, day sky radiance ≈ 1, under a storm ≈ 0.05–0.2, moonlight 0.02.
 

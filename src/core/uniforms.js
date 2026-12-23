@@ -87,6 +87,7 @@ export const U = {
   uStorm: u(V4(-20000, 0, 1, 0)),    // x: render-space z of the gust front, y: x-offset for noise, z: strength 0..1, w: slow evolution time
   uWind: u(V4(0, 0, 0, 0)),          // xy: wind at the car (x,z m/s), z: gustiness 0..1, w: accumulated wind phase (m)
   uFlashPos: u([V3(), V3(), V3(), V3()]), // render space
+  uFlashEye: u(V4(1, 0, 1, 0)),          // lightning for an eye used to the dark: gain and roll-off of what it lights, gain and roll-off of the glow in the clouds (atmosphere.js)
   uFlashI: u(V4()),                  // intensity of each flash channel now, 0 when dark
   // ---- the truck
   uCarPos: u(V3()),                  // render space, ground point under the truck centre

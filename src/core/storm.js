@@ -98,7 +98,7 @@ export function createStorm(ctx) {
   };
 
   /** One soft swell of light per event instead of its strokes. */
-  const softLevel = ev => 0.05 * ev.energy * ss(0, 0.35, ev.t) * (1 - ss(0.5, 1.3, ev.t)) * (1 - 0.6 * U.uNight.value);
+  const softLevel = ev => 0.05 * ev.energy * ss(0, 0.35, ev.t) * (1 - ss(0.5, 1.3, ev.t));
 
   let cues = [];
   /** A drive begins: strikes that make sure the first minutes have something to look at. */

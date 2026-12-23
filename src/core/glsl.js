@@ -8,7 +8,7 @@ uniform float uTime; uniform vec3 uCamPos; uniform vec4 uOrigin; uniform vec2 uR
 uniform vec3 uSunDir, uMoonDir, uKeyDir, uKeyColor; uniform float uNight;
 uniform sampler2D tDome, tIrr, tSkyView, tCloudShadow, tNoise;
 uniform vec4 uCloudShadowRect; uniform vec3 uHaze;
-uniform vec4 uStorm, uWind; uniform vec3 uFlashPos[4]; uniform vec4 uFlashI;
+uniform vec4 uStorm, uWind; uniform vec3 uFlashPos[4]; uniform vec4 uFlashI, uFlashEye;
 uniform vec3 uCarPos, uCarFwd, uHeadPos[2], uHeadDir; uniform float uHeadlight, uCabinLight;
 `;
 
@@ -60,6 +60,7 @@ vec2 stormWind(vec2 p){            /* mean wind (x,z) m/s near the ground */
 
 /* ---- light helpers ---- */
 /* Lightning. Mostly directional: a close bolt is one hard source, the rest is what the cloud and the ground throw back. */
+vec3 flashSeen(float e){ e *= 5.0*uFlashEye.x; return e/(1.0 + uFlashEye.y*e)*vec3(0.74, 0.84, 1.0); }   /* the exposure follows the dark; without this a far strike would turn dusk into noon */
 vec3 flashIrradiance(vec3 P, vec3 N){
   if (uFlashI.x + uFlashI.y + uFlashI.z + uFlashI.w <= 0.0) return vec3(0.0);
   float e = 0.0;
@@ -69,8 +70,7 @@ vec3 flashIrradiance(vec3 P, vec3 N){
     vec3 d = uFlashPos[i] - P; float r2 = dot(d, d);
     e += I*(0.17 + 0.83*max(dot(N, d)*inversesqrt(r2), 0.0))/(1.0 + r2/6.0e6);
   }
-  e *= 5.0*mix(1.0, 0.30, uNight);           /* night exposure is ~20x more sensitive: keep strikes from whiting out */
-  return e*vec3(0.74, 0.84, 1.0);
+  return flashSeen(e);
 }
 float cloudShadow(vec3 P){
   /* project along the key light to the ground plane the map was built on (y = 0) */
@@ -108,7 +108,7 @@ float precipTau(vec3 a, vec3 b){   /* optical depth of rain between two points n
 vec3 hazeColor(vec3 dir){ return domeRadiance(normalize(vec3(dir.x, max(dir.y, 0.018), dir.z)), 3.0); }
 vec3 fogged(vec3 col, vec3 P, float tau){   /* tau: optical depth of the rain */
   vec3 d = P - uCamPos; float L = length(d); vec3 dir = d/max(L, 1e-3);
-  vec3 fl = flashIrradiance(P, vec3(0.,1.,0.)); fl /= 1.0 + 4.0*uNight*fl.b;
+  vec3 fl = flashIrradiance(P, vec3(0.,1.,0.));
   vec3 T = exp(-uHaze*L);
   col = col*T + (hazeColor(dir) + fl*0.05)*(1.0 - T);
   if (tau > 0.001) { float Tp = exp(-tau); col = col*Tp + (precipColor(dir)*0.87 + fl*0.09)*(1.0 - Tp); }   /* 0.87: matches the rain curtain the sky draws */
@@ -183,7 +183,7 @@ vec3 flashInCab(vec3 P, vec3 N){
     float y = p.y + d.y*max(t, 0.0); float open = smoothstep(1.06, 1.20, y)*(1.0 - smoothstep(1.66, 1.82, y));
     e += I*(0.02 + 0.75*open*max(dot(N, d), 0.0))/(1.0 + r2/6.0e6);
   }
-  return mix(flashIrradiance(P, N), e*5.0*mix(1.0, 0.30, uNight)*vec3(0.74, 0.84, 1.0), inside);
+  return mix(flashIrradiance(P, N), flashSeen(e), inside);
 }
 #else
 #define flashInCab flashIrradiance

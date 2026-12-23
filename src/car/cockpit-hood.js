@@ -6,16 +6,19 @@ import { grid, facing, fillet, roundRect, roundBox, tube, lathe, loft, at, lerp,
 import { PAL } from './cockpit-palette.js';
 import { MIRRORS, mirrorOutline } from './cockpit-mirror.js';
 
-/** The hood with its two creases: between them the skin stands 9 mm prouder. A crisp inner line, a ramp 33 mm wide outside it, which starts behind in the
-    dent of a thumb and fades out before the nose. */
+/** The hood with its two creases: between them the skin stands 9 mm prouder. A sharp line outside, x = crease(z); from it a ramp climbs inboard and levels off softly,
+    33 mm wide behind and half of that in front. It starts behind in the dent of a thumb and fades out before the nose. */
 const crease = z => lerp(0.49, 0.53, clamp((z + 2.23) / 0.96));
 /** hoodY lets the shut line's drop end at one z across the whole hood, which dents the nose in front of it; here the drop follows the V out to the lip. Lip and edge stay. */
 const swept = (x, z) => { const a = Math.min(Math.abs(x), 0.796), f = clamp((-1.8 - z) / 0.4); return hoodY(x, z) + (gapY(z - (hoodLipZ(a) + 2.201) * f) - gapY(z)) * (a / 0.83) ** 2.6; };
 const smooth = (x, z) => { const h = clamp((z - hoodLipZ(Math.abs(x))) * 0.5, 0, 0.022); return h ? (swept(x, z - h) + swept(x, z) * 2 + swept(x, z + h)) / 4 : swept(x, z); }; // takes the corners out of the tables
 export function hoodSkin(x, z) {
-  const top = smooth(x, z) + 0.0055 * Math.exp(-Math.hypot(x, 0.012) / 0.11) * ss(-2.34, -2.15, z), a = Math.abs(x) - crease(z), b = -1.262 - z; if (a <= 0 || b <= 0) return top; // a soft ridge runs down the middle
-  const R = 0.055, d = R - Math.hypot(Math.max(R - a, 0), Math.max(R - b, 0)), wide = lerp(0.13, 0.31, ss(0, 0.45, b)); // metres inside the lower field, whose rear corner is round
-  return top - 0.0095 * ss(-0.004, 0.034, d) * ss(-2.25, -2.02, z) * (1 - ss(0.02, wide, a));
+  const top = smooth(x, z) + 0.0055 * Math.exp(-Math.hypot(x, 0.012) / 0.11) * ss(-2.34, -2.15, z), a = Math.abs(x) - crease(z), b = -1.262 - z; // a soft ridge runs down the middle
+  // the field beside the crease lies lower; its rear corner is round, and its rear end a slope without any line
+  const R = 0.055, p = Math.max(R - a, 0), q = Math.max(R - b, 0), end = q / (p + q + 1e-6), run = lerp(lerp(0.015, 0.033, ss(-2.1, -1.4, z)), 0.060, end), sharp = lerp(0.0022, 0.045, end), out = Math.hypot(p, q) - R; // metres out of the field
+  if (out >= run + sharp) return top;
+  const t = clamp((out + Math.hypot(out, sharp)) / 2 / run), up = t < 0.5 ? t * 4 / 3 : 1 - (1 - t) ** 2 * 4 / 3, wide = lerp(0.13, 0.31, ss(0, 0.45, b));
+  return top - 0.0095 * (1 - up) * ss(-2.25, -2.02, z) * (1 - ss(0.02, wide, a));
 }
 
 export function buildHood(X) {
@@ -24,12 +27,13 @@ export function buildHood(X) {
 
 function hood(X) {
   // the rim rolls under on all four sides so the shut lines read as real gaps; rows crowd together where the nose turns down
-  const e = 4, half = [0, 0.010, 0.022, 0.040, ...Array.from({ length: 12 }, (_, i) => 0.07 + i / 12 * 0.53), 0.605, 0.612, 0.618, 0.624, 0.630, 0.637, 0.645, 0.655, 0.668, 0.69, 0.72, 0.76, 0.80, 0.84, 0.88, 0.91, 0.94, 0.965, 0.985, 1]; // columns crowd where the crease runs, at .61 to .63 of the width
-  const ks = [...half.slice(1).reverse().map(k => -k), ...half], nx = ks.length - 1 + 2 * e, vs = [0, 0.003, 0.007, 0.012, 0.03, 0.06, ...Array.from({ length: 26 }, (_, i) => 0.10 + i * 0.030), 0.875, 0.90, 0.92, 0.94, 0.955, 0.967, 0.978, 0.986, 0.992, 0.997, 1], nz = vs.length - 1;
+  const e = 4, KC = 0.63, near = [-0.040, -0.033, -0.027, -0.021, -0.016, -0.012, -0.0085, -0.0055, -0.0032, -0.0016, -0.0005, 0.0005, 0.0016, 0.0032, 0.006, 0.011, 0.020]; // columns follow the crease: metres beside it
+  const half = [[0, 0], [0.010, 0], [0.022, 0], [0.040, 0], ...Array.from({ length: 11 }, (_, i) => [0.07 + i / 11 * 0.50, 0]), ...near.map(o => [KC, o]), ...[0.69, 0.72, 0.76, 0.80, 0.84, 0.88, 0.91, 0.94, 0.965, 0.985, 1].map(k => [k, 0])];
+  const ks = [...half.slice(1).reverse().map(([k, o]) => [-k, -o]), ...half], nx = ks.length - 1 + 2 * e, vs = [0, 0.003, 0.007, 0.012, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.085, ...Array.from({ length: 26 }, (_, i) => 0.10 + i * 0.030), 0.875, 0.90, 0.92, 0.94, 0.955, 0.967, 0.978, 0.986, 0.992, 0.997, 1], nz = vs.length - 1;
   const q = s => [Math.sin(s * Math.PI / 2), 1 - Math.cos(s * Math.PI / 2)];
   X.add(facing(grid(nx, nz + 2 * e, (u, v, i, j) => {
-    const ei = Math.max(0, e - i, i - (nx - e)) / e, e0 = Math.max(0, e - j) / e, e1 = Math.max(0, j - nz - e) / e, k = ks[clamp(i - e, 0, ks.length - 1)], t = vs[clamp(j - e, 0, nz)];
-    const z0 = lerp(hoodRearZ(Math.abs(k) * 0.84), hoodLipZ(Math.abs(k) * 0.796), t), x = k * (gapX(z0) - 0.008), z = lerp(hoodRearZ(Math.abs(x)) - 0.006, hoodLipZ(Math.abs(x)) + 0.004, t);
+    const ei = Math.max(0, e - i, i - (nx - e)) / e, e0 = Math.max(0, e - j) / e, e1 = Math.max(0, j - nz - e) / e, [k, o] = ks[clamp(i - e, 0, ks.length - 1)], ak = Math.abs(k), t = vs[clamp(j - e, 0, nz)];
+    const z0 = lerp(hoodRearZ(ak * 0.84), hoodLipZ(ak * 0.796), t), W = gapX(z0) - 0.008, x = k * W + Math.sign(k) * (crease(z0) - KC * W) * (ak < KC ? ak / KC : (1 - ak) / (1 - KC)) + o, z = lerp(hoodRearZ(Math.abs(x)) - 0.006, hoodLipZ(Math.abs(x)) + 0.004, t);
     const [sx, dx] = q(ei), [sz, dz] = q(e0), [sn, dn] = q(e1); return [x + Math.sign(k) * 0.006 * sx, hoodSkin(x, z) - 0.014 * dx - 0.016 * dz - 0.012 * dn, z + 0.006 * sz - 0.004 * sn];
   }), [0, 6, -1.8]), PAL.paintTop);
   for (const s of [-1, 1]) X.add(facing(grid(24, 1, (u, v) => { const z = lerp(-1.02, -2.21, u); return [s * (gapX(z) + lerp(-0.020, 0.012, v)), gapY(z) - 0.020, z]; }), [0, 6, -1.8]), PAL.gap); // dark channel under the shut lines
